@@ -1,0 +1,597 @@
+package com.pitaka.app.data.repository
+
+import androidx.room.withTransaction
+import com.pitaka.app.data.local.PitakaDatabase
+import com.pitaka.app.data.local.StarterDataSeeder
+import com.pitaka.app.data.local.entity.DebtEntity
+import com.pitaka.app.data.local.entity.DebtPaymentEntity
+import com.pitaka.app.data.local.entity.PersonEntity
+import com.pitaka.app.data.local.entity.SavingsGoalAllocationEntity
+import com.pitaka.app.data.local.entity.TransactionEntity
+import com.pitaka.app.data.local.model.BillOccurrenceStatus
+import com.pitaka.app.data.local.model.DebtDirection
+import com.pitaka.app.data.local.model.DebtStatus
+import com.pitaka.app.data.local.model.GoalAllocationDirection
+import com.pitaka.app.data.local.model.TransactionType
+import com.pitaka.app.data.local.model.WalletKind
+import com.pitaka.app.domain.CategorySpend
+import com.pitaka.app.domain.DebtWithBalance
+import com.pitaka.app.domain.LedgerOverview
+import com.pitaka.app.domain.MonthlySummary
+import com.pitaka.app.domain.SavingsGoalProgress
+import com.pitaka.app.domain.SavingsWalletBreakdown
+import com.pitaka.app.domain.WalletWithBalance
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import java.time.YearMonth
+import java.time.ZoneId
+import java.util.Locale
+import java.util.UUID
+
+class LedgerRepository(
+    private val database: PitakaDatabase,
+) {
+    private val walletDao = database.walletDao()
+    private val savingsGoalDao = database.savingsGoalDao()
+    private val transactionDao = database.transactionDao()
+    private val billDao = database.billDao()
+    private val debtDao = database.debtDao()
+
+    fun observeWalletBalances(): Flow<List<WalletWithBalance>> {
+        return walletDao.observeActiveWalletsWithBalance().map { rows ->
+            rows.map { WalletWithBalance(wallet = it.wallet, balanceCentavos = it.balanceCentavos) }
+        }
+    }
+
+    fun observeSavingsBreakdown(): Flow<List<SavingsWalletBreakdown>> {
+        return combine(
+            walletDao.observeActiveWalletsWithBalance(),
+            savingsGoalDao.observeActiveGoalsWithBalance(),
+        ) { walletRows, goalRows ->
+            val goalsByWallet = goalRows
+                .map { SavingsGoalProgress(goal = it.goal, allocatedCentavos = it.allocatedCentavos) }
+                .groupBy { it.goal.walletId }
+
+            walletRows
+                .filter { it.wallet.kind == WalletKind.SAVINGS }
+                .map { row ->
+                    SavingsWalletBreakdown(
+                        wallet = row.wallet,
+                        walletBalanceCentavos = row.balanceCentavos,
+                        goals = goalsByWallet[row.wallet.id].orEmpty(),
+                    )
+                }
+        }
+    }
+
+    fun observeMonthlySummary(
+        yearMonth: YearMonth,
+        zoneId: ZoneId = ZoneId.of("UTC"),
+    ): Flow<MonthlySummary> {
+        val startMillis = yearMonth.atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val endExclusiveMillis = yearMonth.plusMonths(1).atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+        return combine(
+            transactionDao.observeMonthlyTotals(startMillis, endExclusiveMillis),
+            transactionDao.observeCategoryExpenses(startMillis, endExclusiveMillis),
+        ) { totals, categories ->
+            MonthlySummary(
+                incomeCentavos = totals.incomeCentavos,
+                expenseCentavos = totals.expenseCentavos,
+                expensesByCategory = categories.map {
+                    CategorySpend(
+                        categoryId = it.categoryId,
+                        categoryName = it.categoryName,
+                        totalCentavos = it.totalCentavos,
+                    )
+                },
+            )
+        }
+    }
+
+    fun observeLedgerOverview(
+        yearMonth: YearMonth,
+        zoneId: ZoneId = ZoneId.of("UTC"),
+    ): Flow<LedgerOverview> {
+        return combine(
+            observeWalletBalances(),
+            observeMonthlySummary(yearMonth, zoneId),
+        ) { wallets, monthly ->
+            val totalSavings = wallets
+                .filter { it.wallet.kind == WalletKind.SAVINGS }
+                .sumOf { it.balanceCentavos }
+            val everydayTotal = wallets
+                .filter { it.wallet.kind != WalletKind.SAVINGS }
+                .sumOf { it.balanceCentavos }
+            LedgerOverview(
+                totalMoneyCentavos = everydayTotal + totalSavings,
+                everydayTotalCentavos = everydayTotal,
+                totalSavingsCentavos = totalSavings,
+                monthlySummary = monthly,
+            )
+        }
+    }
+
+    fun observeDebtsWithBalances(): Flow<List<DebtWithBalance>> {
+        return debtDao.observeDebtsWithBalances().map { rows ->
+            rows.map {
+                DebtWithBalance(
+                    debt = it.debt,
+                    personName = it.personName,
+                    paidCentavos = it.paidCentavos,
+                )
+            }
+        }
+    }
+
+    suspend fun recordExpense(
+        walletId: String,
+        categoryId: String,
+        amountCentavos: Long,
+        note: String,
+        occurredAtMillis: Long,
+        nowMillis: Long = occurredAtMillis,
+    ): String {
+        require(amountCentavos > 0L) { "Expense amount must be greater than zero" }
+        val id = newId()
+        transactionDao.insert(
+            TransactionEntity(
+                id = id,
+                type = TransactionType.EXPENSE,
+                amountCentavos = amountCentavos,
+                walletId = walletId,
+                categoryId = categoryId,
+                transferGroupId = null,
+                billOccurrenceId = null,
+                debtPaymentId = null,
+                note = note.trim(),
+                occurredAtMillis = occurredAtMillis,
+                createdAtMillis = nowMillis,
+            ),
+        )
+        return id
+    }
+
+    suspend fun recordIncome(
+        walletId: String,
+        categoryId: String,
+        amountCentavos: Long,
+        note: String,
+        occurredAtMillis: Long,
+        nowMillis: Long = occurredAtMillis,
+    ): String {
+        require(amountCentavos > 0L) { "Income amount must be greater than zero" }
+        val id = newId()
+        transactionDao.insert(
+            TransactionEntity(
+                id = id,
+                type = TransactionType.INCOME,
+                amountCentavos = amountCentavos,
+                walletId = walletId,
+                categoryId = categoryId,
+                transferGroupId = null,
+                billOccurrenceId = null,
+                debtPaymentId = null,
+                note = note.trim(),
+                occurredAtMillis = occurredAtMillis,
+                createdAtMillis = nowMillis,
+            ),
+        )
+        return id
+    }
+
+    suspend fun recordTransfer(
+        fromWalletId: String,
+        toWalletId: String,
+        amountCentavos: Long,
+        feeCentavos: Long = 0L,
+        note: String,
+        occurredAtMillis: Long,
+        targetGoalId: String? = null,
+        sourceGoalId: String? = null,
+        nowMillis: Long = occurredAtMillis,
+    ): String {
+        require(fromWalletId != toWalletId) { "Source and destination wallets must differ" }
+        require(amountCentavos > 0L) { "Transfer amount must be greater than zero" }
+        require(feeCentavos >= 0L) { "Transfer fee cannot be negative" }
+
+        val groupId = newId()
+        val trimmedNote = note.trim()
+
+        database.withTransaction {
+            if (targetGoalId != null) {
+                val targetGoal = requireNotNull(savingsGoalDao.getGoalById(targetGoalId)) {
+                    "Target savings goal not found"
+                }
+                require(targetGoal.walletId == toWalletId) {
+                    "Target savings goal does not belong to destination wallet"
+                }
+            }
+            if (sourceGoalId != null) {
+                val sourceGoal = requireNotNull(savingsGoalDao.getGoalById(sourceGoalId)) {
+                    "Source savings goal not found"
+                }
+                require(sourceGoal.walletId == fromWalletId) {
+                    "Source savings goal does not belong to sending wallet"
+                }
+                val currentGoalAllocated = savingsGoalDao.getGoalAllocatedCentavos(sourceGoalId)
+                require(amountCentavos <= currentGoalAllocated) {
+                    "Withdrawal exceeds this goal's allocated balance"
+                }
+            }
+
+            val txns = buildList {
+                add(
+                    TransactionEntity(
+                        id = newId(),
+                        type = TransactionType.TRANSFER_OUT,
+                        amountCentavos = amountCentavos,
+                        walletId = fromWalletId,
+                        categoryId = null,
+                        transferGroupId = groupId,
+                        billOccurrenceId = null,
+                        debtPaymentId = null,
+                        note = trimmedNote,
+                        occurredAtMillis = occurredAtMillis,
+                        createdAtMillis = nowMillis,
+                    ),
+                )
+                add(
+                    TransactionEntity(
+                        id = newId(),
+                        type = TransactionType.TRANSFER_IN,
+                        amountCentavos = amountCentavos,
+                        walletId = toWalletId,
+                        categoryId = null,
+                        transferGroupId = groupId,
+                        billOccurrenceId = null,
+                        debtPaymentId = null,
+                        note = trimmedNote,
+                        occurredAtMillis = occurredAtMillis,
+                        createdAtMillis = nowMillis,
+                    ),
+                )
+                if (feeCentavos > 0L) {
+                    add(
+                        TransactionEntity(
+                            id = newId(),
+                            type = TransactionType.EXPENSE,
+                            amountCentavos = feeCentavos,
+                            walletId = fromWalletId,
+                            categoryId = StarterDataSeeder.CAT_EXPENSE_TRANSFER_FEES_ID,
+                            transferGroupId = groupId,
+                            billOccurrenceId = null,
+                            debtPaymentId = null,
+                            note = trimmedNote.ifEmpty { "Transfer fee" },
+                            occurredAtMillis = occurredAtMillis,
+                            createdAtMillis = nowMillis,
+                        ),
+                    )
+                }
+            }
+            transactionDao.insertAll(txns)
+
+            if (targetGoalId != null) {
+                savingsGoalDao.insertAllocation(
+                    SavingsGoalAllocationEntity(
+                        id = newId(),
+                        goalId = targetGoalId,
+                        amountCentavos = amountCentavos,
+                        direction = GoalAllocationDirection.ALLOCATE,
+                        linkedTransferGroupId = groupId,
+                        note = trimmedNote,
+                        occurredAtMillis = occurredAtMillis,
+                    ),
+                )
+            }
+            if (sourceGoalId != null) {
+                savingsGoalDao.insertAllocation(
+                    SavingsGoalAllocationEntity(
+                        id = newId(),
+                        goalId = sourceGoalId,
+                        amountCentavos = amountCentavos,
+                        direction = GoalAllocationDirection.RELEASE,
+                        linkedTransferGroupId = groupId,
+                        note = trimmedNote,
+                        occurredAtMillis = occurredAtMillis,
+                    ),
+                )
+            }
+        }
+        return groupId
+    }
+
+    suspend fun allocateWithinSavings(
+        goalId: String,
+        amountCentavos: Long,
+        direction: GoalAllocationDirection,
+        note: String,
+        occurredAtMillis: Long,
+    ): String {
+        require(amountCentavos > 0L) { "Allocation amount must be greater than zero" }
+        val allocationId = newId()
+        database.withTransaction {
+            val goal = requireNotNull(savingsGoalDao.getGoalById(goalId)) { "Savings goal not found" }
+            val wallet = requireNotNull(walletDao.getById(goal.walletId)) { "Parent wallet not found" }
+            require(wallet.kind == WalletKind.SAVINGS) { "Goals can only belong to savings wallets" }
+
+            when (direction) {
+                GoalAllocationDirection.ALLOCATE -> {
+                    val walletBalance = walletDao.getBalanceCentavos(wallet.id) ?: 0L
+                    val totalAllocated = savingsGoalDao.getTotalAllocatedInWalletCentavos(wallet.id)
+                    val unallocated = walletBalance - totalAllocated
+                    require(amountCentavos <= unallocated) {
+                        "Cannot allocate more than unallocated savings in ${wallet.name}"
+                    }
+                }
+                GoalAllocationDirection.RELEASE -> {
+                    val goalAllocated = savingsGoalDao.getGoalAllocatedCentavos(goalId)
+                    require(amountCentavos <= goalAllocated) {
+                        "Cannot release more than currently allocated to ${goal.name}"
+                    }
+                }
+            }
+
+            savingsGoalDao.insertAllocation(
+                SavingsGoalAllocationEntity(
+                    id = allocationId,
+                    goalId = goalId,
+                    amountCentavos = amountCentavos,
+                    direction = direction,
+                    linkedTransferGroupId = null,
+                    note = note.trim(),
+                    occurredAtMillis = occurredAtMillis,
+                ),
+            )
+        }
+        return allocationId
+    }
+
+    suspend fun recordBalanceAdjustment(
+        walletId: String,
+        actualBalanceCentavos: Long,
+        note: String,
+        occurredAtMillis: Long,
+        nowMillis: Long = occurredAtMillis,
+    ): String? {
+        return database.withTransaction {
+            val currentBalance = requireNotNull(walletDao.getBalanceCentavos(walletId)) {
+                "Wallet not found"
+            }
+            val delta = actualBalanceCentavos - currentBalance
+            if (delta == 0L) return@withTransaction null
+
+            val id = newId()
+            val (type, amount) = if (delta > 0L) {
+                TransactionType.ADJUSTMENT_IN to delta
+            } else {
+                TransactionType.ADJUSTMENT_OUT to -delta
+            }
+            transactionDao.insert(
+                TransactionEntity(
+                    id = id,
+                    type = type,
+                    amountCentavos = amount,
+                    walletId = walletId,
+                    categoryId = null,
+                    transferGroupId = null,
+                    billOccurrenceId = null,
+                    debtPaymentId = null,
+                    note = note.trim().ifEmpty { "Balance adjustment" },
+                    occurredAtMillis = occurredAtMillis,
+                    createdAtMillis = nowMillis,
+                ),
+            )
+            id
+        }
+    }
+
+    suspend fun deleteTransaction(transactionId: String) {
+        database.withTransaction {
+            val existing = transactionDao.getById(transactionId) ?: return@withTransaction
+            val transferGroupId = existing.transferGroupId
+            val debtPaymentId = existing.debtPaymentId
+
+            when {
+                transferGroupId != null -> {
+                    savingsGoalDao.deleteAllocationsByTransferGroup(transferGroupId)
+                    transactionDao.deleteByTransferGroup(transferGroupId)
+                }
+                debtPaymentId != null -> {
+                    deleteDebtPaymentInternal(debtPaymentId)
+                }
+                else -> {
+                    transactionDao.deleteById(transactionId)
+                }
+            }
+        }
+    }
+
+    suspend fun recordDebt(
+        personName: String,
+        direction: DebtDirection,
+        principalCentavos: Long,
+        dueEpochDay: Long?,
+        note: String,
+        updateWalletBalance: Boolean,
+        walletId: String?,
+        occurredAtMillis: Long,
+        nowMillis: Long = occurredAtMillis,
+    ): String {
+        val cleanedName = personName.trim()
+        require(cleanedName.isNotEmpty()) { "Person name is required" }
+        require(principalCentavos > 0L) { "Debt amount must be greater than zero" }
+        if (updateWalletBalance) {
+            require(!walletId.isNullOrBlank()) { "Wallet is required when updating wallet balance" }
+        }
+
+        val debtId = newId()
+        database.withTransaction {
+            val normalizedName = cleanedName.lowercase(Locale.US)
+            val person = debtDao.getPersonByNormalizedName(normalizedName) ?: PersonEntity(
+                id = newId(),
+                name = cleanedName,
+                normalizedName = normalizedName,
+            ).also { debtDao.insertPerson(it) }
+
+            val originTxnId = if (updateWalletBalance && walletId != null) {
+                val txnId = newId()
+                val txnType = when (direction) {
+                    DebtDirection.I_OWE -> TransactionType.DEBT_BORROWED
+                    DebtDirection.OWED_TO_ME -> TransactionType.DEBT_LENT
+                }
+                transactionDao.insert(
+                    TransactionEntity(
+                        id = txnId,
+                        type = txnType,
+                        amountCentavos = principalCentavos,
+                        walletId = walletId,
+                        categoryId = null,
+                        transferGroupId = null,
+                        billOccurrenceId = null,
+                        debtPaymentId = null,
+                        note = note.trim(),
+                        occurredAtMillis = occurredAtMillis,
+                        createdAtMillis = nowMillis,
+                    ),
+                )
+                txnId
+            } else {
+                null
+            }
+
+            debtDao.insertDebt(
+                DebtEntity(
+                    id = debtId,
+                    personId = person.id,
+                    direction = direction,
+                    principalCentavos = principalCentavos,
+                    dueEpochDay = dueEpochDay,
+                    originTransactionId = originTxnId,
+                    note = note.trim(),
+                    status = DebtStatus.OPEN,
+                    createdAtMillis = nowMillis,
+                ),
+            )
+        }
+        return debtId
+    }
+
+    suspend fun recordDebtPayment(
+        debtId: String,
+        amountCentavos: Long,
+        walletId: String,
+        note: String,
+        paidAtMillis: Long,
+        nowMillis: Long = paidAtMillis,
+    ): String {
+        require(amountCentavos > 0L) { "Payment amount must be greater than zero" }
+        val paymentId = newId()
+        database.withTransaction {
+            val debt = requireNotNull(debtDao.getDebtById(debtId)) { "Debt not found" }
+            val alreadyPaid = debtDao.getTotalPaidCentavos(debtId)
+            val remaining = debt.principalCentavos - alreadyPaid
+            require(amountCentavos <= remaining) {
+                "Payment exceeds remaining utang balance"
+            }
+
+            debtDao.insertPayment(
+                DebtPaymentEntity(
+                    id = paymentId,
+                    debtId = debtId,
+                    amountCentavos = amountCentavos,
+                    paidAtMillis = paidAtMillis,
+                    note = note.trim(),
+                ),
+            )
+
+            val txnType = when (debt.direction) {
+                DebtDirection.I_OWE -> TransactionType.DEBT_REPAYMENT_OUT
+                DebtDirection.OWED_TO_ME -> TransactionType.DEBT_REPAYMENT_IN
+            }
+            transactionDao.insert(
+                TransactionEntity(
+                    id = newId(),
+                    type = txnType,
+                    amountCentavos = amountCentavos,
+                    walletId = walletId,
+                    categoryId = null,
+                    transferGroupId = null,
+                    billOccurrenceId = null,
+                    debtPaymentId = paymentId,
+                    note = note.trim(),
+                    occurredAtMillis = paidAtMillis,
+                    createdAtMillis = nowMillis,
+                ),
+            )
+
+            if (remaining - amountCentavos == 0L) {
+                debtDao.updateDebtStatus(debtId, DebtStatus.SETTLED)
+            }
+        }
+        return paymentId
+    }
+
+    suspend fun deleteDebtPayment(paymentId: String) {
+        database.withTransaction {
+            deleteDebtPaymentInternal(paymentId)
+        }
+    }
+
+    private suspend fun deleteDebtPaymentInternal(paymentId: String) {
+        val payment = debtDao.getPaymentById(paymentId) ?: return
+        // ForeignKey CASCADE on transactions.debtPaymentId automatically removes the repayment txn.
+        debtDao.deletePaymentById(paymentId)
+        val debt = debtDao.getDebtById(payment.debtId) ?: return
+        val remaining = debt.principalCentavos - debtDao.getTotalPaidCentavos(debt.id)
+        val updatedStatus = if (remaining <= 0L) DebtStatus.SETTLED else DebtStatus.OPEN
+        debtDao.updateDebtStatus(debt.id, updatedStatus)
+    }
+
+    suspend fun payBillOccurrence(
+        occurrenceId: String,
+        actualAmountCentavos: Long,
+        walletId: String,
+        paidAtMillis: Long,
+        nowMillis: Long = paidAtMillis,
+    ): String {
+        require(actualAmountCentavos > 0L) { "Bill payment amount must be greater than zero" }
+        val txnId = newId()
+        database.withTransaction {
+            val occurrence = requireNotNull(billDao.getOccurrenceById(occurrenceId)) {
+                "Bill occurrence not found"
+            }
+            require(occurrence.status == BillOccurrenceStatus.UNPAID) {
+                "Bill occurrence is already ${occurrence.status.name.lowercase(Locale.US)}"
+            }
+            val rule = requireNotNull(billDao.getRuleById(occurrence.billRuleId)) {
+                "Bill rule not found"
+            }
+
+            transactionDao.insert(
+                TransactionEntity(
+                    id = txnId,
+                    type = TransactionType.EXPENSE,
+                    amountCentavos = actualAmountCentavos,
+                    walletId = walletId,
+                    categoryId = rule.categoryId,
+                    transferGroupId = null,
+                    billOccurrenceId = occurrenceId,
+                    debtPaymentId = null,
+                    note = rule.title,
+                    occurredAtMillis = paidAtMillis,
+                    createdAtMillis = nowMillis,
+                ),
+            )
+            billDao.markOccurrencePaid(
+                occurrenceId = occurrenceId,
+                status = BillOccurrenceStatus.PAID,
+                paidAmountCentavos = actualAmountCentavos,
+                paidAtMillis = paidAtMillis,
+            )
+        }
+        return txnId
+    }
+
+    private fun newId(): String = UUID.randomUUID().toString()
+}

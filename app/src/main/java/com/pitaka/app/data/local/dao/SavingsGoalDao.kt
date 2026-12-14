@@ -1,0 +1,80 @@
+package com.pitaka.app.data.local.dao
+
+import androidx.room.Dao
+import androidx.room.Embedded
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import com.pitaka.app.data.local.entity.SavingsGoalAllocationEntity
+import com.pitaka.app.data.local.entity.SavingsGoalEntity
+import kotlinx.coroutines.flow.Flow
+
+data class SavingsGoalBalanceRow(
+    @Embedded val goal: SavingsGoalEntity,
+    val allocatedCentavos: Long,
+)
+
+@Dao
+interface SavingsGoalDao {
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(goal: SavingsGoalEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertAllocation(allocation: SavingsGoalAllocationEntity)
+
+    @Query("SELECT * FROM savings_goals WHERE id = :goalId")
+    suspend fun getGoalById(goalId: String): SavingsGoalEntity?
+
+    @Query("DELETE FROM savings_goal_allocations WHERE linkedTransferGroupId = :transferGroupId")
+    suspend fun deleteAllocationsByTransferGroup(transferGroupId: String)
+
+    @Query(
+        """
+        SELECT g.*,
+            COALESCE(SUM(
+                CASE
+                    WHEN a.direction = 'ALLOCATE' THEN a.amountCentavos
+                    WHEN a.direction = 'RELEASE' THEN -a.amountCentavos
+                    ELSE 0
+                END
+            ), 0) AS allocatedCentavos
+        FROM savings_goals g
+        LEFT JOIN savings_goal_allocations a ON a.goalId = g.id
+        WHERE g.isArchived = 0
+        GROUP BY g.id
+        ORDER BY g.sortOrder ASC, g.name ASC
+        """,
+    )
+    fun observeActiveGoalsWithBalance(): Flow<List<SavingsGoalBalanceRow>>
+
+    @Query(
+        """
+        SELECT COALESCE(SUM(
+            CASE
+                WHEN a.direction = 'ALLOCATE' THEN a.amountCentavos
+                WHEN a.direction = 'RELEASE' THEN -a.amountCentavos
+                ELSE 0
+            END
+        ), 0)
+        FROM savings_goal_allocations a
+        WHERE a.goalId = :goalId
+        """,
+    )
+    suspend fun getGoalAllocatedCentavos(goalId: String): Long
+
+    @Query(
+        """
+        SELECT COALESCE(SUM(
+            CASE
+                WHEN a.direction = 'ALLOCATE' THEN a.amountCentavos
+                WHEN a.direction = 'RELEASE' THEN -a.amountCentavos
+                ELSE 0
+            END
+        ), 0)
+        FROM savings_goals g
+        LEFT JOIN savings_goal_allocations a ON a.goalId = g.id
+        WHERE g.walletId = :walletId AND g.isArchived = 0
+        """,
+    )
+    suspend fun getTotalAllocatedInWalletCentavos(walletId: String): Long
+}

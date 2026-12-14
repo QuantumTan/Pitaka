@@ -1,0 +1,54 @@
+package com.pitaka.app.data.local.model
+
+import androidx.room.TypeConverter
+
+class LedgerTypeConverters {
+    @TypeConverter
+    fun fromWalletKind(value: WalletKind): String = value.name
+
+    @TypeConverter
+    fun toWalletKind(value: String): WalletKind = WalletKind.valueOf(value)
+
+    @TypeConverter
+    fun fromCategoryDirection(value: CategoryDirection): String = value.name
+
+    @TypeConverter
+    fun toCategoryDirection(value: String): CategoryDirection = CategoryDirection.valueOf(value)
+
+    @TypeConverter
+    fun fromTransactionType(value: TransactionType): String = value.name
+
+    @TypeConverter
+    fun toTransactionType(value: String): TransactionType = TransactionType.valueOf(value)
+
+    @TypeConverter
+    fun fromBillRecurrence(value: BillRecurrence): String = value.name
+
+    @TypeConverter
+    fun toBillRecurrence(value: String): BillRecurrence = BillRecurrence.valueOf(value)
+
+    @TypeConverter
+    fun fromBillOccurrenceStatus(value: BillOccurrenceStatus): String = value.name
+
+    @TypeConverter
+    fun toBillOccurrenceStatus(value: String): BillOccurrenceStatus = BillOccurrenceStatus.valueOf(value)
+
+    @TypeConverter
+    fun fromDebtDirection(value: DebtDirection): String = value.name
+
+    @TypeConverter
+    fun toDebtDirection(value: String): DebtDirection = DebtDirection.valueOf(value)
+
+    @TypeConverter
+    fun fromDebtStatus(value: DebtStatus): String = value.name
+
+    @TypeConverter
+    fun toDebtStatus(value: String): DebtStatus = DebtStatus.valueOf(value)
+
+    @TypeConverter
+    fun fromGoalAllocationDirection(value: GoalAllocationDirection): String = value.name
+
+    @TypeConverter
+    fun toGoalAllocationDirection(value: String): GoalAllocationDirection =
+        GoalAllocationDirection.valueOf(value)
+}
