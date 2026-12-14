@@ -3,6 +3,7 @@ package com.pitaka.app.domain
 import com.pitaka.app.data.local.entity.DebtEntity
 import com.pitaka.app.data.local.entity.SavingsGoalEntity
 import com.pitaka.app.data.local.entity.WalletEntity
+import com.pitaka.app.data.local.model.TransactionType
 import java.time.YearMonth
 
 data class WalletWithBalance(
@@ -76,3 +77,58 @@ data class SavingsOverview(
     val growthHistory: List<SavingsMonthPoint> = emptyList(),
     val walletBreakdowns: List<SavingsWalletBreakdown> = emptyList(),
 )
+
+enum class HistoryTypeFilter(val label: String) {
+    ALL("All"),
+    EXPENSES("Expenses"),
+    INCOME("Income"),
+    TRANSFERS("Transfers"),
+    UTANG("Utang"),
+    ADJUSTMENTS("Adjustments"),
+}
+
+data class HistoryFilter(
+    val query: String = "",
+    val type: HistoryTypeFilter = HistoryTypeFilter.ALL,
+    val walletId: String? = null,
+    val categoryId: String? = null,
+) {
+    val isActive: Boolean
+        get() = query.isNotBlank() || type != HistoryTypeFilter.ALL || walletId != null || categoryId != null
+}
+
+sealed interface HistoryEntry {
+    val stableKey: String
+    val occurredAtMillis: Long
+
+    data class Single(
+        val id: String,
+        val type: TransactionType,
+        val amountCentavos: Long,
+        val walletId: String,
+        val walletName: String,
+        val categoryId: String?,
+        val categoryName: String?,
+        val note: String,
+        override val occurredAtMillis: Long,
+        val billOccurrenceId: String?,
+        val debtPaymentId: String?,
+        val transferGroupId: String?,
+    ) : HistoryEntry {
+        override val stableKey: String = "single_$id"
+    }
+
+    data class Transfer(
+        val transferGroupId: String,
+        val fromWalletId: String,
+        val fromWalletName: String,
+        val toWalletId: String,
+        val toWalletName: String,
+        val amountCentavos: Long,
+        val feeCentavos: Long,
+        val note: String,
+        override val occurredAtMillis: Long,
+    ) : HistoryEntry {
+        override val stableKey: String = "transfer_$transferGroupId"
+    }
+}

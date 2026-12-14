@@ -30,6 +30,22 @@ data class RecentTransactionRow(
     val occurredAtMillis: Long,
 )
 
+data class HistoryTransactionRow(
+    val id: String,
+    val type: com.pitaka.app.data.local.model.TransactionType,
+    val amountCentavos: Long,
+    val walletId: String,
+    val walletName: String,
+    val categoryId: String?,
+    val categoryName: String?,
+    val transferGroupId: String?,
+    val billOccurrenceId: String?,
+    val debtPaymentId: String?,
+    val note: String,
+    val occurredAtMillis: Long,
+    val createdAtMillis: Long,
+)
+
 @Dao
 interface TransactionDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
@@ -43,6 +59,51 @@ interface TransactionDao {
 
     @Query("UPDATE transactions SET amountCentavos = :amountCentavos WHERE id = :id")
     suspend fun updateAmount(id: String, amountCentavos: Long)
+
+    @Query(
+        """
+        UPDATE transactions
+        SET amountCentavos = :amountCentavos,
+            walletId = :walletId,
+            categoryId = :categoryId,
+            note = :note,
+            occurredAtMillis = :occurredAtMillis
+        WHERE id = :id
+        """,
+    )
+    suspend fun updateFull(
+        id: String,
+        amountCentavos: Long,
+        walletId: String,
+        categoryId: String?,
+        note: String,
+        occurredAtMillis: Long,
+    )
+
+    @Query(
+        """
+        SELECT
+            t.id AS id,
+            t.type AS type,
+            t.amountCentavos AS amountCentavos,
+            t.walletId AS walletId,
+            w.name AS walletName,
+            t.categoryId AS categoryId,
+            c.name AS categoryName,
+            t.transferGroupId AS transferGroupId,
+            t.billOccurrenceId AS billOccurrenceId,
+            t.debtPaymentId AS debtPaymentId,
+            t.note AS note,
+            t.occurredAtMillis AS occurredAtMillis,
+            t.createdAtMillis AS createdAtMillis
+        FROM transactions t
+        INNER JOIN wallets w ON w.id = t.walletId
+        LEFT JOIN categories c ON c.id = t.categoryId
+        WHERE t.occurredAtMillis >= :startMillis AND t.occurredAtMillis < :endExclusiveMillis
+        ORDER BY t.occurredAtMillis DESC, t.createdAtMillis DESC
+        """,
+    )
+    fun observeInRange(startMillis: Long, endExclusiveMillis: Long): Flow<List<HistoryTransactionRow>>
 
     @Query("SELECT * FROM transactions WHERE transferGroupId = :transferGroupId")
     suspend fun getByTransferGroup(transferGroupId: String): List<TransactionEntity>

@@ -158,7 +158,7 @@ fun SavingsScreen(
             item(key = "savings_no_wallets_empty") {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, extended.hairlineRule),
                 ) {
@@ -171,11 +171,6 @@ fun SavingsScreen(
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        Text(
-                            text = "Create a savings wallet in Wallets to track your ipon and set optional alkansya goals.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                         Button(
                             onClick = onOpenWallets,
                             modifier = Modifier.sizeIn(minHeight = 48.dp),
@@ -187,49 +182,56 @@ fun SavingsScreen(
             }
         } else {
             item(key = "total_savings_hero") {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Total savings",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = Money.formatPhp(savingsOverview.totalSavingsCentavos),
-                        style = PitakaAmountStyles.hero,
-                        color = extended.savingsAccent,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "In goals ${Money.formatPhp(savingsOverview.totalAllocatedCentavos)} · Unallocated ${Money.formatPhp(savingsOverview.totalUnallocatedCentavos)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    val flow = savingsOverview.thisMonthFlow
-                    Text(
-                        text = "$monthLabel transfers: +${Money.formatPhp(flow.addedCentavos)} added · -${Money.formatPhp(flow.withdrawnCentavos)} withdrawn",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, extended.hairlineRule),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Total savings",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                val flow = savingsOverview.thisMonthFlow
+                                Text(
+                                    text = "$monthLabel: +${Money.formatPhp(flow.addedCentavos)} / -${Money.formatPhp(flow.withdrawnCentavos)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                text = Money.formatPhp(savingsOverview.totalSavingsCentavos),
+                                style = PitakaAmountStyles.hero,
+                                color = extended.savingsAccent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "Goals ${Money.formatPhp(savingsOverview.totalAllocatedCentavos)} · Unallocated ${Money.formatPhp(savingsOverview.totalUnallocatedCentavos)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
 
-            if (savingsOverview.growthHistory.isNotEmpty()) {
-                item(key = "savings_growth_chart") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HorizontalDivider(color = extended.hairlineRule)
-                        Text(
-                            text = "Savings growth (6 months)",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        SavingsGrowthChart(points = savingsOverview.growthHistory)
+                        if (savingsOverview.growthHistory.isNotEmpty()) {
+                            ResiboDashedDivider()
+                            SavingsGrowthChart(points = savingsOverview.growthHistory)
+                        }
                     }
                 }
-            }
-
-            item(key = "savings_divider") {
-                ResiboDashedDivider()
             }
 
             savingsOverview.walletBreakdowns.forEach { breakdown ->
@@ -416,113 +418,105 @@ private fun SavingsWalletSection(
 ) {
     val extended = PitakaThemeDefaults.colors
 
-    Column(
+    Surface(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, extended.hairlineRule),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = breakdown.wallet.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                Text(
-                    text = "Real wallet balance",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Text(
-                text = Money.formatPhp(breakdown.walletBalanceCentavos),
-                style = PitakaAmountStyles.section,
-                color = extended.savingsAccent,
-            )
-        }
-
-        // Wallet-level transfer actions (real money in/out without needing a goal)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            OutlinedButton(
-                onClick = onDepositWallet,
-                modifier = Modifier
-                    .weight(1f)
-                    .sizeIn(minHeight = 48.dp),
-            ) {
-                Text("Add money")
-            }
-            OutlinedButton(
-                onClick = onWithdrawWallet,
-                modifier = Modifier
-                    .weight(1f)
-                    .sizeIn(minHeight = 48.dp),
-            ) {
-                Text("Withdraw")
-            }
-        }
-
-        // Always show Unallocated savings so real wallet balance == sum(goals) + unallocated
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(8.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, extended.hairlineRule),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Unallocated savings",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = if (breakdown.goals.isEmpty()) {
-                            "Not assigned to any goal yet. Create an alkansya goal to set part aside."
-                        } else {
-                            "Available to set aside for goals or withdraw"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
                 Text(
-                    text = Money.formatPhp(breakdown.unallocatedCentavos),
-                    style = PitakaAmountStyles.row,
+                    text = breakdown.wallet.name,
+                    style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-            }
-        }
-
-        if (breakdown.goals.isEmpty()) {
-            TextButton(
-                onClick = onNewGoal,
-                modifier = Modifier.sizeIn(minHeight = 48.dp),
-            ) {
-                Text("+ Create first goal in ${breakdown.wallet.name}")
-            }
-        } else {
-            breakdown.goals.forEach { goalProgress ->
-                GoalItemRow(
-                    goalProgress = goalProgress,
-                    parentWalletBalanceCentavos = breakdown.walletBalanceCentavos,
-                    onAllocate = { onAllocateGoal(goalProgress) },
-                    onAddMoney = { onAddMoneyToGoal(goalProgress) },
-                    onWithdraw = { onWithdrawFromGoal(goalProgress) },
-                    onEdit = { onEditGoal(goalProgress) },
+                Text(
+                    text = Money.formatPhp(breakdown.walletBalanceCentavos),
+                    style = PitakaAmountStyles.section,
+                    color = extended.savingsAccent,
                 )
-                HorizontalDivider(color = extended.hairlineRule)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onDepositWallet,
+                    modifier = Modifier
+                        .weight(1f)
+                        .sizeIn(minHeight = 48.dp),
+                ) {
+                    Text("Deposit")
+                }
+                OutlinedButton(
+                    onClick = onWithdrawWallet,
+                    modifier = Modifier
+                        .weight(1f)
+                        .sizeIn(minHeight = 48.dp),
+                ) {
+                    Text("Withdraw")
+                }
+            }
+
+            // Always show Unallocated savings cleanly in one scannable row
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp),
+                color = extended.receiptBand,
+                border = BorderStroke(1.dp, extended.hairlineRule),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Unallocated savings",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = Money.formatPhp(breakdown.unallocatedCentavos),
+                        style = PitakaAmountStyles.row,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+
+            if (breakdown.goals.isEmpty()) {
+                TextButton(
+                    onClick = onNewGoal,
+                    modifier = Modifier.sizeIn(minHeight = 48.dp),
+                ) {
+                    Text("+ Create first goal in ${breakdown.wallet.name}")
+                }
+            } else {
+                breakdown.goals.forEachIndexed { index, goalProgress ->
+                    GoalItemRow(
+                        goalProgress = goalProgress,
+                        parentWalletBalanceCentavos = breakdown.walletBalanceCentavos,
+                        onAllocate = { onAllocateGoal(goalProgress) },
+                        onAddMoney = { onAddMoneyToGoal(goalProgress) },
+                        onWithdraw = { onWithdrawFromGoal(goalProgress) },
+                        onEdit = { onEditGoal(goalProgress) },
+                    )
+                    if (index < breakdown.goals.lastIndex) {
+                        HorizontalDivider(color = extended.hairlineRule)
+                    }
+                }
             }
         }
     }
@@ -1091,7 +1085,7 @@ internal fun AllocateWithinSavingsContent(
             style = MaterialTheme.typography.titleLarge,
         )
         Text(
-            text = "Organizes money already in ${wallet.wallet.name}. Does not change your wallet balance or count as income or expense.",
+            text = "Internal split only · wallet balance stays the same",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1303,7 +1297,7 @@ private fun SavingsTransferSheet(
         ) {
             Text(text = title, style = MaterialTheme.typography.titleLarge)
             Text(
-                text = "Recorded as a transfer, never as an expense or income (optional transfer fee is recorded under Transfer fees).",
+                text = "Transfer · not an expense or income",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

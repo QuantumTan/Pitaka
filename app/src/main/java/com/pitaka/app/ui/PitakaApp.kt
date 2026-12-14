@@ -45,6 +45,7 @@ import com.pitaka.app.ui.components.PrintedReceiptSlip
 import com.pitaka.app.ui.components.ReceiptPrintToast
 import com.pitaka.app.ui.components.ThemeModeDialog
 import com.pitaka.app.ui.components.rememberReducedMotionEnabled
+import com.pitaka.app.ui.history.HistoryScreen
 import com.pitaka.app.ui.home.HomeScreen
 import com.pitaka.app.ui.quickadd.QuickAddMode
 import com.pitaka.app.ui.quickadd.QuickAddSheet
@@ -73,6 +74,7 @@ fun PitakaApp(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val historyState by viewModel.historyUiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val reducedMotion = rememberReducedMotionEnabled()
     val scope = rememberCoroutineScope()
@@ -193,10 +195,24 @@ fun PitakaApp(
                         modifier = Modifier.consumeWindowInsets(innerPadding),
                     )
 
-                    PitakaTab.HISTORY -> MilestonePlaceholderScreen(
-                        title = "History & Monthly Summary",
-                        message = "Searchable transaction history, filters, and monthly category bars will be built in Milestone 4.",
+                    PitakaTab.HISTORY -> HistoryScreen(
+                        historyState = historyState,
+                        wallets = state.wallets,
+                        expenseCategories = state.expenseCategories,
+                        incomeCategories = state.incomeCategories,
                         contentPadding = innerPadding,
+                        onPreviousMonth = viewModel::previousHistoryMonth,
+                        onNextMonth = viewModel::nextHistoryMonth,
+                        onQueryChange = viewModel::setHistoryQuery,
+                        onTypeFilterChange = viewModel::setHistoryTypeFilter,
+                        onWalletFilterChange = viewModel::setHistoryWalletFilter,
+                        onToggleCategoryFilter = viewModel::toggleHistoryCategoryFilter,
+                        onClearFilters = viewModel::clearHistoryFilters,
+                        onUpdateTransaction = viewModel::updateTransaction,
+                        onDeleteTransaction = viewModel::deleteTransaction,
+                        onUpdateTransferGroup = viewModel::updateTransferGroup,
+                        onDeleteTransferGroup = viewModel::deleteTransferGroup,
+                        modifier = Modifier.consumeWindowInsets(innerPadding),
                     )
 
                     PitakaTab.BILLS_UTANG -> MilestonePlaceholderScreen(

@@ -574,7 +574,7 @@ private fun TransferEntryForm(
                 showInsufficientWarning = false
                 errorMessage = null
             },
-            label = { Text("Transfer fee (optional, recorded under Transfer fees)") },
+            label = { Text("Fee (optional)") },
             prefix = { Text("₱ ") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),

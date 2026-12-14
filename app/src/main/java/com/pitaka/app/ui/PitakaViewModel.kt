@@ -12,17 +12,23 @@ import com.pitaka.app.data.local.model.WalletKind
 import com.pitaka.app.data.preferences.PitakaPreferences
 import com.pitaka.app.data.preferences.ThemeMode
 import com.pitaka.app.data.repository.LedgerRepository
+import com.pitaka.app.domain.HistoryEntry
+import com.pitaka.app.domain.HistoryFilter
+import com.pitaka.app.domain.HistoryTypeFilter
 import com.pitaka.app.domain.LedgerOverview
 import com.pitaka.app.domain.Money
 import com.pitaka.app.domain.MonthlySummary
 import com.pitaka.app.domain.SavingsOverview
 import com.pitaka.app.domain.WalletWithBalance
 import com.pitaka.app.ui.components.PrintedReceiptSlip
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import java.time.YearMonth
@@ -60,6 +66,13 @@ data class PitakaUiState(
             ?: wallets.firstOrNull()?.wallet?.id
 }
 
+data class HistoryUiState(
+    val selectedMonth: YearMonth = YearMonth.now(),
+    val filter: HistoryFilter = HistoryFilter(),
+    val monthlySummary: MonthlySummary = MonthlySummary(0L, 0L, emptyList()),
+    val entries: List<HistoryEntry> = emptyList(),
+)
+
 sealed interface PitakaEvent {
     data class ShowMessage(
         val message: String,
@@ -73,6 +86,7 @@ sealed interface UndoAction {
     data class DeleteTransferGroup(val transferGroupId: String) : UndoAction
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class PitakaViewModel(
     private val repository: LedgerRepository,
     private val preferences: PitakaPreferences,
@@ -82,6 +96,32 @@ class PitakaViewModel(
 
     private val _events = Channel<PitakaEvent>(Channel.BUFFERED)
     val events: Flow<PitakaEvent> = _events.receiveAsFlow()
+
+    private val selectedHistoryMonth = MutableStateFlow(currentMonth)
+    private val historyFilter = MutableStateFlow(HistoryFilter())
+
+    val historyUiState: StateFlow<HistoryUiState> = combine(
+        selectedHistoryMonth,
+        historyFilter,
+    ) { month, filter -> month to filter }
+        .flatMapLatest { (month, filter) ->
+            combine(
+                repository.observeMonthlySummary(month, zoneId),
+                repository.observeHistoryEntries(month, filter, zoneId),
+            ) { summary, entries ->
+                HistoryUiState(
+                    selectedMonth = month,
+                    filter = filter,
+                    monthlySummary = summary,
+                    entries = entries,
+                )
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = HistoryUiState(selectedMonth = currentMonth),
+        )
 
     private val coreDataFlow = combine(
         repository.observeLedgerOverview(currentMonth, zoneId),
@@ -124,6 +164,80 @@ class PitakaViewModel(
 
     fun setThemeMode(mode: ThemeMode) {
         preferences.setThemeMode(mode)
+    }
+
+    fun previousHistoryMonth() {
+        selectedHistoryMonth.value = selectedHistoryMonth.value.minusMonths(1)
+    }
+
+    fun nextHistoryMonth() {
+        selectedHistoryMonth.value = selectedHistoryMonth.value.plusMonths(1)
+    }
+
+    fun setHistoryQuery(query: String) {
+        historyFilter.value = historyFilter.value.copy(query = query)
+    }
+
+    fun setHistoryTypeFilter(type: HistoryTypeFilter) {
+        historyFilter.value = historyFilter.value.copy(type = type)
+    }
+
+    fun setHistoryWalletFilter(walletId: String?) {
+        historyFilter.value = historyFilter.value.copy(walletId = walletId)
+    }
+
+    fun toggleHistoryCategoryFilter(categoryId: String) {
+        val current = historyFilter.value.categoryId
+        historyFilter.value = historyFilter.value.copy(
+            categoryId = if (current == categoryId) null else categoryId,
+        )
+    }
+
+    fun clearHistoryFilters() {
+        historyFilter.value = HistoryFilter()
+    }
+
+    suspend fun updateTransaction(
+        transactionId: String,
+        amountCentavos: Long,
+        walletId: String,
+        categoryId: String?,
+        note: String,
+        occurredAtMillis: Long,
+    ): Result<Unit> = runCatching {
+        repository.updateTransaction(
+            transactionId = transactionId,
+            amountCentavos = amountCentavos,
+            walletId = walletId,
+            categoryId = categoryId,
+            note = note,
+            occurredAtMillis = occurredAtMillis,
+        )
+        _events.send(PitakaEvent.ShowMessage("Entry updated"))
+    }
+
+    suspend fun updateTransferGroup(
+        transferGroupId: String,
+        amountCentavos: Long,
+        feeCentavos: Long,
+        note: String,
+        occurredAtMillis: Long,
+    ): Result<Unit> = runCatching {
+        repository.updateTransferGroup(
+            transferGroupId = transferGroupId,
+            amountCentavos = amountCentavos,
+            feeCentavos = feeCentavos,
+            note = note,
+            occurredAtMillis = occurredAtMillis,
+        )
+        _events.send(PitakaEvent.ShowMessage("Transfer updated"))
+    }
+
+    suspend fun deleteTransferGroup(transferGroupId: String): Result<Unit> = runCatching {
+        repository.deleteTransferGroup(transferGroupId)
+        _events.send(PitakaEvent.ShowMessage("Transfer deleted"))
+    }.onFailure { err ->
+        _events.send(PitakaEvent.ShowMessage(err.message ?: "Could not delete transfer"))
     }
 
     suspend fun saveExpense(

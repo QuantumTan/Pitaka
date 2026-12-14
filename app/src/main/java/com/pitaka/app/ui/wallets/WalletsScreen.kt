@@ -1,6 +1,7 @@
 package com.pitaka.app.ui.wallets
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,8 +15,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -34,6 +35,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -101,7 +103,7 @@ fun WalletsScreen(
                     IconButton(onClick = onOpenTransfer) {
                         Icon(
                             imageVector = Icons.Outlined.SwapHoriz,
-                            contentDescription = "Transfer between wallets",
+                            contentDescription = "Transfer",
                         )
                     }
                     IconButton(onClick = { showAddWalletSheet = true }) {
@@ -122,12 +124,12 @@ fun WalletsScreen(
                 .fillMaxSize()
                 .consumeWindowInsets(innerPadding),
             contentPadding = PaddingValues(
-                top = innerPadding.calculateTopPadding() + 8.dp,
+                top = innerPadding.calculateTopPadding() + 6.dp,
                 bottom = innerPadding.calculateBottomPadding() + 32.dp,
-                start = 20.dp,
-                end = 20.dp,
+                start = 18.dp,
+                end = 18.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item(key = "wallets_actions") {
                 Row(
@@ -140,7 +142,7 @@ fun WalletsScreen(
                             .weight(1f)
                             .sizeIn(minHeight = 48.dp),
                     ) {
-                        Text("Opening balances")
+                        Text("Opening")
                     }
                     Button(
                         onClick = onOpenTransfer,
@@ -153,38 +155,24 @@ fun WalletsScreen(
                 }
             }
 
-            item(key = "everyday_header") {
-                Spacer(modifier = Modifier.height(4.dp))
-                WalletGroupHeader(
-                    title = "Everyday wallets",
+            item(key = "everyday_group") {
+                WalletGroupCard(
+                    title = "Everyday",
                     subtotalCentavos = state.overview.everydayTotalCentavos,
+                    wallets = state.everydayWallets,
+                    onEditOpening = { editingOpeningWalletId = it },
+                    onAdjustBalance = { adjustingWalletId = it },
                 )
             }
 
-            items(items = state.everydayWallets, key = { it.wallet.id }) { item ->
-                WalletRow(
-                    item = item,
-                    onEditOpening = { editingOpeningWalletId = item.wallet.id },
-                    onAdjustBalance = { adjustingWalletId = item.wallet.id },
-                )
-                HorizontalDivider(color = extended.hairlineRule)
-            }
-
-            item(key = "savings_header") {
-                Spacer(modifier = Modifier.height(8.dp))
-                WalletGroupHeader(
-                    title = "Savings wallets",
+            item(key = "savings_group") {
+                WalletGroupCard(
+                    title = "Savings",
                     subtotalCentavos = state.overview.totalSavingsCentavos,
+                    wallets = state.savingsWallets,
+                    onEditOpening = { editingOpeningWalletId = it },
+                    onAdjustBalance = { adjustingWalletId = it },
                 )
-            }
-
-            items(items = state.savingsWallets, key = { it.wallet.id }) { item ->
-                WalletRow(
-                    item = item,
-                    onEditOpening = { editingOpeningWalletId = item.wallet.id },
-                    onAdjustBalance = { adjustingWalletId = item.wallet.id },
-                )
-                HorizontalDivider(color = extended.hairlineRule)
             }
         }
     }
@@ -214,25 +202,53 @@ fun WalletsScreen(
 }
 
 @Composable
-private fun WalletGroupHeader(
+private fun WalletGroupCard(
     title: String,
     subtotalCentavos: Long,
+    wallets: List<WalletWithBalance>,
+    onEditOpening: (String) -> Unit,
+    onAdjustBalance: (String) -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = Money.formatPhp(subtotalCentavos),
-            style = PitakaAmountStyles.row,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+    val extended = PitakaThemeDefaults.colors
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = Money.formatPhp(subtotalCentavos),
+                style = PitakaAmountStyles.row,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, extended.hairlineRule),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                wallets.forEachIndexed { index, item ->
+                    WalletRow(
+                        item = item,
+                        onEditOpening = { onEditOpening(item.wallet.id) },
+                        onAdjustBalance = { onAdjustBalance(item.wallet.id) },
+                    )
+                    if (index < wallets.lastIndex) {
+                        HorizontalDivider(
+                            color = extended.hairlineRule,
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -246,38 +262,42 @@ private fun WalletRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         ResiboDottedLeaderRow(
             label = item.wallet.name,
             value = Money.formatPhp(item.balanceCentavos),
-            labelColor = MaterialTheme.colorScheme.onBackground,
+            labelColor = MaterialTheme.colorScheme.onSurface,
             valueColor = if (item.wallet.kind == WalletKind.SAVINGS) {
                 extended.savingsAccent
             } else {
-                MaterialTheme.colorScheme.onBackground
+                MaterialTheme.colorScheme.onSurface
             },
         )
-        Text(
-            text = "${item.wallet.kind.displayLabel()} · Opening ${Money.formatPhp(item.wallet.openingBalanceCentavos)}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(
-                onClick = onEditOpening,
-                modifier = Modifier.sizeIn(minHeight = 48.dp),
-            ) {
-                Text("Set opening")
-            }
-            TextButton(
-                onClick = onAdjustBalance,
-                modifier = Modifier.sizeIn(minHeight = 48.dp),
-            ) {
-                Text("Adjust balance")
+            Text(
+                text = item.wallet.kind.displayLabel(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                TextButton(
+                    onClick = onEditOpening,
+                    modifier = Modifier.sizeIn(minHeight = 48.dp),
+                ) {
+                    Text("Opening")
+                }
+                TextButton(
+                    onClick = onAdjustBalance,
+                    modifier = Modifier.sizeIn(minHeight = 48.dp),
+                ) {
+                    Text("Adjust")
+                }
             }
         }
     }
@@ -313,13 +333,10 @@ fun OpeningBalancesSheet(
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            Text(text = "Starting balances", style = MaterialTheme.typography.titleLarge)
             Text(
-                text = "Set starting balances",
-                style = MaterialTheme.typography.titleLarge,
-            )
-            Text(
-                text = "Enter how much each wallet starts with. Opening balances never count as income.",
-                style = MaterialTheme.typography.bodyMedium,
+                text = "Not counted as income.",
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
@@ -330,7 +347,7 @@ fun OpeningBalancesSheet(
                         inputs[item.wallet.id] = it
                         errorMessage = null
                     },
-                    label = { Text("${item.wallet.name} (${item.wallet.kind.displayLabel()})") },
+                    label = { Text("${item.wallet.name} · ${item.wallet.kind.displayLabel()}") },
                     prefix = { Text("₱ ") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -341,7 +358,7 @@ fun OpeningBalancesSheet(
             if (errorMessage != null) {
                 Text(
                     text = errorMessage!!,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
             }
@@ -366,7 +383,7 @@ fun OpeningBalancesSheet(
                             val raw = inputs[item.wallet.id].orEmpty().trim()
                             val centavos = if (raw.isEmpty()) 0L else Money.parsePesosToCentavos(raw)
                             if (centavos == null) {
-                                errorMessage = "Enter a valid non-negative peso amount for ${item.wallet.name}."
+                                errorMessage = "Invalid amount for ${item.wallet.name}."
                                 return@Button
                             }
                             parsed[item.wallet.id] = centavos
@@ -376,7 +393,7 @@ fun OpeningBalancesSheet(
                             onSaveAll(parsed)
                                 .onSuccess { onDismiss() }
                                 .onFailure { err ->
-                                    errorMessage = err.message ?: "Could not save opening balances."
+                                    errorMessage = err.message ?: "Could not save."
                                     isSaving = false
                                 }
                         }
@@ -385,7 +402,7 @@ fun OpeningBalancesSheet(
                         .weight(1f)
                         .sizeIn(minHeight = 48.dp),
                 ) {
-                    Text("Save balances")
+                    Text("Save")
                 }
             }
             Spacer(modifier = Modifier.height(12.dp))
@@ -418,10 +435,7 @@ private fun AddWalletSheet(
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = "Add wallet",
-                style = MaterialTheme.typography.titleLarge,
-            )
+            Text(text = "New wallet", style = MaterialTheme.typography.titleLarge)
 
             OutlinedTextField(
                 value = name,
@@ -429,17 +443,12 @@ private fun AddWalletSheet(
                     name = it
                     errorMessage = null
                 },
-                label = { Text("Wallet name") },
-                placeholder = { Text("e.g., Maya, BPI, Alkansya") },
+                label = { Text("Name") },
+                placeholder = { Text("Maya, BPI, Alkansya") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Text(
-                text = "Wallet type",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -459,7 +468,7 @@ private fun AddWalletSheet(
                     openingInput = it
                     errorMessage = null
                 },
-                label = { Text("Opening balance (not counted as income)") },
+                label = { Text("Opening balance") },
                 prefix = { Text("₱ ") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -469,7 +478,7 @@ private fun AddWalletSheet(
             if (errorMessage != null) {
                 Text(
                     text = errorMessage!!,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
             }
@@ -488,7 +497,7 @@ private fun AddWalletSheet(
                         Money.parsePesosToCentavos(openingInput)
                     }
                     if (opening == null) {
-                        errorMessage = "Enter a valid non-negative opening balance."
+                        errorMessage = "Enter a valid amount."
                         return@Button
                     }
                     isSaving = true
@@ -526,11 +535,11 @@ private fun SingleOpeningBalanceDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Opening balance: ${item.wallet.name}") },
+        title = { Text(item.wallet.name) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Changing an opening balance updates your wallet total without counting as income.",
+                    text = "Not counted as income.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -562,14 +571,14 @@ private fun SingleOpeningBalanceDialog(
                 onClick = {
                     val centavos = if (input.trim().isEmpty()) 0L else Money.parsePesosToCentavos(input)
                     if (centavos == null) {
-                        errorMessage = "Enter a valid non-negative peso amount."
+                        errorMessage = "Enter a valid amount."
                         return@TextButton
                     }
                     scope.launch {
                         onSave(item.wallet.id, centavos)
                             .onSuccess { onDismiss() }
                             .onFailure { err ->
-                                errorMessage = err.message ?: "Could not update opening balance."
+                                errorMessage = err.message ?: "Could not update."
                             }
                     }
                 },
@@ -602,7 +611,7 @@ private fun AdjustBalanceDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Current balance: ${Money.formatPhp(item.balanceCentavos)}. Adjustments reconcile your real balance and never count as income or expenses.",
+                    text = "Current: ${Money.formatPhp(item.balanceCentavos)} · Not income/expense",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -612,14 +621,14 @@ private fun AdjustBalanceDialog(
                         actualInput = it
                         errorMessage = null
                     },
-                    label = { Text("Actual counted balance") },
+                    label = { Text("Actual balance") },
                     prefix = { Text("₱ ") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 )
                 if (diff != null && diff != 0L) {
                     Text(
-                        text = "Difference: ${Money.formatPhp(diff, showSign = true)}",
+                        text = "Delta: ${Money.formatPhp(diff, showSign = true)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -627,7 +636,7 @@ private fun AdjustBalanceDialog(
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
-                    label = { Text("Note (optional)") },
+                    label = { Text("Note") },
                     singleLine = true,
                 )
                 if (errorMessage != null) {
@@ -647,19 +656,19 @@ private fun AdjustBalanceDialog(
                 onClick = {
                     val actual = Money.parsePesosToCentavos(actualInput)
                     if (actual == null) {
-                        errorMessage = "Enter a valid non-negative peso amount."
+                        errorMessage = "Enter a valid amount."
                         return@TextButton
                     }
                     scope.launch {
                         onSave(item.wallet.id, actual, note, System.currentTimeMillis())
                             .onSuccess { onDismiss() }
                             .onFailure { err ->
-                                errorMessage = err.message ?: "Could not adjust balance."
+                                errorMessage = err.message ?: "Could not adjust."
                             }
                     }
                 },
             ) {
-                Text("Save adjustment")
+                Text("Save")
             }
         },
     )

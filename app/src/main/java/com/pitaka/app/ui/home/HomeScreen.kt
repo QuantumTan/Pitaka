@@ -7,15 +7,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
@@ -78,12 +75,12 @@ fun HomeScreen(
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            top = contentPadding.calculateTopPadding() + 8.dp,
+            top = contentPadding.calculateTopPadding() + 6.dp,
             bottom = contentPadding.calculateBottomPadding() + 96.dp,
-            start = 20.dp,
-            end = 20.dp,
+            start = 18.dp,
+            end = 18.dp,
         ),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item(key = "home_header") {
             Row(
@@ -134,24 +131,30 @@ fun HomeScreen(
             item(key = "first_time_setup") {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, extended.hairlineRule),
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text(
-                            text = "Start with what you hold today",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = "Enter starting balances for Cash, GCash, or Savings. Opening balances never count as income.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Starting balances",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Not counted as income",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -179,50 +182,80 @@ fun HomeScreen(
         }
 
         item(key = "upcoming_bills_utang") {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SectionHeader(
-                    title = "Upcoming bills & utang",
-                    actionLabel = "Open",
-                    onActionClick = onOpenBillsUtangTab,
-                )
-                Text(
-                    text = "No upcoming bills or utang recorded yet.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button, onClick = onOpenBillsUtangTab),
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, extended.hairlineRule),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .sizeIn(minHeight = 52.dp)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Bills & Utang",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Nothing due soon",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                        contentDescription = "Open Bills and Utang",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
 
-        item(key = "recent_header") {
-            Column {
-                HorizontalDivider(color = extended.hairlineRule)
-                Spacer(modifier = Modifier.height(6.dp))
+        item(key = "recent_block") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 SectionHeader(
-                    title = "Recent activity",
+                    title = "Recent",
                     actionLabel = if (state.recentTransactions.isNotEmpty()) "See all" else null,
                     onActionClick = onOpenHistoryTab,
                 )
-            }
-        }
-
-        if (state.recentTransactions.isEmpty()) {
-            item(key = "recent_empty") {
-                Text(
-                    text = "No entries yet. Tap Add below to record an expense, income, or transfer.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        } else {
-            items(
-                items = state.recentTransactions,
-                key = { it.id },
-            ) { row ->
-                RecentActivityRow(
-                    row = row,
-                    onDelete = { onDeleteTransaction(row.id) },
-                )
-                ResiboDashedDivider(color = extended.hairlineRule)
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, extended.hairlineRule),
+                ) {
+                    if (state.recentTransactions.isEmpty()) {
+                        Text(
+                            text = "No entries yet",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    } else {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            state.recentTransactions.forEachIndexed { index, row ->
+                                RecentActivityRow(
+                                    row = row,
+                                    onDelete = { onDeleteTransaction(row.id) },
+                                )
+                                if (index < state.recentTransactions.lastIndex) {
+                                    ResiboDashedDivider(
+                                        color = extended.hairlineRule,
+                                        modifier = Modifier.padding(horizontal = 14.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -248,16 +281,15 @@ private fun HomeReceiptSlip(
     Column(modifier = Modifier.fillMaxWidth()) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp),
+            shape = RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp),
             color = receiptSurface,
             border = BorderStroke(1.dp, extended.hairlineRule),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // Receipt header strip
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 6.dp),
+                        .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -275,12 +307,12 @@ private fun HomeReceiptSlip(
                             .semantics(mergeDescendants = true) {}
                             .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.AccountBalanceWallet,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(15.dp),
                             tint = MaterialTheme.colorScheme.primary,
                         )
                         Text(
@@ -291,18 +323,17 @@ private fun HomeReceiptSlip(
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                             tint = MaterialTheme.colorScheme.primary,
                         )
                     }
                 }
 
-                // Itemized balance lines with dotted leaders
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     ResiboDottedLeaderRow(
                         label = "Everyday wallets",
@@ -320,16 +351,15 @@ private fun HomeReceiptSlip(
                             .padding(vertical = 2.dp),
                     )
 
-                    ResiboDashedDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    ResiboDashedDivider(modifier = Modifier.padding(vertical = 2.dp))
 
-                    // Total Money hero total
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(role = Role.Button, onClick = onOpenWallets)
                             .semantics(mergeDescendants = true) {}
                             .padding(vertical = 2.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
                             text = "TOTAL MONEY",
@@ -349,62 +379,41 @@ private fun HomeReceiptSlip(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
                 HorizontalDivider(color = extended.hairlineRule)
 
-                // Compact monthly cashflow band at the foot of the receipt
-                Column(
+                // Compact 3-column month summary band
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(extended.receiptBand)
                         .clickable(role = Role.Button, onClick = onOpenHistoryTab)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "$monthLabel income",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = Money.formatPhp(monthIncomeCentavos, showSign = true),
-                                style = PitakaAmountStyles.row,
-                                color = extended.savingsAccent,
-                            )
-                        }
-                        Column(
-                            horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text = "$monthLabel expenses",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = if (monthExpenseCentavos > 0L) {
-                                    Money.formatPhp(-monthExpenseCentavos)
-                                } else {
-                                    Money.formatPhp(0L)
-                                },
-                                style = PitakaAmountStyles.row,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-                    ResiboDottedLeaderRow(
+                    CompactStatColumn(
+                        label = "In",
+                        value = Money.formatPhp(monthIncomeCentavos, showSign = true),
+                        valueColor = extended.savingsAccent,
+                        alignment = Alignment.Start,
+                        modifier = Modifier.weight(1f),
+                    )
+                    CompactStatColumn(
+                        label = "Out",
+                        value = if (monthExpenseCentavos > 0L) {
+                            Money.formatPhp(-monthExpenseCentavos)
+                        } else {
+                            Money.formatPhp(0L)
+                        },
+                        valueColor = MaterialTheme.colorScheme.onSurface,
+                        alignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.weight(1f),
+                    )
+                    CompactStatColumn(
                         label = "Month net",
                         value = Money.formatPhp(monthNetCentavos, showSign = true),
-                        valueColor = if (monthNetCentavos >= 0L) {
-                            extended.savingsAccent
-                        } else {
-                            extended.overdueAlert
-                        },
+                        valueColor = if (monthNetCentavos >= 0L) extended.savingsAccent else extended.overdueAlert,
+                        alignment = Alignment.End,
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
@@ -412,6 +421,35 @@ private fun HomeReceiptSlip(
         ResiboReceiptEdge(
             fillColor = extended.receiptBand,
             borderColor = extended.hairlineRule,
+        )
+    }
+}
+
+@Composable
+private fun CompactStatColumn(
+    label: String,
+    value: String,
+    valueColor: androidx.compose.ui.graphics.Color,
+    alignment: Alignment.Horizontal,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.semantics(mergeDescendants = true) {},
+        horizontalAlignment = alignment,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+        Text(
+            text = value,
+            style = PitakaAmountStyles.row,
+            color = valueColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -427,11 +465,11 @@ private fun RecentActivityRow(
         TransactionType.INCOME -> row.categoryName ?: "Income"
         TransactionType.TRANSFER_OUT -> "Transfer out"
         TransactionType.TRANSFER_IN -> "Transfer in"
-        TransactionType.DEBT_BORROWED -> "Borrowed utang"
-        TransactionType.DEBT_LENT -> "Lent utang"
+        TransactionType.DEBT_BORROWED -> "Borrowed"
+        TransactionType.DEBT_LENT -> "Lent"
         TransactionType.DEBT_REPAYMENT_OUT -> "Utang paid"
         TransactionType.DEBT_REPAYMENT_IN -> "Utang collected"
-        TransactionType.ADJUSTMENT_IN, TransactionType.ADJUSTMENT_OUT -> "Balance adjustment"
+        TransactionType.ADJUSTMENT_IN, TransactionType.ADJUSTMENT_OUT -> "Adjustment"
     }
 
     val signedAmount = when (row.type) {
@@ -450,15 +488,14 @@ private fun RecentActivityRow(
 
     val amountColor = when (row.type) {
         TransactionType.INCOME -> extended.savingsAccent
-        TransactionType.EXPENSE -> MaterialTheme.colorScheme.onBackground
+        TransactionType.EXPENSE -> MaterialTheme.colorScheme.onSurface
         else -> extended.neutralTransfer
     }
 
-    val dateText = formatShortDate(row.occurredAtMillis)
     val subtitle = buildString {
         append(row.walletName)
         append(" · ")
-        append(dateText)
+        append(formatShortDate(row.occurredAtMillis))
         if (row.note.isNotBlank()) {
             append(" · ")
             append(row.note)
@@ -468,10 +505,10 @@ private fun RecentActivityRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .sizeIn(minHeight = 56.dp)
-            .padding(vertical = 8.dp),
+            .sizeIn(minHeight = 52.dp)
+            .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Column(
             modifier = Modifier
@@ -481,8 +518,8 @@ private fun RecentActivityRow(
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onBackground,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -510,7 +547,7 @@ private fun RecentActivityRow(
                 imageVector = Icons.Outlined.DeleteOutline,
                 contentDescription = "Delete $title entry",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(18.dp),
             )
         }
     }

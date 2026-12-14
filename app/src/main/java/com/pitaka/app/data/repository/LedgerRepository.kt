@@ -20,6 +20,9 @@ import com.pitaka.app.data.local.model.TransactionType
 import com.pitaka.app.data.local.model.WalletKind
 import com.pitaka.app.domain.CategorySpend
 import com.pitaka.app.domain.DebtWithBalance
+import com.pitaka.app.domain.HistoryEntry
+import com.pitaka.app.domain.HistoryFilter
+import com.pitaka.app.domain.HistoryTypeFilter
 import com.pitaka.app.domain.LedgerOverview
 import com.pitaka.app.domain.Money
 import com.pitaka.app.domain.MonthlySummary
@@ -73,6 +76,170 @@ class LedgerRepository(
 
     fun observeRecentTransactions(limit: Int = 10): Flow<List<RecentTransactionRow>> {
         return transactionDao.observeRecent(limit)
+    }
+
+    fun observeHistoryEntries(
+        yearMonth: YearMonth,
+        filter: HistoryFilter = HistoryFilter(),
+        zoneId: ZoneId = ZoneId.of("UTC"),
+    ): Flow<List<HistoryEntry>> {
+        val startMillis = yearMonth.atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val endExclusiveMillis = yearMonth.plusMonths(1).atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+        return transactionDao.observeInRange(startMillis, endExclusiveMillis).map { rows ->
+            val rawEntries: List<HistoryEntry> =
+                if (filter.type == HistoryTypeFilter.EXPENSES || filter.categoryId != null) {
+                    rows.map { row ->
+                        HistoryEntry.Single(
+                            id = row.id,
+                            type = row.type,
+                            amountCentavos = row.amountCentavos,
+                            walletId = row.walletId,
+                            walletName = row.walletName,
+                            categoryId = row.categoryId,
+                            categoryName = row.categoryName,
+                            note = row.note,
+                            occurredAtMillis = row.occurredAtMillis,
+                            billOccurrenceId = row.billOccurrenceId,
+                            debtPaymentId = row.debtPaymentId,
+                            transferGroupId = row.transferGroupId,
+                        )
+                    }
+                } else {
+                    val groupedTransfers = rows
+                        .filter { it.transferGroupId != null }
+                        .groupBy { it.transferGroupId!! }
+                    val emittedGroups = hashSetOf<String>()
+
+                    buildList {
+                        for (row in rows) {
+                            val groupId = row.transferGroupId
+                            if (groupId != null) {
+                                if (!emittedGroups.add(groupId)) continue
+                                val legs = groupedTransfers[groupId].orEmpty()
+                                val outLeg = legs.firstOrNull { it.type == TransactionType.TRANSFER_OUT }
+                                val inLeg = legs.firstOrNull { it.type == TransactionType.TRANSFER_IN }
+                                val feeLeg = legs.firstOrNull { it.type == TransactionType.EXPENSE }
+                                if (outLeg != null && inLeg != null) {
+                                    add(
+                                        HistoryEntry.Transfer(
+                                            transferGroupId = groupId,
+                                            fromWalletId = outLeg.walletId,
+                                            fromWalletName = outLeg.walletName,
+                                            toWalletId = inLeg.walletId,
+                                            toWalletName = inLeg.walletName,
+                                            amountCentavos = outLeg.amountCentavos,
+                                            feeCentavos = feeLeg?.amountCentavos ?: 0L,
+                                            note = outLeg.note,
+                                            occurredAtMillis = outLeg.occurredAtMillis,
+                                        ),
+                                    )
+                                } else {
+                                    legs.forEach { leg ->
+                                        add(
+                                            HistoryEntry.Single(
+                                                id = leg.id,
+                                                type = leg.type,
+                                                amountCentavos = leg.amountCentavos,
+                                                walletId = leg.walletId,
+                                                walletName = leg.walletName,
+                                                categoryId = leg.categoryId,
+                                                categoryName = leg.categoryName,
+                                                note = leg.note,
+                                                occurredAtMillis = leg.occurredAtMillis,
+                                                billOccurrenceId = leg.billOccurrenceId,
+                                                debtPaymentId = leg.debtPaymentId,
+                                                transferGroupId = leg.transferGroupId,
+                                            ),
+                                        )
+                                    }
+                                }
+                            } else {
+                                add(
+                                    HistoryEntry.Single(
+                                        id = row.id,
+                                        type = row.type,
+                                        amountCentavos = row.amountCentavos,
+                                        walletId = row.walletId,
+                                        walletName = row.walletName,
+                                        categoryId = row.categoryId,
+                                        categoryName = row.categoryName,
+                                        note = row.note,
+                                        occurredAtMillis = row.occurredAtMillis,
+                                        billOccurrenceId = row.billOccurrenceId,
+                                        debtPaymentId = row.debtPaymentId,
+                                        transferGroupId = null,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+
+            val query = filter.query.trim().lowercase(Locale.US)
+            rawEntries.filter { entry ->
+                matchesHistoryFilter(entry, filter, query)
+            }
+        }
+    }
+
+    private fun matchesHistoryFilter(
+        entry: HistoryEntry,
+        filter: HistoryFilter,
+        normalizedQuery: String,
+    ): Boolean {
+        val typeMatches = when (filter.type) {
+            HistoryTypeFilter.ALL -> true
+            HistoryTypeFilter.EXPENSES -> entry is HistoryEntry.Single && entry.type == TransactionType.EXPENSE
+            HistoryTypeFilter.INCOME -> entry is HistoryEntry.Single && entry.type == TransactionType.INCOME
+            HistoryTypeFilter.TRANSFERS -> entry is HistoryEntry.Transfer ||
+                (entry is HistoryEntry.Single && (entry.type == TransactionType.TRANSFER_OUT || entry.type == TransactionType.TRANSFER_IN))
+            HistoryTypeFilter.UTANG -> entry is HistoryEntry.Single && (
+                entry.type == TransactionType.DEBT_BORROWED ||
+                    entry.type == TransactionType.DEBT_LENT ||
+                    entry.type == TransactionType.DEBT_REPAYMENT_IN ||
+                    entry.type == TransactionType.DEBT_REPAYMENT_OUT
+                )
+            HistoryTypeFilter.ADJUSTMENTS -> entry is HistoryEntry.Single && (
+                entry.type == TransactionType.ADJUSTMENT_IN ||
+                    entry.type == TransactionType.ADJUSTMENT_OUT
+                )
+        }
+        if (!typeMatches) return false
+
+        if (filter.walletId != null) {
+            val walletMatches = when (entry) {
+                is HistoryEntry.Single -> entry.walletId == filter.walletId
+                is HistoryEntry.Transfer ->
+                    entry.fromWalletId == filter.walletId || entry.toWalletId == filter.walletId
+            }
+            if (!walletMatches) return false
+        }
+
+        if (filter.categoryId != null) {
+            val catMatches = entry is HistoryEntry.Single && entry.categoryId == filter.categoryId
+            if (!catMatches) return false
+        }
+
+        if (normalizedQuery.isNotEmpty()) {
+            val searchable = when (entry) {
+                is HistoryEntry.Single -> listOfNotNull(
+                    entry.categoryName,
+                    entry.walletName,
+                    entry.note,
+                    entry.type.name.replace('_', ' '),
+                ).joinToString(" ").lowercase(Locale.US)
+
+                is HistoryEntry.Transfer -> listOf(
+                    "transfer",
+                    entry.fromWalletName,
+                    entry.toWalletName,
+                    entry.note,
+                ).joinToString(" ").lowercase(Locale.US)
+            }
+            if (!searchable.contains(normalizedQuery)) return false
+        }
+
+        return true
     }
 
     fun observeSavingsBreakdown(): Flow<List<SavingsWalletBreakdown>> {
@@ -386,6 +553,118 @@ class LedgerRepository(
             }
             transactionDao.updateAmount(transactionId, newAmountCentavos)
             assertSavingsGoalsWithinBalance(existing.walletId)
+        }
+    }
+
+    suspend fun updateTransaction(
+        transactionId: String,
+        amountCentavos: Long,
+        walletId: String,
+        categoryId: String?,
+        note: String,
+        occurredAtMillis: Long,
+    ) {
+        require(amountCentavos > 0L) { "Amount must be greater than zero" }
+        database.withTransaction {
+            val existing = requireNotNull(transactionDao.getById(transactionId)) {
+                "Transaction not found"
+            }
+            require(existing.transferGroupId == null && existing.debtPaymentId == null) {
+                "Linked transfers and utang payments must be edited through their dedicated view"
+            }
+            if (existing.type == TransactionType.EXPENSE || existing.type == TransactionType.INCOME) {
+                require(!categoryId.isNullOrBlank()) { "Category is required" }
+            }
+            requireNotNull(walletDao.getById(walletId)) { "Wallet not found" }
+
+            transactionDao.updateFull(
+                id = transactionId,
+                amountCentavos = amountCentavos,
+                walletId = walletId,
+                categoryId = categoryId,
+                note = note.trim(),
+                occurredAtMillis = occurredAtMillis,
+            )
+            assertSavingsGoalsWithinBalance(existing.walletId)
+            if (walletId != existing.walletId) {
+                assertSavingsGoalsWithinBalance(walletId)
+            }
+        }
+    }
+
+    suspend fun updateTransferGroup(
+        transferGroupId: String,
+        amountCentavos: Long,
+        feeCentavos: Long,
+        note: String,
+        occurredAtMillis: Long,
+    ) {
+        require(amountCentavos > 0L) { "Transfer amount must be greater than zero" }
+        require(feeCentavos >= 0L) { "Transfer fee cannot be negative" }
+        val trimmedNote = note.trim()
+
+        database.withTransaction {
+            val legs = transactionDao.getByTransferGroup(transferGroupId)
+            val outLeg = requireNotNull(legs.firstOrNull { it.type == TransactionType.TRANSFER_OUT }) {
+                "Transfer not found"
+            }
+            val inLeg = requireNotNull(legs.firstOrNull { it.type == TransactionType.TRANSFER_IN }) {
+                "Transfer destination leg not found"
+            }
+            val feeLeg = legs.firstOrNull { it.type == TransactionType.EXPENSE }
+
+            transactionDao.updateFull(
+                id = outLeg.id,
+                amountCentavos = amountCentavos,
+                walletId = outLeg.walletId,
+                categoryId = null,
+                note = trimmedNote,
+                occurredAtMillis = occurredAtMillis,
+            )
+            transactionDao.updateFull(
+                id = inLeg.id,
+                amountCentavos = amountCentavos,
+                walletId = inLeg.walletId,
+                categoryId = null,
+                note = trimmedNote,
+                occurredAtMillis = occurredAtMillis,
+            )
+
+            when {
+                feeCentavos > 0L && feeLeg != null -> {
+                    transactionDao.updateFull(
+                        id = feeLeg.id,
+                        amountCentavos = feeCentavos,
+                        walletId = outLeg.walletId,
+                        categoryId = StarterDataSeeder.CAT_EXPENSE_TRANSFER_FEES_ID,
+                        note = trimmedNote.ifEmpty { "Transfer fee" },
+                        occurredAtMillis = occurredAtMillis,
+                    )
+                }
+                feeCentavos > 0L && feeLeg == null -> {
+                    transactionDao.insert(
+                        TransactionEntity(
+                            id = newId(),
+                            type = TransactionType.EXPENSE,
+                            amountCentavos = feeCentavos,
+                            walletId = outLeg.walletId,
+                            categoryId = StarterDataSeeder.CAT_EXPENSE_TRANSFER_FEES_ID,
+                            transferGroupId = transferGroupId,
+                            billOccurrenceId = null,
+                            debtPaymentId = null,
+                            note = trimmedNote.ifEmpty { "Transfer fee" },
+                            occurredAtMillis = occurredAtMillis,
+                            createdAtMillis = outLeg.createdAtMillis,
+                        ),
+                    )
+                }
+                feeCentavos == 0L && feeLeg != null -> {
+                    transactionDao.deleteById(feeLeg.id)
+                }
+            }
+
+            assertSavingsGoalsWithinBalance(outLeg.walletId)
+            assertSavingsGoalsWithinBalance(inLeg.walletId)
         }
     }
 
