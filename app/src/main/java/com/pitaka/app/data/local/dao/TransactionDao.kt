@@ -55,6 +55,17 @@ interface TransactionDao {
 
     @Query(
         """
+        SELECT t.*
+        FROM transactions t
+        INNER JOIN wallets w ON w.id = t.walletId
+        WHERE w.kind = 'SAVINGS' AND w.isArchived = 0
+        ORDER BY t.occurredAtMillis ASC
+        """,
+    )
+    fun observeSavingsWalletTransactions(): Flow<List<TransactionEntity>>
+
+    @Query(
+        """
         SELECT
             t.id AS id,
             t.type AS type,

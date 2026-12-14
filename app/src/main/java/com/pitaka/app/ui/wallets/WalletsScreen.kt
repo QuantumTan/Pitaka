@@ -55,6 +55,7 @@ import com.pitaka.app.data.local.model.WalletKind
 import com.pitaka.app.domain.Money
 import com.pitaka.app.domain.WalletWithBalance
 import com.pitaka.app.ui.PitakaUiState
+import com.pitaka.app.ui.components.ResiboDottedLeaderRow
 import com.pitaka.app.ui.components.displayLabel
 import com.pitaka.app.ui.theme.PitakaAmountStyles
 import com.pitaka.app.ui.theme.PitakaThemeDefaults
@@ -246,35 +247,23 @@ private fun WalletRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = item.wallet.name,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                Text(
-                    text = "${item.wallet.kind.displayLabel()} · Opening ${Money.formatPhp(item.wallet.openingBalanceCentavos)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Text(
-                text = Money.formatPhp(item.balanceCentavos),
-                style = PitakaAmountStyles.section,
-                color = if (item.wallet.kind == WalletKind.SAVINGS) {
-                    extended.savingsAccent
-                } else {
-                    MaterialTheme.colorScheme.onBackground
-                },
-            )
-        }
+        ResiboDottedLeaderRow(
+            label = item.wallet.name,
+            value = Money.formatPhp(item.balanceCentavos),
+            labelColor = MaterialTheme.colorScheme.onBackground,
+            valueColor = if (item.wallet.kind == WalletKind.SAVINGS) {
+                extended.savingsAccent
+            } else {
+                MaterialTheme.colorScheme.onBackground
+            },
+        )
+        Text(
+            text = "${item.wallet.kind.displayLabel()} · Opening ${Money.formatPhp(item.wallet.openingBalanceCentavos)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {

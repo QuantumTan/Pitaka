@@ -187,4 +187,50 @@ class PitakaViewModelTest {
         assertTrue(result.exceptionOrNull() is SavingsGoalOverAllocatedException)
         assertTrue(result.exceptionOrNull()!!.message!!.contains("Reduce a goal first"))
     }
+
+    @Test
+    fun savingsGoalLifecycle_inViewModel_deletesGoalWithoutDeletingRealMoney() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        repository.updateWalletOpeningBalance(StarterDataSeeder.WALLET_GCASH_ID, 300_000L)
+        repository.updateWalletOpeningBalance(StarterDataSeeder.WALLET_SAVINGS_ID, 500_000L)
+
+        assertTrue(
+            viewModel.createSavingsGoal(
+                walletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+                name = "Alkansya",
+                targetCentavos = 1_000_000L,
+                deadlineEpochDay = null,
+            ).isSuccess,
+        )
+        val goalId = repository.observeSavingsBreakdown().first().single().goals.single().goal.id
+
+        assertTrue(
+            viewModel.allocateWithinSavings(
+                goalId = goalId,
+                amountCentavos = 200_000L,
+                direction = GoalAllocationDirection.ALLOCATE,
+                note = "Set aside",
+                occurredAtMillis = dec14Millis,
+            ).isSuccess,
+        )
+        assertTrue(
+            viewModel.transferForSavingsGoal(
+                fromWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+                toWalletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+                amountCentavos = 100_000L,
+                feeCentavos = 0L,
+                note = "Top up",
+                targetGoalId = goalId,
+                occurredAtMillis = dec14Millis,
+            ).isSuccess,
+        )
+
+        assertTrue(viewModel.deleteSavingsGoal(goalId, "Alkansya").isSuccess)
+
+        val savingsOverview = repository.observeSavingsOverview(dec2026, ZoneOffset.UTC).first()
+        assertEquals(600_000L, savingsOverview.totalSavingsCentavos)
+        assertEquals(600_000L, savingsOverview.totalUnallocatedCentavos)
+        assertEquals(0L, savingsOverview.totalAllocatedCentavos)
+        assertTrue(savingsOverview.walletBreakdowns.single().goals.isEmpty())
+    }
 }

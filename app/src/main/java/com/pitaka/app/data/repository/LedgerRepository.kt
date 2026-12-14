@@ -24,8 +24,12 @@ import com.pitaka.app.domain.LedgerOverview
 import com.pitaka.app.domain.Money
 import com.pitaka.app.domain.MonthlySummary
 import com.pitaka.app.domain.SavingsGoalProgress
+import com.pitaka.app.domain.SavingsMonthPoint
+import com.pitaka.app.domain.SavingsMonthlyFlow
+import com.pitaka.app.domain.SavingsOverview
 import com.pitaka.app.domain.SavingsWalletBreakdown
 import com.pitaka.app.domain.WalletWithBalance
+import com.pitaka.app.data.local.entity.SavingsGoalEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -89,6 +93,126 @@ class LedgerRepository(
                         goals = goalsByWallet[row.wallet.id].orEmpty(),
                     )
                 }
+        }
+    }
+
+    fun observeSavingsOverview(
+        currentMonth: YearMonth,
+        zoneId: ZoneId = ZoneId.of("UTC"),
+    ): Flow<SavingsOverview> {
+        return combine(
+            observeSavingsBreakdown(),
+            transactionDao.observeSavingsWalletTransactions(),
+        ) { breakdowns, savingsTxns ->
+            val totalOpening = breakdowns.sumOf { it.wallet.openingBalanceCentavos }
+            val totalSavings = breakdowns.sumOf { it.walletBalanceCentavos }
+            val totalAllocated = breakdowns.sumOf { it.allocatedTotalCentavos }
+            val totalUnallocated = breakdowns.sumOf { it.unallocatedCentavos }
+
+            val monthStartMillis = currentMonth.atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+            val monthEndExclusiveMillis = currentMonth.plusMonths(1).atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+
+            var monthAdded = 0L
+            var monthWithdrawn = 0L
+            for (txn in savingsTxns) {
+                if (txn.occurredAtMillis in monthStartMillis until monthEndExclusiveMillis) {
+                    val signed = signedAmountForWallet(txn)
+                    if (signed > 0L) monthAdded += signed else monthWithdrawn += -signed
+                }
+            }
+
+            val months = (5 downTo 0).map { offset -> currentMonth.minusMonths(offset.toLong()) }
+            val growthPoints = months.map { ym ->
+                val endExclusive = ym.plusMonths(1).atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+                val delta = savingsTxns
+                    .asSequence()
+                    .filter { it.occurredAtMillis < endExclusive }
+                    .sumOf { signedAmountForWallet(it) }
+                SavingsMonthPoint(
+                    yearMonth = ym,
+                    balanceCentavos = totalOpening + delta,
+                )
+            }
+
+            SavingsOverview(
+                totalSavingsCentavos = totalSavings,
+                totalAllocatedCentavos = totalAllocated,
+                totalUnallocatedCentavos = totalUnallocated,
+                thisMonthFlow = SavingsMonthlyFlow(
+                    addedCentavos = monthAdded,
+                    withdrawnCentavos = monthWithdrawn,
+                ),
+                growthHistory = growthPoints,
+                walletBreakdowns = breakdowns,
+            )
+        }
+    }
+
+    fun observeGoalAllocations(goalId: String): Flow<List<SavingsGoalAllocationEntity>> {
+        return savingsGoalDao.observeAllocationsForGoal(goalId)
+    }
+
+    suspend fun createSavingsGoal(
+        walletId: String,
+        name: String,
+        targetCentavos: Long?,
+        deadlineEpochDay: Long?,
+    ): String {
+        val cleaned = name.trim()
+        require(cleaned.isNotEmpty()) { "Goal name is required" }
+        if (targetCentavos != null) {
+            require(targetCentavos > 0L) { "Target amount must be greater than zero" }
+        }
+        val id = newId()
+        database.withTransaction {
+            val wallet = requireNotNull(walletDao.getById(walletId)) { "Savings wallet not found" }
+            require(wallet.kind == WalletKind.SAVINGS) { "Goals can only be created inside a savings wallet" }
+            val nextSort = savingsGoalDao.getMaxSortOrder(walletId) + 1
+            savingsGoalDao.insert(
+                SavingsGoalEntity(
+                    id = id,
+                    walletId = walletId,
+                    name = cleaned,
+                    targetCentavos = targetCentavos,
+                    deadlineEpochDay = deadlineEpochDay,
+                    isArchived = false,
+                    sortOrder = nextSort,
+                ),
+            )
+        }
+        return id
+    }
+
+    suspend fun updateSavingsGoal(
+        goalId: String,
+        name: String,
+        targetCentavos: Long?,
+        deadlineEpochDay: Long?,
+    ) {
+        val cleaned = name.trim()
+        require(cleaned.isNotEmpty()) { "Goal name is required" }
+        if (targetCentavos != null) {
+            require(targetCentavos > 0L) { "Target amount must be greater than zero" }
+        }
+        database.withTransaction {
+            requireNotNull(savingsGoalDao.getGoalById(goalId)) { "Savings goal not found" }
+            savingsGoalDao.updateGoal(
+                goalId = goalId,
+                name = cleaned,
+                targetCentavos = targetCentavos,
+                deadlineEpochDay = deadlineEpochDay,
+            )
+        }
+    }
+
+    /**
+     * Deletes a savings goal and its virtual earmarks only.
+     * Allocated funds return to unallocated savings in the parent wallet; no real money or transactions are deleted.
+     */
+    suspend fun deleteSavingsGoal(goalId: String) {
+        database.withTransaction {
+            requireNotNull(savingsGoalDao.getGoalById(goalId)) { "Savings goal not found" }
+            savingsGoalDao.deleteGoalById(goalId)
         }
     }
 
@@ -713,6 +837,20 @@ class LedgerRepository(
                 totalAllocatedCentavos = totalAllocated,
             )
         }
+    }
+
+    private fun signedAmountForWallet(txn: TransactionEntity): Long = when (txn.type) {
+        TransactionType.INCOME,
+        TransactionType.TRANSFER_IN,
+        TransactionType.DEBT_BORROWED,
+        TransactionType.DEBT_REPAYMENT_IN,
+        TransactionType.ADJUSTMENT_IN -> txn.amountCentavos
+
+        TransactionType.EXPENSE,
+        TransactionType.TRANSFER_OUT,
+        TransactionType.DEBT_LENT,
+        TransactionType.DEBT_REPAYMENT_OUT,
+        TransactionType.ADJUSTMENT_OUT -> -txn.amountCentavos
     }
 
     private fun newId(): String = UUID.randomUUID().toString()

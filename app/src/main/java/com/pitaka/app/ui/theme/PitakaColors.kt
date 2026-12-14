@@ -6,13 +6,14 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-// Subtle Resibo Light ("Paper Slip") + Kwaderno Utang hairline tokens (all text pairs >= 5.9:1)
-private val LightCanvas = Color(0xFFF5F3EE)
-private val LightSurface = Color(0xFFFFFFFF)
-private val LightSurfaceSubtle = Color(0xFFECE9E1)
+// Subtle Resibo Light ("Paper Slip" over warm desk) + Kwaderno Utang hairline tokens (all text pairs >= 5.9:1)
+private val LightDeskCanvas = Color(0xFFECE8DF)
+private val LightReceiptSurface = Color(0xFFFFFFFF)
+private val LightSurfaceSubtle = Color(0xFFE3DEC8).copy(alpha = 0.45f)
 private val LightInkPrimary = Color(0xFF17191C)
 private val LightInkSecondary = Color(0xFF525860)
-private val LightHairlineRule = Color(0xFFDDD8CE)
+private val LightHairlineRule = Color(0xFFD6D0C4)
+private val LightDotLeader = Color(0xFFBDB6A8)
 private val LightKwadernoRule = Color(0xFFD5DEE9)
 private val LightPesoGreen = Color(0xFF14532D)
 private val LightPesoGreenContainer = Color(0xFFD8EFE0)
@@ -20,13 +21,14 @@ private val LightOverdueCrimson = Color(0xFFB42318)
 private val LightOverdueContainer = Color(0xFFFEE4E2)
 private val LightDueSoonAmber = Color(0xFF8A4B00)
 
-// Subtle Resibo Dark ("Night Ledger") + Kwaderno Utang hairline tokens (all text pairs >= 6.1:1)
-private val DarkCanvas = Color(0xFF111315)
-private val DarkSurface = Color(0xFF1B1E22)
-private val DarkSurfaceElevated = Color(0xFF22262C)
+// Subtle Resibo Dark ("Night Ledger" slip over matte graphite desk) + Kwaderno hairline tokens (all text pairs >= 6.1:1)
+private val DarkDeskCanvas = Color(0xFF0D1012)
+private val DarkReceiptSurface = Color(0xFF181C21)
+private val DarkSurfaceElevated = Color(0xFF21262D)
 private val DarkInkPrimary = Color(0xFFF2F4F7)
 private val DarkInkSecondary = Color(0xFF9BA3AE)
-private val DarkHairlineRule = Color(0xFF2D3239)
+private val DarkHairlineRule = Color(0xFF2D333B)
+private val DarkDotLeader = Color(0xFF454E59)
 private val DarkKwadernoRule = Color(0xFF253244)
 private val DarkPesoMint = Color(0xFF34D399)
 private val DarkOnPesoMint = Color(0xFF052E16)
@@ -42,13 +44,13 @@ val PitakaLightColorScheme = lightColorScheme(
     onPrimaryContainer = LightInkPrimary,
     secondary = LightInkSecondary,
     onSecondary = Color.White,
-    secondaryContainer = LightSurfaceSubtle,
+    secondaryContainer = Color(0xFFE4E0D6),
     onSecondaryContainer = LightInkPrimary,
-    background = LightCanvas,
+    background = LightDeskCanvas,
     onBackground = LightInkPrimary,
-    surface = LightSurface,
+    surface = LightReceiptSurface,
     onSurface = LightInkPrimary,
-    surfaceVariant = LightSurfaceSubtle,
+    surfaceVariant = Color(0xFFE6E2D8),
     onSurfaceVariant = LightInkSecondary,
     outline = LightHairlineRule,
     outlineVariant = LightHairlineRule,
@@ -64,12 +66,12 @@ val PitakaDarkColorScheme = darkColorScheme(
     primaryContainer = DarkPesoMintContainer,
     onPrimaryContainer = DarkInkPrimary,
     secondary = DarkInkSecondary,
-    onSecondary = DarkCanvas,
+    onSecondary = DarkDeskCanvas,
     secondaryContainer = DarkSurfaceElevated,
     onSecondaryContainer = DarkInkPrimary,
-    background = DarkCanvas,
+    background = DarkDeskCanvas,
     onBackground = DarkInkPrimary,
-    surface = DarkSurface,
+    surface = DarkReceiptSurface,
     onSurface = DarkInkPrimary,
     surfaceVariant = DarkSurfaceElevated,
     onSurfaceVariant = DarkInkSecondary,
@@ -84,29 +86,35 @@ val PitakaDarkColorScheme = darkColorScheme(
 @Immutable
 data class PitakaExtendedColors(
     val hairlineRule: Color,
+    val dotLeader: Color,
     val kwadernoRule: Color,
     val savingsAccent: Color,
     val overdueAlert: Color,
     val dueSoonWarning: Color,
     val neutralTransfer: Color,
+    val receiptBand: Color,
 )
 
 val LightPitakaExtendedColors = PitakaExtendedColors(
     hairlineRule = LightHairlineRule,
+    dotLeader = LightDotLeader,
     kwadernoRule = LightKwadernoRule,
     savingsAccent = LightPesoGreen,
     overdueAlert = LightOverdueCrimson,
     dueSoonWarning = LightDueSoonAmber,
     neutralTransfer = LightInkSecondary,
+    receiptBand = Color(0xFFF6F4EE),
 )
 
 val DarkPitakaExtendedColors = PitakaExtendedColors(
     hairlineRule = DarkHairlineRule,
+    dotLeader = DarkDotLeader,
     kwadernoRule = DarkKwadernoRule,
     savingsAccent = DarkPesoMint,
     overdueAlert = DarkOverdueCoral,
     dueSoonWarning = DarkDueSoonAmber,
     neutralTransfer = DarkInkSecondary,
+    receiptBand = Color(0xFF1F242B),
 )
 
 val LocalPitakaColors = staticCompositionLocalOf { LightPitakaExtendedColors }

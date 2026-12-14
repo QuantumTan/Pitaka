@@ -7,6 +7,7 @@ import com.pitaka.app.data.local.StarterDataSeeder
 import com.pitaka.app.data.local.dao.RecentTransactionRow
 import com.pitaka.app.data.local.entity.CategoryEntity
 import com.pitaka.app.data.local.model.CategoryDirection
+import com.pitaka.app.data.local.model.GoalAllocationDirection
 import com.pitaka.app.data.local.model.WalletKind
 import com.pitaka.app.data.preferences.PitakaPreferences
 import com.pitaka.app.data.preferences.ThemeMode
@@ -14,7 +15,9 @@ import com.pitaka.app.data.repository.LedgerRepository
 import com.pitaka.app.domain.LedgerOverview
 import com.pitaka.app.domain.Money
 import com.pitaka.app.domain.MonthlySummary
+import com.pitaka.app.domain.SavingsOverview
 import com.pitaka.app.domain.WalletWithBalance
+import com.pitaka.app.ui.components.PrintedReceiptSlip
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -37,6 +40,7 @@ data class PitakaUiState(
     val expenseCategories: List<CategoryEntity> = emptyList(),
     val incomeCategories: List<CategoryEntity> = emptyList(),
     val recentTransactions: List<RecentTransactionRow> = emptyList(),
+    val savingsOverview: SavingsOverview = SavingsOverview(),
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val lastUsedWalletId: String? = null,
 ) {
@@ -60,6 +64,7 @@ sealed interface PitakaEvent {
     data class ShowMessage(
         val message: String,
         val undoAction: UndoAction? = null,
+        val receiptSlip: PrintedReceiptSlip? = null,
     ) : PitakaEvent
 }
 
@@ -96,9 +101,10 @@ class PitakaViewModel(
 
     val uiState: StateFlow<PitakaUiState> = combine(
         coreDataFlow,
+        repository.observeSavingsOverview(currentMonth, zoneId),
         preferences.themeMode,
         preferences.lastUsedWalletId,
-    ) { core, themeMode, lastWalletId ->
+    ) { core, savingsOverview, themeMode, lastWalletId ->
         PitakaUiState(
             currentMonth = currentMonth,
             overview = core.overview,
@@ -106,6 +112,7 @@ class PitakaViewModel(
             expenseCategories = core.expenseCategories,
             incomeCategories = core.incomeCategories,
             recentTransactions = core.recentTransactions,
+            savingsOverview = savingsOverview,
             themeMode = themeMode,
             lastUsedWalletId = lastWalletId,
         )
@@ -134,10 +141,20 @@ class PitakaViewModel(
             occurredAtMillis = occurredAtMillis,
         )
         preferences.setLastUsedWalletId(walletId)
+        val catName = uiState.value.expenseCategories.firstOrNull { it.id == categoryId }?.name ?: "Expense"
+        val walletName = uiState.value.wallets.firstOrNull { it.wallet.id == walletId }?.wallet?.name ?: "Wallet"
+        val formatted = Money.formatPhp(-amountCentavos)
         _events.send(
             PitakaEvent.ShowMessage(
                 message = "Saved expense ${Money.formatPhp(amountCentavos)}",
                 undoAction = UndoAction.DeleteTransaction(id),
+                receiptSlip = PrintedReceiptSlip(
+                    id = System.nanoTime(),
+                    title = catName,
+                    subtitle = if (note.isNotBlank()) "$walletName · ${note.trim()}" else walletName,
+                    amountText = formatted,
+                    isPositive = false,
+                ),
             ),
         )
     }
@@ -157,10 +174,20 @@ class PitakaViewModel(
             occurredAtMillis = occurredAtMillis,
         )
         preferences.setLastUsedWalletId(walletId)
+        val catName = uiState.value.incomeCategories.firstOrNull { it.id == categoryId }?.name ?: "Income"
+        val walletName = uiState.value.wallets.firstOrNull { it.wallet.id == walletId }?.wallet?.name ?: "Wallet"
+        val formatted = Money.formatPhp(amountCentavos, showSign = true)
         _events.send(
             PitakaEvent.ShowMessage(
                 message = "Saved income ${Money.formatPhp(amountCentavos)}",
                 undoAction = UndoAction.DeleteTransaction(id),
+                receiptSlip = PrintedReceiptSlip(
+                    id = System.nanoTime(),
+                    title = catName,
+                    subtitle = if (note.isNotBlank()) "$walletName · ${note.trim()}" else walletName,
+                    amountText = formatted,
+                    isPositive = true,
+                ),
             ),
         )
     }
@@ -182,10 +209,19 @@ class PitakaViewModel(
             occurredAtMillis = occurredAtMillis,
         )
         val feeSuffix = if (feeCentavos > 0L) " (+${Money.formatPhp(feeCentavos)} fee)" else ""
+        val fromName = uiState.value.wallets.firstOrNull { it.wallet.id == fromWalletId }?.wallet?.name ?: "From"
+        val toName = uiState.value.wallets.firstOrNull { it.wallet.id == toWalletId }?.wallet?.name ?: "To"
         _events.send(
             PitakaEvent.ShowMessage(
                 message = "Transferred ${Money.formatPhp(amountCentavos)}$feeSuffix",
                 undoAction = UndoAction.DeleteTransferGroup(groupId),
+                receiptSlip = PrintedReceiptSlip(
+                    id = System.nanoTime(),
+                    title = "Transfer",
+                    subtitle = "$fromName -> $toName$feeSuffix",
+                    amountText = Money.formatPhp(amountCentavos),
+                    isPositive = false,
+                ),
             ),
         )
     }
@@ -257,6 +293,101 @@ class PitakaViewModel(
         } else {
             _events.send(PitakaEvent.ShowMessage("Balance already matches"))
         }
+    }
+
+    suspend fun createSavingsGoal(
+        walletId: String,
+        name: String,
+        targetCentavos: Long?,
+        deadlineEpochDay: Long?,
+    ): Result<Unit> = runCatching {
+        repository.createSavingsGoal(
+            walletId = walletId,
+            name = name,
+            targetCentavos = targetCentavos,
+            deadlineEpochDay = deadlineEpochDay,
+        )
+        _events.send(PitakaEvent.ShowMessage("Created goal ${name.trim()}"))
+    }
+
+    suspend fun updateSavingsGoal(
+        goalId: String,
+        name: String,
+        targetCentavos: Long?,
+        deadlineEpochDay: Long?,
+    ): Result<Unit> = runCatching {
+        repository.updateSavingsGoal(
+            goalId = goalId,
+            name = name,
+            targetCentavos = targetCentavos,
+            deadlineEpochDay = deadlineEpochDay,
+        )
+        _events.send(PitakaEvent.ShowMessage("Updated goal ${name.trim()}"))
+    }
+
+    suspend fun deleteSavingsGoal(
+        goalId: String,
+        goalName: String,
+    ): Result<Unit> = runCatching {
+        repository.deleteSavingsGoal(goalId)
+        _events.send(PitakaEvent.ShowMessage("Deleted $goalName. Balance returned to unallocated savings."))
+    }
+
+    suspend fun allocateWithinSavings(
+        goalId: String,
+        amountCentavos: Long,
+        direction: GoalAllocationDirection,
+        note: String,
+        occurredAtMillis: Long = System.currentTimeMillis(),
+    ): Result<Unit> = runCatching {
+        repository.allocateWithinSavings(
+            goalId = goalId,
+            amountCentavos = amountCentavos,
+            direction = direction,
+            note = note,
+            occurredAtMillis = occurredAtMillis,
+        )
+        val verb = if (direction == GoalAllocationDirection.ALLOCATE) "Set aside" else "Released"
+        _events.send(PitakaEvent.ShowMessage("$verb ${Money.formatPhp(amountCentavos)}"))
+    }
+
+    suspend fun transferForSavingsGoal(
+        fromWalletId: String,
+        toWalletId: String,
+        amountCentavos: Long,
+        feeCentavos: Long,
+        note: String,
+        targetGoalId: String? = null,
+        sourceGoalId: String? = null,
+        occurredAtMillis: Long = System.currentTimeMillis(),
+    ): Result<Unit> = runCatching {
+        val groupId = repository.recordTransfer(
+            fromWalletId = fromWalletId,
+            toWalletId = toWalletId,
+            amountCentavos = amountCentavos,
+            feeCentavos = feeCentavos,
+            note = note,
+            occurredAtMillis = occurredAtMillis,
+            targetGoalId = targetGoalId,
+            sourceGoalId = sourceGoalId,
+        )
+        val feeSuffix = if (feeCentavos > 0L) " (+${Money.formatPhp(feeCentavos)} fee)" else ""
+        val label = if (sourceGoalId != null) "Withdrew" else "Added"
+        val fromName = uiState.value.wallets.firstOrNull { it.wallet.id == fromWalletId }?.wallet?.name ?: "From"
+        val toName = uiState.value.wallets.firstOrNull { it.wallet.id == toWalletId }?.wallet?.name ?: "To"
+        _events.send(
+            PitakaEvent.ShowMessage(
+                message = "$label ${Money.formatPhp(amountCentavos)}$feeSuffix",
+                undoAction = UndoAction.DeleteTransferGroup(groupId),
+                receiptSlip = PrintedReceiptSlip(
+                    id = System.nanoTime(),
+                    title = if (sourceGoalId != null) "Savings withdrawal" else "Savings deposit",
+                    subtitle = "$fromName -> $toName$feeSuffix",
+                    amountText = Money.formatPhp(amountCentavos),
+                    isPositive = sourceGoalId == null,
+                ),
+            ),
+        )
     }
 
     private data class CoreSnapshot(

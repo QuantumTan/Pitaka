@@ -3,6 +3,7 @@ package com.pitaka.app.domain
 import com.pitaka.app.data.local.entity.DebtEntity
 import com.pitaka.app.data.local.entity.SavingsGoalEntity
 import com.pitaka.app.data.local.entity.WalletEntity
+import java.time.YearMonth
 
 data class WalletWithBalance(
     val wallet: WalletEntity,
@@ -55,4 +56,23 @@ data class LedgerOverview(
     val everydayTotalCentavos: Long,
     val totalSavingsCentavos: Long,
     val monthlySummary: MonthlySummary,
+)
+
+data class SavingsMonthPoint(
+    val yearMonth: YearMonth,
+    val balanceCentavos: Long,
+)
+
+data class SavingsMonthlyFlow(
+    val addedCentavos: Long,
+    val withdrawnCentavos: Long,
+)
+
+data class SavingsOverview(
+    val totalSavingsCentavos: Long = 0L,
+    val totalAllocatedCentavos: Long = 0L,
+    val totalUnallocatedCentavos: Long = 0L,
+    val thisMonthFlow: SavingsMonthlyFlow = SavingsMonthlyFlow(0L, 0L),
+    val growthHistory: List<SavingsMonthPoint> = emptyList(),
+    val walletBreakdowns: List<SavingsWalletBreakdown> = emptyList(),
 )

@@ -1,6 +1,7 @@
 package com.pitaka.app.ui.home
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -44,8 +45,11 @@ import com.pitaka.app.data.preferences.ThemeMode
 import com.pitaka.app.domain.Money
 import com.pitaka.app.ui.PitakaUiState
 import com.pitaka.app.ui.components.ResiboDashedDivider
+import com.pitaka.app.ui.components.ResiboDottedLeaderRow
+import com.pitaka.app.ui.components.ResiboReceiptEdge
 import com.pitaka.app.ui.components.SectionHeader
 import com.pitaka.app.ui.theme.PitakaAmountStyles
+import com.pitaka.app.ui.theme.PitakaLedgerMonoFamily
 import com.pitaka.app.ui.theme.PitakaThemeDefaults
 import java.time.Instant
 import java.time.LocalDate
@@ -110,64 +114,20 @@ fun HomeScreen(
             }
         }
 
-        item(key = "total_money_hero") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(role = Role.Button, onClick = onOpenWallets)
-                    .semantics(mergeDescendants = true) {}
-                    .padding(vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Total money",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.AccountBalanceWallet,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = "Wallets",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-
-                Text(
-                    text = Money.formatPhp(state.overview.totalMoneyCentavos),
-                    style = PitakaAmountStyles.hero,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
-
-                Text(
-                    text = "Everyday ${Money.formatPhp(state.overview.everydayTotalCentavos)} · Savings ${Money.formatPhp(state.overview.totalSavingsCentavos)}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        item(key = "itemized_receipt_hero") {
+            HomeReceiptSlip(
+                monthLabel = monthLabel,
+                year = state.currentMonth.year,
+                everydayCentavos = state.overview.everydayTotalCentavos,
+                savingsCentavos = state.overview.totalSavingsCentavos,
+                totalMoneyCentavos = state.overview.totalMoneyCentavos,
+                monthIncomeCentavos = state.overview.monthlySummary.incomeCentavos,
+                monthExpenseCentavos = state.overview.monthlySummary.expenseCentavos,
+                monthNetCentavos = state.overview.monthlySummary.netCentavos,
+                onOpenWallets = onOpenWallets,
+                onOpenSavingsTab = onOpenSavingsTab,
+                onOpenHistoryTab = onOpenHistoryTab,
+            )
         }
 
         if (state.isFirstTimeEmpty) {
@@ -218,103 +178,6 @@ fun HomeScreen(
             }
         }
 
-        item(key = "total_savings_strip") {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                HorizontalDivider(color = extended.hairlineRule)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .sizeIn(minHeight = 48.dp)
-                        .clickable(role = Role.Button, onClick = onOpenSavingsTab)
-                        .semantics(mergeDescendants = true) {}
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Total savings",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = Money.formatPhp(state.overview.totalSavingsCentavos),
-                            style = PitakaAmountStyles.section,
-                            color = extended.savingsAccent,
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "Savings",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
-
-        item(key = "monthly_summary_block") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                HorizontalDivider(color = extended.hairlineRule)
-                SectionHeader(
-                    title = "$monthLabel summary",
-                    actionLabel = "History",
-                    onActionClick = onOpenHistoryTab,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Income",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = Money.formatPhp(
-                                state.overview.monthlySummary.incomeCentavos,
-                                showSign = true,
-                            ),
-                            style = PitakaAmountStyles.section,
-                            color = extended.savingsAccent,
-                        )
-                    }
-                    Column(
-                        horizontalAlignment = Alignment.End,
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = "Expenses",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        val exp = state.overview.monthlySummary.expenseCentavos
-                        Text(
-                            text = if (exp > 0L) Money.formatPhp(-exp) else Money.formatPhp(0L),
-                            style = PitakaAmountStyles.section,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                    }
-                }
-                Text(
-                    text = "Net ${Money.formatPhp(state.overview.monthlySummary.netCentavos, showSign = true)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        item(key = "receipt_divider") {
-            ResiboDashedDivider(modifier = Modifier.padding(vertical = 4.dp))
-        }
-
         item(key = "upcoming_bills_utang") {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 SectionHeader(
@@ -333,7 +196,7 @@ fun HomeScreen(
         item(key = "recent_header") {
             Column {
                 HorizontalDivider(color = extended.hairlineRule)
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 SectionHeader(
                     title = "Recent activity",
                     actionLabel = if (state.recentTransactions.isNotEmpty()) "See all" else null,
@@ -359,9 +222,197 @@ fun HomeScreen(
                     row = row,
                     onDelete = { onDeleteTransaction(row.id) },
                 )
-                HorizontalDivider(color = extended.hairlineRule)
+                ResiboDashedDivider(color = extended.hairlineRule)
             }
         }
+    }
+}
+
+@Composable
+private fun HomeReceiptSlip(
+    monthLabel: String,
+    year: Int,
+    everydayCentavos: Long,
+    savingsCentavos: Long,
+    totalMoneyCentavos: Long,
+    monthIncomeCentavos: Long,
+    monthExpenseCentavos: Long,
+    monthNetCentavos: Long,
+    onOpenWallets: () -> Unit,
+    onOpenSavingsTab: () -> Unit,
+    onOpenHistoryTab: () -> Unit,
+) {
+    val extended = PitakaThemeDefaults.colors
+    val receiptSurface = MaterialTheme.colorScheme.surface
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp),
+            color = receiptSurface,
+            border = BorderStroke(1.dp, extended.hairlineRule),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Receipt header strip
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "PITAKA · ${monthLabel.uppercase(Locale.US)} $year",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = PitakaLedgerMonoFamily,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .clickable(role = Role.Button, onClick = onOpenWallets)
+                            .semantics(mergeDescendants = true) {}
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AccountBalanceWallet,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = "Wallets",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+
+                // Itemized balance lines with dotted leaders
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ResiboDottedLeaderRow(
+                        label = "Everyday wallets",
+                        value = Money.formatPhp(everydayCentavos),
+                        modifier = Modifier
+                            .clickable(role = Role.Button, onClick = onOpenWallets)
+                            .padding(vertical = 2.dp),
+                    )
+                    ResiboDottedLeaderRow(
+                        label = "Savings (Alkansya)",
+                        value = Money.formatPhp(savingsCentavos),
+                        valueColor = extended.savingsAccent,
+                        modifier = Modifier
+                            .clickable(role = Role.Button, onClick = onOpenSavingsTab)
+                            .padding(vertical = 2.dp),
+                    )
+
+                    ResiboDashedDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                    // Total Money hero total
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(role = Role.Button, onClick = onOpenWallets)
+                            .semantics(mergeDescendants = true) {}
+                            .padding(vertical = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "TOTAL MONEY",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = PitakaLedgerMonoFamily,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = Money.formatPhp(totalMoneyCentavos),
+                            style = PitakaAmountStyles.hero,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                HorizontalDivider(color = extended.hairlineRule)
+
+                // Compact monthly cashflow band at the foot of the receipt
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(extended.receiptBand)
+                        .clickable(role = Role.Button, onClick = onOpenHistoryTab)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "$monthLabel income",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = Money.formatPhp(monthIncomeCentavos, showSign = true),
+                                style = PitakaAmountStyles.row,
+                                color = extended.savingsAccent,
+                            )
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "$monthLabel expenses",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = if (monthExpenseCentavos > 0L) {
+                                    Money.formatPhp(-monthExpenseCentavos)
+                                } else {
+                                    Money.formatPhp(0L)
+                                },
+                                style = PitakaAmountStyles.row,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                    ResiboDottedLeaderRow(
+                        label = "Month net",
+                        value = Money.formatPhp(monthNetCentavos, showSign = true),
+                        valueColor = if (monthNetCentavos >= 0L) {
+                            extended.savingsAccent
+                        } else {
+                            extended.overdueAlert
+                        },
+                    )
+                }
+            }
+        }
+        ResiboReceiptEdge(
+            fillColor = extended.receiptBand,
+            borderColor = extended.hairlineRule,
+        )
     }
 }
 

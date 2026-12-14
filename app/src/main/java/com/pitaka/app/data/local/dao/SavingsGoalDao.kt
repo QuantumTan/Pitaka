@@ -25,6 +25,29 @@ interface SavingsGoalDao {
     @Query("SELECT * FROM savings_goals WHERE id = :goalId")
     suspend fun getGoalById(goalId: String): SavingsGoalEntity?
 
+    @Query(
+        """
+        UPDATE savings_goals
+        SET name = :name, targetCentavos = :targetCentavos, deadlineEpochDay = :deadlineEpochDay
+        WHERE id = :goalId
+        """,
+    )
+    suspend fun updateGoal(
+        goalId: String,
+        name: String,
+        targetCentavos: Long?,
+        deadlineEpochDay: Long?,
+    )
+
+    @Query("DELETE FROM savings_goals WHERE id = :goalId")
+    suspend fun deleteGoalById(goalId: String)
+
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) FROM savings_goals WHERE walletId = :walletId")
+    suspend fun getMaxSortOrder(walletId: String): Int
+
+    @Query("SELECT * FROM savings_goal_allocations WHERE goalId = :goalId ORDER BY occurredAtMillis DESC")
+    fun observeAllocationsForGoal(goalId: String): Flow<List<SavingsGoalAllocationEntity>>
+
     @Query("DELETE FROM savings_goal_allocations WHERE linkedTransferGroupId = :transferGroupId")
     suspend fun deleteAllocationsByTransferGroup(transferGroupId: String)
 

@@ -1,0 +1,201 @@
+package com.pitaka.app.ui.savings
+
+import android.app.Application
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import com.pitaka.app.data.local.StarterDataSeeder
+import com.pitaka.app.data.local.entity.SavingsGoalEntity
+import com.pitaka.app.data.local.entity.WalletEntity
+import com.pitaka.app.data.local.model.WalletKind
+import com.pitaka.app.domain.SavingsGoalProgress
+import com.pitaka.app.domain.SavingsMonthPoint
+import com.pitaka.app.domain.SavingsMonthlyFlow
+import com.pitaka.app.domain.SavingsOverview
+import com.pitaka.app.domain.SavingsWalletBreakdown
+import com.pitaka.app.ui.theme.PitakaTheme
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.time.YearMonth
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w411dp-h891dp-xxhdpi")
+class SavingsScreenTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val dec2026 = YearMonth.of(2026, 12)
+
+    @Test
+    fun savingsScreen_showsEmptyStateWhenNoSavingsWalletsExist() {
+        var openedWallets = false
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                SavingsScreen(
+                    currentMonth = dec2026,
+                    savingsOverview = SavingsOverview(),
+                    everydayWallets = emptyList(),
+                    contentPadding = PaddingValues(),
+                    onOpenWallets = { openedWallets = true },
+                    onCreateGoal = { _, _, _, _ -> Result.success(Unit) },
+                    onUpdateGoal = { _, _, _, _ -> Result.success(Unit) },
+                    onDeleteGoal = { _, _ -> Result.success(Unit) },
+                    onAllocateWithinSavings = { _, _, _, _ -> Result.success(Unit) },
+                    onTransferForSavings = { _, _, _, _, _, _, _ -> Result.success(Unit) },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("No savings wallets yet").assertIsDisplayed()
+        composeRule.onNodeWithText("Open Wallets").performClick()
+        assertEquals(true, openedWallets)
+    }
+
+    @Test
+    fun savingsScreen_displaysMultipleGoalsInOneWalletAndUnallocatedSavingsInDarkMode() {
+        val mayaSavings = WalletEntity(
+            id = "w_maya",
+            name = "Maya Savings",
+            kind = WalletKind.SAVINGS,
+            openingBalanceCentavos = 1_000_000L,
+        )
+        val breakdown = SavingsWalletBreakdown(
+            wallet = mayaSavings,
+            walletBalanceCentavos = 1_000_000L,
+            goals = listOf(
+                SavingsGoalProgress(
+                    goal = SavingsGoalEntity("g1", "w_maya", "New Laptop", 2_000_000L, null),
+                    allocatedCentavos = 400_000L,
+                ),
+                SavingsGoalProgress(
+                    goal = SavingsGoalEntity("g2", "w_maya", "Emergency Fund", null, null),
+                    allocatedCentavos = 300_000L,
+                ),
+            ),
+        )
+        val overview = SavingsOverview(
+            totalSavingsCentavos = 1_000_000L,
+            totalAllocatedCentavos = 700_000L,
+            totalUnallocatedCentavos = 300_000L,
+            thisMonthFlow = SavingsMonthlyFlow(150_000L, 0L),
+            growthHistory = listOf(SavingsMonthPoint(dec2026, 1_000_000L)),
+            walletBreakdowns = listOf(breakdown),
+        )
+
+        composeRule.setContent {
+            PitakaTheme(darkTheme = true) {
+                SavingsScreen(
+                    currentMonth = dec2026,
+                    savingsOverview = overview,
+                    everydayWallets = emptyList(),
+                    contentPadding = PaddingValues(),
+                    onOpenWallets = {},
+                    onCreateGoal = { _, _, _, _ -> Result.success(Unit) },
+                    onUpdateGoal = { _, _, _, _ -> Result.success(Unit) },
+                    onDeleteGoal = { _, _ -> Result.success(Unit) },
+                    onAllocateWithinSavings = { _, _, _, _ -> Result.success(Unit) },
+                    onTransferForSavings = { _, _, _, _, _, _, _ -> Result.success(Unit) },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Maya Savings").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Unallocated savings").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("New Laptop").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Emergency Fund").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("No target set").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun allocateDialog_blocksExceedingUnallocatedWithClearError() {
+        var saveCalled = false
+        val wallet = WalletEntity(
+            id = StarterDataSeeder.WALLET_SAVINGS_ID,
+            name = "Maya Savings",
+            kind = WalletKind.SAVINGS,
+            openingBalanceCentavos = 1_000_000L,
+        )
+        val goal = SavingsGoalProgress(
+            goal = SavingsGoalEntity("g1", wallet.id, "New Laptop", 2_000_000L, null),
+            allocatedCentavos = 700_000L,
+        )
+        val breakdown = SavingsWalletBreakdown(
+            wallet = wallet,
+            walletBalanceCentavos = 1_000_000L,
+            goals = listOf(goal),
+        )
+
+        composeRule.setContent {
+            PitakaTheme {
+                AllocateWithinSavingsContent(
+                    wallet = breakdown,
+                    goal = goal,
+                    onDismiss = {},
+                    onSave = { _, _, _, _ ->
+                        saveCalled = true
+                        Result.success(Unit)
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Amount").performTextInput("3500")
+        composeRule.onNodeWithText("Unallocated available: ₱3,000.00").assertIsDisplayed()
+        composeRule.onNodeWithText("Save").performClick()
+
+        composeRule.onNodeWithText("Only ₱3,000.00 unallocated in Maya Savings.").performScrollTo().assertIsDisplayed()
+        assertEquals(false, saveCalled)
+    }
+
+    @Test
+    fun savingsScreen_showsUnallocatedAndCreateFirstGoalWhenWalletHasNoGoals() {
+        val wallet = WalletEntity(
+            id = StarterDataSeeder.WALLET_SAVINGS_ID,
+            name = "Savings",
+            kind = WalletKind.SAVINGS,
+            openingBalanceCentavos = 500_000L,
+        )
+        val breakdown = SavingsWalletBreakdown(
+            wallet = wallet,
+            walletBalanceCentavos = 500_000L,
+            goals = emptyList(),
+        )
+        val overview = SavingsOverview(
+            totalSavingsCentavos = 500_000L,
+            totalAllocatedCentavos = 0L,
+            totalUnallocatedCentavos = 500_000L,
+            thisMonthFlow = SavingsMonthlyFlow(0L, 0L),
+            growthHistory = listOf(SavingsMonthPoint(dec2026, 500_000L)),
+            walletBreakdowns = listOf(breakdown),
+        )
+
+        composeRule.setContent {
+            PitakaTheme {
+                SavingsScreen(
+                    currentMonth = dec2026,
+                    savingsOverview = overview,
+                    everydayWallets = emptyList(),
+                    contentPadding = PaddingValues(),
+                    onOpenWallets = {},
+                    onCreateGoal = { _, _, _, _ -> Result.success(Unit) },
+                    onUpdateGoal = { _, _, _, _ -> Result.success(Unit) },
+                    onDeleteGoal = { _, _ -> Result.success(Unit) },
+                    onAllocateWithinSavings = { _, _, _, _ -> Result.success(Unit) },
+                    onTransferForSavings = { _, _, _, _, _, _, _ -> Result.success(Unit) },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Unallocated savings").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("+ Create first goal in Savings").performScrollTo().assertIsDisplayed()
+    }
+}
