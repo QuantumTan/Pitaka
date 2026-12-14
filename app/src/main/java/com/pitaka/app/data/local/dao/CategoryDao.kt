@@ -16,6 +16,17 @@ interface CategoryDao {
     @Query("SELECT * FROM categories WHERE id = :id")
     suspend fun getById(id: String): CategoryEntity?
 
-    @Query("SELECT * FROM categories WHERE direction = :direction ORDER BY sortOrder ASC, name ASC")
+    @Query(
+        """
+        SELECT c.*
+        FROM categories c
+        LEFT JOIN transactions t
+            ON t.categoryId = c.id
+           AND t.type = CASE WHEN :direction = 'EXPENSE' THEN 'EXPENSE' ELSE 'INCOME' END
+        WHERE c.direction = :direction
+        GROUP BY c.id
+        ORDER BY COUNT(t.id) DESC, c.sortOrder ASC, c.name ASC
+        """,
+    )
     fun observeByDirection(direction: CategoryDirection): Flow<List<CategoryEntity>>
 }

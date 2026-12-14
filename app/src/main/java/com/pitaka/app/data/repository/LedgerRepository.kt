@@ -3,12 +3,16 @@ package com.pitaka.app.data.repository
 import androidx.room.withTransaction
 import com.pitaka.app.data.local.PitakaDatabase
 import com.pitaka.app.data.local.StarterDataSeeder
+import com.pitaka.app.data.local.dao.RecentTransactionRow
+import com.pitaka.app.data.local.entity.CategoryEntity
 import com.pitaka.app.data.local.entity.DebtEntity
 import com.pitaka.app.data.local.entity.DebtPaymentEntity
 import com.pitaka.app.data.local.entity.PersonEntity
 import com.pitaka.app.data.local.entity.SavingsGoalAllocationEntity
 import com.pitaka.app.data.local.entity.TransactionEntity
+import com.pitaka.app.data.local.entity.WalletEntity
 import com.pitaka.app.data.local.model.BillOccurrenceStatus
+import com.pitaka.app.data.local.model.CategoryDirection
 import com.pitaka.app.data.local.model.DebtDirection
 import com.pitaka.app.data.local.model.DebtStatus
 import com.pitaka.app.data.local.model.GoalAllocationDirection
@@ -17,6 +21,7 @@ import com.pitaka.app.data.local.model.WalletKind
 import com.pitaka.app.domain.CategorySpend
 import com.pitaka.app.domain.DebtWithBalance
 import com.pitaka.app.domain.LedgerOverview
+import com.pitaka.app.domain.Money
 import com.pitaka.app.domain.MonthlySummary
 import com.pitaka.app.domain.SavingsGoalProgress
 import com.pitaka.app.domain.SavingsWalletBreakdown
@@ -29,11 +34,25 @@ import java.time.ZoneId
 import java.util.Locale
 import java.util.UUID
 
+class SavingsGoalOverAllocatedException(
+    val walletName: String,
+    val walletBalanceCentavos: Long,
+    val totalAllocatedCentavos: Long,
+) : IllegalStateException(
+    "This change would leave $walletName (${Money.formatPhp(walletBalanceCentavos)}) below its allocated goals " +
+        "(${Money.formatPhp(totalAllocatedCentavos)}) by " +
+        "${Money.formatPhp(totalAllocatedCentavos - walletBalanceCentavos)}. " +
+        "Reduce a goal first or choose a goal to withdraw from.",
+) {
+    val shortfallCentavos: Long = totalAllocatedCentavos - walletBalanceCentavos
+}
+
 class LedgerRepository(
     private val database: PitakaDatabase,
 ) {
     private val walletDao = database.walletDao()
     private val savingsGoalDao = database.savingsGoalDao()
+    private val categoryDao = database.categoryDao()
     private val transactionDao = database.transactionDao()
     private val billDao = database.billDao()
     private val debtDao = database.debtDao()
@@ -42,6 +61,14 @@ class LedgerRepository(
         return walletDao.observeActiveWalletsWithBalance().map { rows ->
             rows.map { WalletWithBalance(wallet = it.wallet, balanceCentavos = it.balanceCentavos) }
         }
+    }
+
+    fun observeCategories(direction: CategoryDirection): Flow<List<CategoryEntity>> {
+        return categoryDao.observeByDirection(direction)
+    }
+
+    fun observeRecentTransactions(limit: Int = 10): Flow<List<RecentTransactionRow>> {
+        return transactionDao.observeRecent(limit)
     }
 
     fun observeSavingsBreakdown(): Flow<List<SavingsWalletBreakdown>> {
@@ -124,6 +151,44 @@ class LedgerRepository(
         }
     }
 
+    suspend fun createWallet(
+        name: String,
+        kind: WalletKind,
+        openingBalanceCentavos: Long = 0L,
+    ): String {
+        val cleaned = name.trim()
+        require(cleaned.isNotEmpty()) { "Wallet name is required" }
+        require(openingBalanceCentavos >= 0L) { "Opening balance cannot be negative" }
+
+        val id = newId()
+        database.withTransaction {
+            val nextSort = walletDao.getMaxSortOrder() + 1
+            walletDao.insert(
+                WalletEntity(
+                    id = id,
+                    name = cleaned,
+                    kind = kind,
+                    openingBalanceCentavos = openingBalanceCentavos,
+                    isArchived = false,
+                    sortOrder = nextSort,
+                ),
+            )
+        }
+        return id
+    }
+
+    suspend fun updateWalletOpeningBalance(
+        walletId: String,
+        openingBalanceCentavos: Long,
+    ) {
+        require(openingBalanceCentavos >= 0L) { "Opening balance cannot be negative" }
+        database.withTransaction {
+            requireNotNull(walletDao.getById(walletId)) { "Wallet not found" }
+            walletDao.updateOpeningBalance(walletId, openingBalanceCentavos)
+            assertSavingsGoalsWithinBalance(walletId)
+        }
+    }
+
     suspend fun recordExpense(
         walletId: String,
         categoryId: String,
@@ -134,21 +199,24 @@ class LedgerRepository(
     ): String {
         require(amountCentavos > 0L) { "Expense amount must be greater than zero" }
         val id = newId()
-        transactionDao.insert(
-            TransactionEntity(
-                id = id,
-                type = TransactionType.EXPENSE,
-                amountCentavos = amountCentavos,
-                walletId = walletId,
-                categoryId = categoryId,
-                transferGroupId = null,
-                billOccurrenceId = null,
-                debtPaymentId = null,
-                note = note.trim(),
-                occurredAtMillis = occurredAtMillis,
-                createdAtMillis = nowMillis,
-            ),
-        )
+        database.withTransaction {
+            transactionDao.insert(
+                TransactionEntity(
+                    id = id,
+                    type = TransactionType.EXPENSE,
+                    amountCentavos = amountCentavos,
+                    walletId = walletId,
+                    categoryId = categoryId,
+                    transferGroupId = null,
+                    billOccurrenceId = null,
+                    debtPaymentId = null,
+                    note = note.trim(),
+                    occurredAtMillis = occurredAtMillis,
+                    createdAtMillis = nowMillis,
+                ),
+            )
+            assertSavingsGoalsWithinBalance(walletId)
+        }
         return id
     }
 
@@ -178,6 +246,23 @@ class LedgerRepository(
             ),
         )
         return id
+    }
+
+    suspend fun updateTransactionAmount(
+        transactionId: String,
+        newAmountCentavos: Long,
+    ) {
+        require(newAmountCentavos > 0L) { "Amount must be greater than zero" }
+        database.withTransaction {
+            val existing = requireNotNull(transactionDao.getById(transactionId)) {
+                "Transaction not found"
+            }
+            require(existing.transferGroupId == null && existing.debtPaymentId == null) {
+                "Linked transfer or utang payment amounts must be edited via their dedicated flow"
+            }
+            transactionDao.updateAmount(transactionId, newAmountCentavos)
+            assertSavingsGoalsWithinBalance(existing.walletId)
+        }
     }
 
     suspend fun recordTransfer(
@@ -297,6 +382,9 @@ class LedgerRepository(
                     ),
                 )
             }
+
+            assertSavingsGoalsWithinBalance(fromWalletId)
+            assertSavingsGoalsWithinBalance(toWalletId)
         }
         return groupId
     }
@@ -382,6 +470,7 @@ class LedgerRepository(
                     createdAtMillis = nowMillis,
                 ),
             )
+            assertSavingsGoalsWithinBalance(walletId)
             id
         }
     }
@@ -394,16 +483,33 @@ class LedgerRepository(
 
             when {
                 transferGroupId != null -> {
+                    val affectedWallets = transactionDao.getByTransferGroup(transferGroupId)
+                        .map { it.walletId }
+                        .distinct()
                     savingsGoalDao.deleteAllocationsByTransferGroup(transferGroupId)
                     transactionDao.deleteByTransferGroup(transferGroupId)
+                    affectedWallets.forEach { assertSavingsGoalsWithinBalance(it) }
                 }
                 debtPaymentId != null -> {
                     deleteDebtPaymentInternal(debtPaymentId)
+                    assertSavingsGoalsWithinBalance(existing.walletId)
                 }
                 else -> {
                     transactionDao.deleteById(transactionId)
+                    assertSavingsGoalsWithinBalance(existing.walletId)
                 }
             }
+        }
+    }
+
+    suspend fun deleteTransferGroup(transferGroupId: String) {
+        database.withTransaction {
+            val affectedWallets = transactionDao.getByTransferGroup(transferGroupId)
+                .map { it.walletId }
+                .distinct()
+            savingsGoalDao.deleteAllocationsByTransferGroup(transferGroupId)
+            transactionDao.deleteByTransferGroup(transferGroupId)
+            affectedWallets.forEach { assertSavingsGoalsWithinBalance(it) }
         }
     }
 
@@ -455,6 +561,7 @@ class LedgerRepository(
                         createdAtMillis = nowMillis,
                     ),
                 )
+                assertSavingsGoalsWithinBalance(walletId)
                 txnId
             } else {
                 null
@@ -524,6 +631,7 @@ class LedgerRepository(
                     createdAtMillis = nowMillis,
                 ),
             )
+            assertSavingsGoalsWithinBalance(walletId)
 
             if (remaining - amountCentavos == 0L) {
                 debtDao.updateDebtStatus(debtId, DebtStatus.SETTLED)
@@ -540,7 +648,6 @@ class LedgerRepository(
 
     private suspend fun deleteDebtPaymentInternal(paymentId: String) {
         val payment = debtDao.getPaymentById(paymentId) ?: return
-        // ForeignKey CASCADE on transactions.debtPaymentId automatically removes the repayment txn.
         debtDao.deletePaymentById(paymentId)
         val debt = debtDao.getDebtById(payment.debtId) ?: return
         val remaining = debt.principalCentavos - debtDao.getTotalPaidCentavos(debt.id)
@@ -583,6 +690,7 @@ class LedgerRepository(
                     createdAtMillis = nowMillis,
                 ),
             )
+            assertSavingsGoalsWithinBalance(walletId)
             billDao.markOccurrencePaid(
                 occurrenceId = occurrenceId,
                 status = BillOccurrenceStatus.PAID,
@@ -591,6 +699,20 @@ class LedgerRepository(
             )
         }
         return txnId
+    }
+
+    private suspend fun assertSavingsGoalsWithinBalance(walletId: String) {
+        val wallet = walletDao.getById(walletId) ?: return
+        if (wallet.kind != WalletKind.SAVINGS) return
+        val balance = walletDao.getBalanceCentavos(walletId) ?: 0L
+        val totalAllocated = savingsGoalDao.getTotalAllocatedInWalletCentavos(walletId)
+        if (totalAllocated > balance) {
+            throw SavingsGoalOverAllocatedException(
+                walletName = wallet.name,
+                walletBalanceCentavos = balance,
+                totalAllocatedCentavos = totalAllocated,
+            )
+        }
     }
 
     private fun newId(): String = UUID.randomUUID().toString()

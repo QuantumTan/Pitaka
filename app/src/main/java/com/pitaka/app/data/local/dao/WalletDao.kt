@@ -30,6 +30,9 @@ interface WalletDao {
     @Query("SELECT * FROM wallets WHERE isArchived = 0 ORDER BY sortOrder ASC, name ASC")
     suspend fun getAllActive(): List<WalletEntity>
 
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) FROM wallets")
+    suspend fun getMaxSortOrder(): Int
+
     @Query(
         """
         SELECT w.*,

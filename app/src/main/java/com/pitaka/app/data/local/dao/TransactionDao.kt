@@ -18,6 +18,18 @@ data class CategorySpendRow(
     val totalCentavos: Long,
 )
 
+data class RecentTransactionRow(
+    val id: String,
+    val type: com.pitaka.app.data.local.model.TransactionType,
+    val amountCentavos: Long,
+    val walletId: String,
+    val walletName: String,
+    val categoryName: String?,
+    val transferGroupId: String?,
+    val note: String,
+    val occurredAtMillis: Long,
+)
+
 @Dao
 interface TransactionDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
@@ -29,6 +41,9 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE id = :id")
     suspend fun getById(id: String): TransactionEntity?
 
+    @Query("UPDATE transactions SET amountCentavos = :amountCentavos WHERE id = :id")
+    suspend fun updateAmount(id: String, amountCentavos: Long)
+
     @Query("SELECT * FROM transactions WHERE transferGroupId = :transferGroupId")
     suspend fun getByTransferGroup(transferGroupId: String): List<TransactionEntity>
 
@@ -37,6 +52,27 @@ interface TransactionDao {
 
     @Query("DELETE FROM transactions WHERE transferGroupId = :transferGroupId")
     suspend fun deleteByTransferGroup(transferGroupId: String)
+
+    @Query(
+        """
+        SELECT
+            t.id AS id,
+            t.type AS type,
+            t.amountCentavos AS amountCentavos,
+            t.walletId AS walletId,
+            w.name AS walletName,
+            c.name AS categoryName,
+            t.transferGroupId AS transferGroupId,
+            t.note AS note,
+            t.occurredAtMillis AS occurredAtMillis
+        FROM transactions t
+        INNER JOIN wallets w ON w.id = t.walletId
+        LEFT JOIN categories c ON c.id = t.categoryId
+        ORDER BY t.occurredAtMillis DESC, t.createdAtMillis DESC
+        LIMIT :limit
+        """,
+    )
+    fun observeRecent(limit: Int): Flow<List<RecentTransactionRow>>
 
     @Query(
         """

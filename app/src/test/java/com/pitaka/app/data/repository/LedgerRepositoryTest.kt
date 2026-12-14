@@ -1,5 +1,6 @@
 package com.pitaka.app.data.repository
 
+import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.pitaka.app.data.local.PitakaDatabase
@@ -29,7 +30,7 @@ import java.time.YearMonth
 import java.time.ZoneOffset
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], application = Application::class)
 class LedgerRepositoryTest {
 
     private lateinit var database: PitakaDatabase
@@ -490,5 +491,287 @@ class LedgerRepositoryTest {
         val transferFeeCat = database.categoryDao().getById(StarterDataSeeder.CAT_EXPENSE_TRANSFER_FEES_ID)!!
         assertEquals("Transfer fees", transferFeeCat.name)
         assertEquals(true, transferFeeCat.isSystem)
+    }
+
+    @Test
+    fun payingPreExistingUtang_changesWalletBalance_withoutCountingAsIncomeOrExpense() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        database.walletDao().updateOpeningBalance(StarterDataSeeder.WALLET_CASH_ID, 100_000L)
+        database.walletDao().updateOpeningBalance(StarterDataSeeder.WALLET_GCASH_ID, 50_000L)
+
+        val preExistingOwed = repository.recordDebt(
+            personName = "Ana Santos",
+            direction = DebtDirection.I_OWE,
+            principalCentavos = 40_000L,
+            dueEpochDay = LocalDate.of(2026, 12, 20).toEpochDay(),
+            note = "Existed before install",
+            updateWalletBalance = false,
+            walletId = null,
+            occurredAtMillis = dec14Millis,
+        )
+        val preExistingOwedToMe = repository.recordDebt(
+            personName = "Marco Cruz",
+            direction = DebtDirection.OWED_TO_ME,
+            principalCentavos = 30_000L,
+            dueEpochDay = null,
+            note = "Existed before install",
+            updateWalletBalance = false,
+            walletId = null,
+            occurredAtMillis = dec14Millis,
+        )
+
+        repository.recordDebtPayment(
+            debtId = preExistingOwed,
+            amountCentavos = 25_000L,
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            note = "Partial payback",
+            paidAtMillis = dec14Millis,
+        )
+        repository.recordDebtPayment(
+            debtId = preExistingOwedToMe,
+            amountCentavos = 30_000L,
+            walletId = StarterDataSeeder.WALLET_GCASH_ID,
+            note = "Collected in full",
+            paidAtMillis = dec14Millis,
+        )
+
+        val wallets = repository.observeWalletBalances().first().associateBy { it.wallet.id }
+        assertEquals(75_000L, wallets.getValue(StarterDataSeeder.WALLET_CASH_ID).balanceCentavos)
+        assertEquals(80_000L, wallets.getValue(StarterDataSeeder.WALLET_GCASH_ID).balanceCentavos)
+
+        val summary = repository.observeMonthlySummary(dec2026).first()
+        assertEquals(0L, summary.incomeCentavos)
+        assertEquals(0L, summary.expenseCentavos)
+    }
+
+    @Test
+    fun savingsGoalGuard_blocksExpenseDroppingBelowAllocatedGoals_withoutReducingGoal() = runTest {
+        seedSavingsWithAllocatedGoal(openingCentavos = 100_000L, allocatedCentavos = 80_000L)
+
+        assertThrows(SavingsGoalOverAllocatedException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                repository.recordExpense(
+                    walletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+                    categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+                    amountCentavos = 30_000L,
+                    note = "Direct spend from savings",
+                    occurredAtMillis = dec14Millis,
+                )
+            }
+        }
+
+        val breakdown = repository.observeSavingsBreakdown().first().single()
+        assertEquals(100_000L, breakdown.walletBalanceCentavos)
+        assertEquals(80_000L, breakdown.goals.single().allocatedCentavos)
+    }
+
+    @Test
+    fun savingsGoalGuard_blocksTransferAndFeeDroppingBelowAllocatedGoals_withoutReducingGoal() = runTest {
+        seedSavingsWithAllocatedGoal(openingCentavos = 100_000L, allocatedCentavos = 80_000L)
+
+        // Unallocated is 20,000; transferring 19,500 + 1,500 fee = 21,000 exceeds unallocated
+        assertThrows(SavingsGoalOverAllocatedException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                repository.recordTransfer(
+                    fromWalletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+                    toWalletId = StarterDataSeeder.WALLET_CASH_ID,
+                    amountCentavos = 19_500L,
+                    feeCentavos = 1_500L,
+                    note = "Transfer + fee",
+                    occurredAtMillis = dec14Millis,
+                )
+            }
+        }
+
+        // Even withdrawing from a specific goal must block if the fee pushes total below remaining goals
+        repository.allocateWithinSavings(
+            goalId = "goal_laptop",
+            amountCentavos = 20_000L,
+            direction = GoalAllocationDirection.ALLOCATE,
+            note = "Now fully allocated 100,000",
+            occurredAtMillis = dec14Millis,
+        )
+        assertThrows(SavingsGoalOverAllocatedException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                repository.recordTransfer(
+                    fromWalletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+                    toWalletId = StarterDataSeeder.WALLET_CASH_ID,
+                    amountCentavos = 10_000L,
+                    feeCentavos = 1_500L,
+                    note = "Goal withdrawal with fee",
+                    occurredAtMillis = dec14Millis,
+                    sourceGoalId = "goal_laptop",
+                )
+            }
+        }
+
+        val breakdown = repository.observeSavingsBreakdown().first().single()
+        assertEquals(100_000L, breakdown.walletBalanceCentavos)
+        assertEquals(100_000L, breakdown.goals.single().allocatedCentavos)
+    }
+
+    @Test
+    fun savingsGoalGuard_blocksUnallocatedWithdrawalExceedingUnallocatedBalance() = runTest {
+        seedSavingsWithAllocatedGoal(openingCentavos = 100_000L, allocatedCentavos = 80_000L)
+
+        assertThrows(SavingsGoalOverAllocatedException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                repository.recordTransfer(
+                    fromWalletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+                    toWalletId = StarterDataSeeder.WALLET_CASH_ID,
+                    amountCentavos = 25_000L,
+                    feeCentavos = 0L,
+                    note = "Withdrawal without choosing goal",
+                    occurredAtMillis = dec14Millis,
+                )
+            }
+        }
+
+        val breakdown = repository.observeSavingsBreakdown().first().single()
+        assertEquals(100_000L, breakdown.walletBalanceCentavos)
+        assertEquals(80_000L, breakdown.goals.single().allocatedCentavos)
+    }
+
+    @Test
+    fun savingsGoalGuard_blocksBalanceAdjustmentLoweringBelowAllocatedGoals() = runTest {
+        seedSavingsWithAllocatedGoal(openingCentavos = 100_000L, allocatedCentavos = 80_000L)
+
+        assertThrows(SavingsGoalOverAllocatedException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                repository.recordBalanceAdjustment(
+                    walletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+                    actualBalanceCentavos = 70_000L,
+                    note = "Reconcile down",
+                    occurredAtMillis = dec14Millis,
+                )
+            }
+        }
+
+        val breakdown = repository.observeSavingsBreakdown().first().single()
+        assertEquals(100_000L, breakdown.walletBalanceCentavos)
+        assertEquals(80_000L, breakdown.goals.single().allocatedCentavos)
+    }
+
+    @Test
+    fun savingsGoalGuard_blocksEditingOrDeletingOldIncomeBelowAllocatedGoals() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        val incomeId = repository.recordIncome(
+            walletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+            categoryId = StarterDataSeeder.CAT_INCOME_GIFT_ID,
+            amountCentavos = 100_000L,
+            note = "Birthday gift",
+            occurredAtMillis = dec14Millis,
+        )
+        database.savingsGoalDao().insert(
+            SavingsGoalEntity(
+                id = "goal_laptop",
+                walletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+                name = "New Laptop",
+                targetCentavos = 200_000L,
+                deadlineEpochDay = null,
+                isArchived = false,
+                sortOrder = 0,
+            ),
+        )
+        repository.allocateWithinSavings(
+            goalId = "goal_laptop",
+            amountCentavos = 80_000L,
+            direction = GoalAllocationDirection.ALLOCATE,
+            note = "Allocate gift",
+            occurredAtMillis = dec14Millis,
+        )
+
+        // Deleting old income would drop Savings to 0 < 80,000
+        assertThrows(SavingsGoalOverAllocatedException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                repository.deleteTransaction(incomeId)
+            }
+        }
+
+        // Editing old income down to 50,000 would drop Savings to 50,000 < 80,000
+        assertThrows(SavingsGoalOverAllocatedException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                repository.updateTransactionAmount(incomeId, 50_000L)
+            }
+        }
+
+        val breakdown = repository.observeSavingsBreakdown().first().single()
+        assertEquals(100_000L, breakdown.walletBalanceCentavos)
+        assertEquals(80_000L, breakdown.goals.single().allocatedCentavos)
+    }
+
+    @Test
+    fun savingsGoalGuard_blocksLoweringOpeningBalanceBelowAllocatedGoals() = runTest {
+        seedSavingsWithAllocatedGoal(openingCentavos = 100_000L, allocatedCentavos = 80_000L)
+
+        assertThrows(SavingsGoalOverAllocatedException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                repository.updateWalletOpeningBalance(StarterDataSeeder.WALLET_SAVINGS_ID, 60_000L)
+            }
+        }
+
+        val breakdown = repository.observeSavingsBreakdown().first().single()
+        assertEquals(100_000L, breakdown.walletBalanceCentavos)
+        assertEquals(80_000L, breakdown.goals.single().allocatedCentavos)
+    }
+
+    @Test
+    fun observeCategories_ordersMostUsedCategoriesFirst_withSortOrderTieBreaker() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+
+        // Log 3 Fare & transport expenses and 1 Load & data expense; 0 Food expenses
+        repeat(3) {
+            repository.recordExpense(
+                walletId = StarterDataSeeder.WALLET_CASH_ID,
+                categoryId = StarterDataSeeder.CAT_EXPENSE_FARE_ID,
+                amountCentavos = 1_500L,
+                note = "Jeepney",
+                occurredAtMillis = dec14Millis,
+            )
+        }
+        repository.recordExpense(
+            walletId = StarterDataSeeder.WALLET_GCASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_LOAD_ID,
+            amountCentavos = 9_900L,
+            note = "Promo",
+            occurredAtMillis = dec14Millis,
+        )
+
+        val orderedIds = repository.observeCategories(com.pitaka.app.data.local.model.CategoryDirection.EXPENSE)
+            .first()
+            .filterNot { it.isSystem }
+            .map { it.id }
+
+        assertEquals(StarterDataSeeder.CAT_EXPENSE_FARE_ID, orderedIds[0])
+        assertEquals(StarterDataSeeder.CAT_EXPENSE_LOAD_ID, orderedIds[1])
+        // Tie-breaker among unused categories preserves original sortOrder (Food before School)
+        assertEquals(StarterDataSeeder.CAT_EXPENSE_FOOD_ID, orderedIds[2])
+        assertEquals(StarterDataSeeder.CAT_EXPENSE_SCHOOL_ID, orderedIds[3])
+    }
+
+    private suspend fun seedSavingsWithAllocatedGoal(
+        openingCentavos: Long,
+        allocatedCentavos: Long,
+    ) {
+        StarterDataSeeder.seedIfNeeded(database)
+        repository.updateWalletOpeningBalance(StarterDataSeeder.WALLET_SAVINGS_ID, openingCentavos)
+        database.savingsGoalDao().insert(
+            SavingsGoalEntity(
+                id = "goal_laptop",
+                walletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+                name = "New Laptop",
+                targetCentavos = 200_000L,
+                deadlineEpochDay = null,
+                isArchived = false,
+                sortOrder = 0,
+            ),
+        )
+        repository.allocateWithinSavings(
+            goalId = "goal_laptop",
+            amountCentavos = allocatedCentavos,
+            direction = GoalAllocationDirection.ALLOCATE,
+            note = "Seed goal",
+            occurredAtMillis = dec14Millis,
+        )
     }
 }
