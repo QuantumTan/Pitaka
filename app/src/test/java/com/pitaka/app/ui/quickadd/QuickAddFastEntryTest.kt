@@ -6,12 +6,12 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import com.pitaka.app.data.local.StarterDataSeeder
-import com.pitaka.app.data.local.entity.CategoryEntity
-import com.pitaka.app.data.local.entity.WalletEntity
-import com.pitaka.app.data.local.model.CategoryDirection
-import com.pitaka.app.data.local.model.WalletKind
-import com.pitaka.app.domain.WalletWithBalance
+import com.pitaka.app.domain.model.StarterIds
+import com.pitaka.app.domain.model.Category
+import com.pitaka.app.domain.model.Wallet
+import com.pitaka.app.domain.model.CategoryDirection
+import com.pitaka.app.domain.model.WalletKind
+import com.pitaka.app.domain.model.WalletWithBalance
 import com.pitaka.app.ui.theme.PitakaTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -30,8 +30,8 @@ class QuickAddFastEntryTest {
 
     private val sampleWallets = listOf(
         WalletWithBalance(
-            wallet = WalletEntity(
-                id = StarterDataSeeder.WALLET_CASH_ID,
+            wallet = Wallet(
+                id = StarterIds.WALLET_CASH_ID,
                 name = "Cash",
                 kind = WalletKind.CASH,
                 openingBalanceCentavos = 100_000L,
@@ -41,9 +41,9 @@ class QuickAddFastEntryTest {
     )
 
     private val sampleCategories = listOf(
-        CategoryEntity(StarterDataSeeder.CAT_EXPENSE_FOOD_ID, "Food", CategoryDirection.EXPENSE, "restaurant", false, 0),
-        CategoryEntity(StarterDataSeeder.CAT_EXPENSE_FARE_ID, "Fare & transport", CategoryDirection.EXPENSE, "directions_bus", false, 1),
-        CategoryEntity(StarterDataSeeder.CAT_EXPENSE_LOAD_ID, "Load & data", CategoryDirection.EXPENSE, "smartphone", false, 3),
+        Category(StarterIds.CAT_EXPENSE_FOOD_ID, "Food", CategoryDirection.EXPENSE, "restaurant", false, 0),
+        Category(StarterIds.CAT_EXPENSE_FARE_ID, "Fare & transport", CategoryDirection.EXPENSE, "directions_bus", false, 1),
+        Category(StarterIds.CAT_EXPENSE_LOAD_ID, "Load & data", CategoryDirection.EXPENSE, "smartphone", false, 3),
     )
 
     @Test
@@ -57,7 +57,7 @@ class QuickAddFastEntryTest {
                 FastEntryForm(
                     isExpense = true,
                     wallets = sampleWallets,
-                    defaultWalletId = StarterDataSeeder.WALLET_CASH_ID,
+                    defaultWalletId = StarterIds.WALLET_CASH_ID,
                     categories = sampleCategories,
                     onDismiss = { dismissCount++ },
                     onSave = { _, categoryId, amountCentavos, _, _ ->
@@ -89,7 +89,7 @@ class QuickAddFastEntryTest {
         composeRule.onNodeWithText("Save").performClick()
         composeRule.waitForIdle()
 
-        assertEquals(StarterDataSeeder.CAT_EXPENSE_FARE_ID, savedCategoryId)
+        assertEquals(StarterIds.CAT_EXPENSE_FARE_ID, savedCategoryId)
         assertEquals(8_500L, savedAmountCentavos)
         assertEquals(1, dismissCount)
     }
@@ -98,8 +98,8 @@ class QuickAddFastEntryTest {
     fun quickAdd_preservesExpressionAmountWhenCategoryMissing_andIncomeAlsoStartsUnselected() {
         var savedCount = 0
         val incomeCategories = listOf(
-            CategoryEntity(StarterDataSeeder.CAT_INCOME_ALLOWANCE_ID, "Allowance", CategoryDirection.INCOME, "wallet", false, 0),
-            CategoryEntity(StarterDataSeeder.CAT_INCOME_SALARY_ID, "Salary", CategoryDirection.INCOME, "payments", false, 1),
+            Category(StarterIds.CAT_INCOME_ALLOWANCE_ID, "Allowance", CategoryDirection.INCOME, "wallet", false, 0),
+            Category(StarterIds.CAT_INCOME_SALARY_ID, "Salary", CategoryDirection.INCOME, "payments", false, 1),
         )
 
         composeRule.setContent {
@@ -107,7 +107,7 @@ class QuickAddFastEntryTest {
                 FastEntryForm(
                     isExpense = false,
                     wallets = sampleWallets,
-                    defaultWalletId = StarterDataSeeder.WALLET_CASH_ID,
+                    defaultWalletId = StarterIds.WALLET_CASH_ID,
                     categories = incomeCategories,
                     onDismiss = {},
                     onSave = { _, _, _, _, _ ->

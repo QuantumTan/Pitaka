@@ -2,51 +2,96 @@ package com.pitaka.app.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.pitaka.app.R
 
-val PitakaSansFamily: FontFamily = FontFamily.SansSerif
-val PitakaLedgerMonoFamily: FontFamily = FontFamily.Monospace
+val PitakaDisplayFamily: FontFamily = FontFamily(
+    Font(R.font.bricolage_grotesque_semibold, FontWeight.SemiBold),
+    Font(R.font.bricolage_grotesque_bold, FontWeight.Bold),
+    Font(R.font.bricolage_grotesque_extrabold, FontWeight.ExtraBold),
+)
 
+val PitakaSansFamily: FontFamily = FontFamily(
+    Font(R.font.figtree_regular, FontWeight.Normal),
+    Font(R.font.figtree_medium, FontWeight.Medium),
+    Font(R.font.figtree_semibold, FontWeight.SemiBold),
+    Font(R.font.figtree_bold, FontWeight.Bold),
+)
+
+// One family throughout, including M3 slots used by DatePicker. Headings are bold;
+// amounts use tabular figures so columns line up.
 val PitakaTypography = Typography(
+    displayLarge = TextStyle(
+        fontFamily = PitakaSansFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 48.sp,
+        lineHeight = 56.sp,
+        letterSpacing = (-0.8).sp,
+    ),
+    displayMedium = TextStyle(
+        fontFamily = PitakaSansFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 40.sp,
+        lineHeight = 48.sp,
+        letterSpacing = (-0.6).sp,
+    ),
     displaySmall = TextStyle(
-        fontFamily = PitakaLedgerMonoFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 34.sp,
-        lineHeight = 40.sp,
+        fontFamily = PitakaSansFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 36.sp,
+        lineHeight = 44.sp,
         letterSpacing = (-0.5).sp,
         fontFeatureSettings = "tnum",
     ),
+    headlineLarge = TextStyle(
+        fontFamily = PitakaSansFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 32.sp,
+        lineHeight = 38.sp,
+        letterSpacing = (-0.4).sp,
+    ),
+    headlineMedium = TextStyle(
+        fontFamily = PitakaSansFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 28.sp,
+        lineHeight = 34.sp,
+        letterSpacing = (-0.4).sp,
+    ),
     headlineSmall = TextStyle(
         fontFamily = PitakaSansFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
+        fontWeight = FontWeight.Bold,
+        fontSize = 24.sp,
+        lineHeight = 30.sp,
+        letterSpacing = (-0.3).sp,
     ),
     titleLarge = TextStyle(
         fontFamily = PitakaSansFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 20.sp,
         lineHeight = 26.sp,
+        letterSpacing = (-0.2).sp,
     ),
     titleMedium = TextStyle(
         fontFamily = PitakaSansFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 16.sp,
+        fontWeight = FontWeight.Bold,
+        fontSize = 17.sp,
         lineHeight = 22.sp,
+        letterSpacing = (-0.1).sp,
     ),
     titleSmall = TextStyle(
         fontFamily = PitakaSansFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 14.sp,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 15.sp,
         lineHeight = 20.sp,
     ),
     bodyLarge = TextStyle(
         fontFamily = PitakaSansFamily,
-        fontWeight = FontWeight.Normal,
+        fontWeight = FontWeight.Medium,
         fontSize = 16.sp,
-        lineHeight = 24.sp,
+        lineHeight = 22.sp,
     ),
     bodyMedium = TextStyle(
         fontFamily = PitakaSansFamily,
@@ -57,50 +102,103 @@ val PitakaTypography = Typography(
     bodySmall = TextStyle(
         fontFamily = PitakaSansFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
     ),
     labelLarge = TextStyle(
         fontFamily = PitakaSansFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
+        fontSize = 15.sp,
         lineHeight = 20.sp,
     ),
     labelMedium = TextStyle(
+        fontFamily = PitakaSansFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+    ),
+    labelSmall = TextStyle(
         fontFamily = PitakaSansFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp,
     ),
-    labelSmall = TextStyle(
-        fontFamily = PitakaSansFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-    ),
 )
 
 object PitakaAmountStyles {
-    val hero = TextStyle(
-        fontFamily = PitakaLedgerMonoFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 34.sp,
-        lineHeight = 40.sp,
-        letterSpacing = (-0.5).sp,
+    /** Brand wordmark on Home. Expressive Bricolage Grotesque with tight tracking. */
+    val brandWordmark = TextStyle(
+        fontFamily = PitakaDisplayFamily,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 28.sp,
+        lineHeight = 34.sp,
+        letterSpacing = (-0.6).sp,
+    )
+
+    /** Hero total on the Home Overview Card. Expressive display face with tabular figures. */
+    val heroDisplay = TextStyle(
+        fontFamily = PitakaDisplayFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 38.sp,
+        lineHeight = 46.sp,
+        letterSpacing = (-0.8).sp,
         fontFeatureSettings = "tnum",
     )
+
+    /** Screen total, the most important number on secondary screens. */
+    val hero = TextStyle(
+        fontFamily = PitakaSansFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 40.sp,
+        lineHeight = 48.sp,
+        letterSpacing = (-0.8).sp,
+        fontFeatureSettings = "tnum",
+    )
+
+    /** Amount being typed in Quick Add. */
+    val keypadDisplay = TextStyle(
+        fontFamily = PitakaSansFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 44.sp,
+        lineHeight = 52.sp,
+        letterSpacing = (-1).sp,
+        fontFeatureSettings = "tnum",
+    )
+
+    /** Keypad digits. */
+    val keypadKey = TextStyle(
+        fontFamily = PitakaSansFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 24.sp,
+        lineHeight = 30.sp,
+        fontFeatureSettings = "tnum",
+    )
+
+    /** Secondary totals: section sums, goal balances. */
     val section = TextStyle(
-        fontFamily = PitakaLedgerMonoFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontFamily = PitakaSansFamily,
+        fontWeight = FontWeight.Bold,
         fontSize = 20.sp,
         lineHeight = 26.sp,
+        letterSpacing = (-0.2).sp,
         fontFeatureSettings = "tnum",
     )
+
+    /** Amount at the end of a list row. */
     val row = TextStyle(
-        fontFamily = PitakaLedgerMonoFamily,
+        fontFamily = PitakaSansFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 16.sp,
+        lineHeight = 22.sp,
+        fontFeatureSettings = "tnum",
+    )
+
+    /** Small supporting amounts. */
+    val compact = TextStyle(
+        fontFamily = PitakaSansFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 15.sp,
-        lineHeight = 20.sp,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
         fontFeatureSettings = "tnum",
     )
 }

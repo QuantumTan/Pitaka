@@ -4,7 +4,7 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
-import com.pitaka.app.data.local.model.BillOccurrenceStatus
+import com.pitaka.app.domain.model.BillOccurrenceStatus
 
 @Entity(
     tableName = "bill_occurrences",

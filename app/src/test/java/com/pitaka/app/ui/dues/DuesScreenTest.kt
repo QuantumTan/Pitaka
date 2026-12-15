@@ -1,0 +1,220 @@
+package com.pitaka.app.ui.dues
+
+import android.app.Application
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import com.pitaka.app.domain.model.BillOccurrence
+import com.pitaka.app.domain.model.BillOccurrenceItem
+import com.pitaka.app.domain.model.BillOccurrenceStatus
+import com.pitaka.app.domain.model.BillRecurrence
+import com.pitaka.app.domain.model.BillRule
+import com.pitaka.app.domain.model.Debt
+import com.pitaka.app.domain.model.DebtDirection
+import com.pitaka.app.domain.model.DebtStatus
+import com.pitaka.app.domain.model.DebtWithBalance
+import com.pitaka.app.ui.theme.PitakaTheme
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.time.LocalDate
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w411dp-h891dp-xxhdpi")
+class DuesScreenTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun billsSectionShowsOverdueAndUpcomingWithInlineActions() {
+        val today = LocalDate.of(2026, 6, 10).toEpochDay()
+        val overdueBill = BillOccurrenceItem(
+            occurrence = BillOccurrence(
+                id = "occ_1",
+                billRuleId = "rule_1",
+                dueEpochDay = today - 2L,
+                expectedAmountCentavos = 250_000L,
+                status = BillOccurrenceStatus.UNPAID,
+                paidAmountCentavos = null,
+                paidAtMillis = null,
+            ),
+            rule = BillRule(
+                id = "rule_1",
+                title = "Meralco",
+                defaultAmountCentavos = 250_000L,
+                categoryId = "cat_bills",
+                defaultWalletId = null,
+                recurrence = BillRecurrence.MONTHLY,
+                dayOfMonth = 8,
+                secondDayOfMonth = null,
+            ),
+            categoryName = "Bills",
+        )
+        val upcomingBill = BillOccurrenceItem(
+            occurrence = BillOccurrence(
+                id = "occ_2",
+                billRuleId = "rule_2",
+                dueEpochDay = today + 3L,
+                expectedAmountCentavos = 169_900L,
+                status = BillOccurrenceStatus.UNPAID,
+                paidAmountCentavos = null,
+                paidAtMillis = null,
+            ),
+            rule = BillRule(
+                id = "rule_2",
+                title = "Fiber Internet",
+                defaultAmountCentavos = 169_900L,
+                categoryId = "cat_bills",
+                defaultWalletId = null,
+                recurrence = BillRecurrence.MONTHLY,
+                dayOfMonth = 13,
+                secondDayOfMonth = null,
+            ),
+            categoryName = "Bills",
+        )
+
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                BillsUtangScreen(
+                    billOccurrences = listOf(overdueBill, upcomingBill),
+                    debts = emptyList(),
+                    people = emptyList(),
+                    wallets = emptyList(),
+                    expenseCategories = emptyList(),
+                    defaultWalletId = null,
+                    contentPadding = PaddingValues(),
+                    paymentsByDebtId = emptyMap(),
+                    onInspectDebtIds = {},
+                    onCreateBill = { _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onUpdateBillRule = { _, _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onPayBill = { _, _, _ -> Result.success(Unit) },
+                    onSkipBill = { Result.success(Unit) },
+                    onDeleteBillRule = { Result.success(Unit) },
+                    onRecordDebt = { _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onRecordDebtPayment = { _, _, _, _ -> Result.success(Unit) },
+                    onUpdateDebtDueDate = { _, _ -> Result.success(Unit) },
+                    onDeleteDebtPayment = { Result.success(Unit) },
+                    onDeleteDebt = { Result.success(Unit) },
+                    todayEpochDay = today,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Overdue (1)").assertIsDisplayed()
+        composeRule.onNodeWithText("Meralco").assertIsDisplayed()
+        composeRule.onNodeWithText("Upcoming (1)").assertIsDisplayed()
+        composeRule.onNodeWithText("Fiber Internet").assertIsDisplayed()
+    }
+
+    @Test
+    fun utangSectionShowsKwadernoRowsAndBayadStampForSettledPerson() {
+        val today = LocalDate.of(2026, 6, 10).toEpochDay()
+        val openDebt = DebtWithBalance(
+            debt = Debt(
+                id = "d1",
+                personId = "p1",
+                direction = DebtDirection.I_OWE,
+                principalCentavos = 50_000L,
+                dueEpochDay = today + 4L,
+                originTransactionId = null,
+                note = "Lunch",
+                status = DebtStatus.OPEN,
+                createdAtMillis = 1_000L,
+            ),
+            personName = "Mark",
+            paidCentavos = 10_000L,
+        )
+        val settledDebt = DebtWithBalance(
+            debt = Debt(
+                id = "d2",
+                personId = "p2",
+                direction = DebtDirection.I_OWE,
+                principalCentavos = 100_000L,
+                dueEpochDay = null,
+                originTransactionId = null,
+                note = "Books",
+                status = DebtStatus.SETTLED,
+                createdAtMillis = 1_000L,
+            ),
+            personName = "Ana",
+            paidCentavos = 100_000L,
+        )
+
+        composeRule.setContent {
+            PitakaTheme(darkTheme = true) {
+                BillsUtangScreen(
+                    billOccurrences = emptyList(),
+                    debts = listOf(openDebt, settledDebt),
+                    people = emptyList(),
+                    wallets = emptyList(),
+                    expenseCategories = emptyList(),
+                    defaultWalletId = null,
+                    contentPadding = PaddingValues(),
+                    paymentsByDebtId = emptyMap(),
+                    onInspectDebtIds = {},
+                    onCreateBill = { _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onUpdateBillRule = { _, _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onPayBill = { _, _, _ -> Result.success(Unit) },
+                    onSkipBill = { Result.success(Unit) },
+                    onDeleteBillRule = { Result.success(Unit) },
+                    onRecordDebt = { _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onRecordDebtPayment = { _, _, _, _ -> Result.success(Unit) },
+                    onUpdateDebtDueDate = { _, _ -> Result.success(Unit) },
+                    onDeleteDebtPayment = { Result.success(Unit) },
+                    onDeleteDebt = { Result.success(Unit) },
+                    todayEpochDay = today,
+                    initialSection = BillsUtangSection.UTANG,
+                )
+            }
+        }
+
+        composeRule.onNode(hasText("Mark") and hasText("₱400.00")).assertIsDisplayed()
+        composeRule.onAllNodesWithText("₱400.00").assertCountEquals(2)
+
+        composeRule.onNodeWithText("Settled (1)").performClick()
+        composeRule.onNodeWithText("Ana").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Paid in full").assertIsDisplayed()
+    }
+
+    @Test
+    fun emptyStatesDisplayCleanlyInBothSections() {
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                BillsUtangScreen(
+                    billOccurrences = emptyList(),
+                    debts = emptyList(),
+                    people = emptyList(),
+                    wallets = emptyList(),
+                    expenseCategories = emptyList(),
+                    defaultWalletId = null,
+                    contentPadding = PaddingValues(),
+                    paymentsByDebtId = emptyMap(),
+                    onInspectDebtIds = {},
+                    onCreateBill = { _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onUpdateBillRule = { _, _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onPayBill = { _, _, _ -> Result.success(Unit) },
+                    onSkipBill = { Result.success(Unit) },
+                    onDeleteBillRule = { Result.success(Unit) },
+                    onRecordDebt = { _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onRecordDebtPayment = { _, _, _, _ -> Result.success(Unit) },
+                    onUpdateDebtDueDate = { _, _ -> Result.success(Unit) },
+                    onDeleteDebtPayment = { Result.success(Unit) },
+                    onDeleteDebt = { Result.success(Unit) },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("No bills yet").assertIsDisplayed()
+        composeRule.onNodeWithText("Utang").performClick()
+        composeRule.onNodeWithText("Nothing owed").assertIsDisplayed()
+    }
+}

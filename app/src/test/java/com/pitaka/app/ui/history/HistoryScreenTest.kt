@@ -7,12 +7,11 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import com.pitaka.app.data.local.StarterDataSeeder
-import com.pitaka.app.domain.CategorySpend
-import com.pitaka.app.domain.HistoryEntry
-import com.pitaka.app.domain.HistoryFilter
-import com.pitaka.app.domain.MonthlySummary
-import com.pitaka.app.ui.HistoryUiState
+import com.pitaka.app.domain.model.StarterIds
+import com.pitaka.app.domain.model.CategorySpend
+import com.pitaka.app.domain.model.HistoryEntry
+import com.pitaka.app.domain.model.HistoryFilter
+import com.pitaka.app.domain.model.MonthlySummary
 import com.pitaka.app.ui.theme.PitakaTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -46,16 +45,16 @@ class HistoryScreenTest {
                 incomeCentavos = 500_000L,
                 expenseCentavos = 200_000L,
                 expensesByCategory = listOf(
-                    CategorySpend(StarterDataSeeder.CAT_EXPENSE_FOOD_ID, "Food", 150_000L),
-                    CategorySpend(StarterDataSeeder.CAT_EXPENSE_FARE_ID, "Fare & transport", 50_000L),
+                    CategorySpend(StarterIds.CAT_EXPENSE_FOOD_ID, "Food", 150_000L),
+                    CategorySpend(StarterIds.CAT_EXPENSE_FARE_ID, "Fare & transport", 50_000L),
                 ),
             ),
             entries = listOf(
                 HistoryEntry.Transfer(
                     transferGroupId = "tg_1",
-                    fromWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+                    fromWalletId = StarterIds.WALLET_GCASH_ID,
                     fromWalletName = "GCash",
-                    toWalletId = StarterDataSeeder.WALLET_CASH_ID,
+                    toWalletId = StarterIds.WALLET_CASH_ID,
                     toWalletName = "Cash",
                     amountCentavos = 50_000L,
                     feeCentavos = 1_500L,
@@ -89,7 +88,7 @@ class HistoryScreenTest {
         }
 
         composeRule.onNodeWithText("Food").assertIsDisplayed().performClick()
-        assertEquals(StarterDataSeeder.CAT_EXPENSE_FOOD_ID, toggledCategory)
+        assertEquals(StarterIds.CAT_EXPENSE_FOOD_ID, toggledCategory)
 
         composeRule.onNodeWithText("Transfer · GCash -> Cash").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Transfer fee · GCash").performScrollTo().assertIsDisplayed()

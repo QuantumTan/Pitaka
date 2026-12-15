@@ -4,7 +4,7 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
-import com.pitaka.app.data.local.model.GoalAllocationDirection
+import com.pitaka.app.domain.model.GoalAllocationDirection
 
 @Entity(
     tableName = "savings_goal_allocations",

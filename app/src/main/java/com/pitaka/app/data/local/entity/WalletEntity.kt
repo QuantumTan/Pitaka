@@ -2,7 +2,7 @@ package com.pitaka.app.data.local.entity
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
-import com.pitaka.app.data.local.model.WalletKind
+import com.pitaka.app.domain.model.WalletKind
 
 @Entity(tableName = "wallets")
 data class WalletEntity(

@@ -21,6 +21,15 @@ interface WalletDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnore(wallets: List<WalletEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertAll(wallets: List<WalletEntity>)
+
+    @Query("SELECT * FROM wallets ORDER BY sortOrder ASC, name ASC")
+    suspend fun getAll(): List<WalletEntity>
+
+    @Query("DELETE FROM wallets")
+    suspend fun deleteAll()
+
     @Query("UPDATE wallets SET openingBalanceCentavos = :openingBalanceCentavos WHERE id = :walletId")
     suspend fun updateOpeningBalance(walletId: String, openingBalanceCentavos: Long)
 

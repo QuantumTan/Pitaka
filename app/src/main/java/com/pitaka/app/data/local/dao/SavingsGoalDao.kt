@@ -22,6 +22,24 @@ interface SavingsGoalDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertAllocation(allocation: SavingsGoalAllocationEntity)
 
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertGoals(goals: List<SavingsGoalEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertAllocations(allocations: List<SavingsGoalAllocationEntity>)
+
+    @Query("SELECT * FROM savings_goals ORDER BY sortOrder ASC, name ASC")
+    suspend fun getAllGoals(): List<SavingsGoalEntity>
+
+    @Query("SELECT * FROM savings_goal_allocations ORDER BY occurredAtMillis ASC")
+    suspend fun getAllAllocations(): List<SavingsGoalAllocationEntity>
+
+    @Query("DELETE FROM savings_goal_allocations")
+    suspend fun deleteAllAllocations()
+
+    @Query("DELETE FROM savings_goals")
+    suspend fun deleteAllGoals()
+
     @Query("SELECT * FROM savings_goals WHERE id = :goalId")
     suspend fun getGoalById(goalId: String): SavingsGoalEntity?
 

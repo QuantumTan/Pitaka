@@ -5,10 +5,17 @@ import android.content.Context
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.test.core.app.ApplicationProvider
-import com.pitaka.app.data.local.model.GoalAllocationDirection
+import com.pitaka.app.domain.model.GoalAllocationDirection
 import com.pitaka.app.data.preferences.PitakaPreferences
-import com.pitaka.app.data.preferences.ThemeMode
-import com.pitaka.app.data.repository.LedgerRepository
+import com.pitaka.app.data.repository.BillRepository
+import com.pitaka.app.data.repository.DebtRepository
+import com.pitaka.app.data.repository.SavingsRepository
+import com.pitaka.app.data.repository.SettingsRepository
+import com.pitaka.app.data.repository.TransactionRepository
+import com.pitaka.app.data.repository.WalletRepository
+import com.pitaka.app.domain.model.ThemeMode
+import com.pitaka.app.domain.usecase.ObserveHomeOverviewUseCase
+import com.pitaka.app.domain.usecase.ObserveSavingsOverviewUseCase
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -59,26 +66,28 @@ class PitakaDevicePersistenceTest {
             .allowMainThreadQueries()
             .addMigrations(*PitakaMigrations.ALL)
             .build()
-        val repo1 = LedgerRepository(dbSession1)
+        val walletRepo1 = WalletRepository(dbSession1)
+        val txnRepo1 = TransactionRepository(dbSession1)
+        val savingsRepo1 = SavingsRepository(dbSession1)
         val prefs1 = PitakaPreferences(context)
 
         StarterDataSeeder.seedIfNeeded(dbSession1)
-        repo1.updateWalletOpeningBalance(StarterDataSeeder.WALLET_CASH_ID, 150_000L)
-        repo1.updateWalletOpeningBalance(StarterDataSeeder.WALLET_SAVINGS_ID, 500_000L)
-        repo1.recordExpense(
+        walletRepo1.updateOpeningBalance(StarterDataSeeder.WALLET_CASH_ID, 150_000L)
+        walletRepo1.updateOpeningBalance(StarterDataSeeder.WALLET_SAVINGS_ID, 500_000L)
+        txnRepo1.recordExpense(
             walletId = StarterDataSeeder.WALLET_CASH_ID,
             categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
             amountCentavos = 12_500L,
             note = "Persisted lunch",
             occurredAtMillis = dec14Millis,
         )
-        val goalId = repo1.createSavingsGoal(
+        val goalId = savingsRepo1.createSavingsGoal(
             walletId = StarterDataSeeder.WALLET_SAVINGS_ID,
             name = "New Laptop",
             targetCentavos = 2_000_000L,
             deadlineEpochDay = null,
         )
-        repo1.allocateWithinSavings(
+        savingsRepo1.allocateWithinSavings(
             goalId = goalId,
             amountCentavos = 250_000L,
             direction = GoalAllocationDirection.ALLOCATE,
@@ -99,16 +108,29 @@ class PitakaDevicePersistenceTest {
             .addMigrations(*PitakaMigrations.ALL)
             .build()
         try {
-            val repo2 = LedgerRepository(dbSession2)
             val prefs2 = PitakaPreferences(context)
+            val walletRepo2 = WalletRepository(dbSession2)
+            val txnRepo2 = TransactionRepository(dbSession2)
+            val savingsRepo2 = SavingsRepository(dbSession2)
+            val observeHomeOverview = ObserveHomeOverviewUseCase(
+                walletRepository = walletRepo2,
+                transactionRepository = txnRepo2,
+                billRepository = BillRepository(dbSession2),
+                debtRepository = DebtRepository(dbSession2),
+                settingsRepository = SettingsRepository(prefs2),
+            )
+            val observeSavingsOverview = ObserveSavingsOverviewUseCase(
+                savingsRepository = savingsRepo2,
+                transactionRepository = txnRepo2,
+            )
 
-            val overview = repo2.observeLedgerOverview(dec2026, ZoneOffset.UTC).first()
+            val overview = observeHomeOverview.observeLedgerOverview(dec2026, ZoneOffset.UTC).first()
             assertEquals(637_500L, overview.totalMoneyCentavos)
             assertEquals(137_500L, overview.everydayTotalCentavos)
             assertEquals(500_000L, overview.totalSavingsCentavos)
             assertEquals(12_500L, overview.monthlySummary.expenseCentavos)
 
-            val savings = repo2.observeSavingsOverview(dec2026, ZoneOffset.UTC).first()
+            val savings = observeSavingsOverview(dec2026, ZoneOffset.UTC).first()
             assertEquals(250_000L, savings.totalAllocatedCentavos)
             assertEquals(250_000L, savings.totalUnallocatedCentavos)
             assertEquals("New Laptop", savings.walletBreakdowns.single().goals.single().goal.name)

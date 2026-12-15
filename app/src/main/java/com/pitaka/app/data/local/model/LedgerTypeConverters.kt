@@ -1,6 +1,14 @@
 package com.pitaka.app.data.local.model
 
 import androidx.room.TypeConverter
+import com.pitaka.app.domain.model.BillOccurrenceStatus
+import com.pitaka.app.domain.model.BillRecurrence
+import com.pitaka.app.domain.model.CategoryDirection
+import com.pitaka.app.domain.model.DebtDirection
+import com.pitaka.app.domain.model.DebtStatus
+import com.pitaka.app.domain.model.GoalAllocationDirection
+import com.pitaka.app.domain.model.TransactionType
+import com.pitaka.app.domain.model.WalletKind
 
 class LedgerTypeConverters {
     @TypeConverter

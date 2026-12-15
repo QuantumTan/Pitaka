@@ -3,28 +3,29 @@ package com.pitaka.app.data.local
 import androidx.room.withTransaction
 import com.pitaka.app.data.local.entity.CategoryEntity
 import com.pitaka.app.data.local.entity.WalletEntity
-import com.pitaka.app.data.local.model.CategoryDirection
-import com.pitaka.app.data.local.model.WalletKind
+import com.pitaka.app.domain.model.CategoryDirection
+import com.pitaka.app.domain.model.StarterIds
+import com.pitaka.app.domain.model.WalletKind
 
 object StarterDataSeeder {
-    const val WALLET_CASH_ID = "wallet_cash"
-    const val WALLET_GCASH_ID = "wallet_gcash"
-    const val WALLET_SAVINGS_ID = "wallet_savings"
+    const val WALLET_CASH_ID = StarterIds.WALLET_CASH_ID
+    const val WALLET_GCASH_ID = StarterIds.WALLET_GCASH_ID
+    const val WALLET_SAVINGS_ID = StarterIds.WALLET_SAVINGS_ID
 
-    const val CAT_EXPENSE_FOOD_ID = "cat_exp_food"
-    const val CAT_EXPENSE_FARE_ID = "cat_exp_fare"
-    const val CAT_EXPENSE_SCHOOL_ID = "cat_exp_school"
-    const val CAT_EXPENSE_LOAD_ID = "cat_exp_load"
-    const val CAT_EXPENSE_BILLS_ID = "cat_exp_bills"
-    const val CAT_EXPENSE_PERSONAL_ID = "cat_exp_personal"
-    const val CAT_EXPENSE_OTHER_ID = "cat_exp_other"
-    const val CAT_EXPENSE_TRANSFER_FEES_ID = "cat_exp_transfer_fees"
+    const val CAT_EXPENSE_FOOD_ID = StarterIds.CAT_EXPENSE_FOOD_ID
+    const val CAT_EXPENSE_FARE_ID = StarterIds.CAT_EXPENSE_FARE_ID
+    const val CAT_EXPENSE_SCHOOL_ID = StarterIds.CAT_EXPENSE_SCHOOL_ID
+    const val CAT_EXPENSE_LOAD_ID = StarterIds.CAT_EXPENSE_LOAD_ID
+    const val CAT_EXPENSE_BILLS_ID = StarterIds.CAT_EXPENSE_BILLS_ID
+    const val CAT_EXPENSE_PERSONAL_ID = StarterIds.CAT_EXPENSE_PERSONAL_ID
+    const val CAT_EXPENSE_OTHER_ID = StarterIds.CAT_EXPENSE_OTHER_ID
+    const val CAT_EXPENSE_TRANSFER_FEES_ID = StarterIds.CAT_EXPENSE_TRANSFER_FEES_ID
 
-    const val CAT_INCOME_ALLOWANCE_ID = "cat_inc_allowance"
-    const val CAT_INCOME_SALARY_ID = "cat_inc_salary"
-    const val CAT_INCOME_SIDELINE_ID = "cat_inc_sideline"
-    const val CAT_INCOME_GIFT_ID = "cat_inc_gift"
-    const val CAT_INCOME_OTHER_ID = "cat_inc_other"
+    const val CAT_INCOME_ALLOWANCE_ID = StarterIds.CAT_INCOME_ALLOWANCE_ID
+    const val CAT_INCOME_SALARY_ID = StarterIds.CAT_INCOME_SALARY_ID
+    const val CAT_INCOME_SIDELINE_ID = StarterIds.CAT_INCOME_SIDELINE_ID
+    const val CAT_INCOME_GIFT_ID = StarterIds.CAT_INCOME_GIFT_ID
+    const val CAT_INCOME_OTHER_ID = StarterIds.CAT_INCOME_OTHER_ID
 
     private val starterWallets = listOf(
         WalletEntity(

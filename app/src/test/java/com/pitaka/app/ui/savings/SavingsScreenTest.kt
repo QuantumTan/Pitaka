@@ -2,21 +2,23 @@ package com.pitaka.app.ui.savings
 
 import android.app.Application
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
-import com.pitaka.app.data.local.StarterDataSeeder
-import com.pitaka.app.data.local.entity.SavingsGoalEntity
-import com.pitaka.app.data.local.entity.WalletEntity
-import com.pitaka.app.data.local.model.WalletKind
-import com.pitaka.app.domain.SavingsGoalProgress
-import com.pitaka.app.domain.SavingsMonthPoint
-import com.pitaka.app.domain.SavingsMonthlyFlow
-import com.pitaka.app.domain.SavingsOverview
-import com.pitaka.app.domain.SavingsWalletBreakdown
+import com.pitaka.app.domain.model.StarterIds
+import com.pitaka.app.domain.model.SavingsGoal
+import com.pitaka.app.domain.model.Wallet
+import com.pitaka.app.domain.model.WalletKind
+import com.pitaka.app.domain.model.SavingsGoalProgress
+import com.pitaka.app.domain.model.SavingsMonthPoint
+import com.pitaka.app.domain.model.SavingsMonthlyFlow
+import com.pitaka.app.domain.model.SavingsOverview
+import com.pitaka.app.domain.model.SavingsWalletBreakdown
 import com.pitaka.app.ui.theme.PitakaTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -62,7 +64,7 @@ class SavingsScreenTest {
 
     @Test
     fun savingsScreen_displaysMultipleGoalsInOneWalletAndUnallocatedSavingsInDarkMode() {
-        val mayaSavings = WalletEntity(
+        val mayaSavings = Wallet(
             id = "w_maya",
             name = "Maya Savings",
             kind = WalletKind.SAVINGS,
@@ -73,11 +75,11 @@ class SavingsScreenTest {
             walletBalanceCentavos = 1_000_000L,
             goals = listOf(
                 SavingsGoalProgress(
-                    goal = SavingsGoalEntity("g1", "w_maya", "New Laptop", 2_000_000L, null),
+                    goal = SavingsGoal("g1", "w_maya", "New Laptop", 2_000_000L, null),
                     allocatedCentavos = 400_000L,
                 ),
                 SavingsGoalProgress(
-                    goal = SavingsGoalEntity("g2", "w_maya", "Emergency Fund", null, null),
+                    goal = SavingsGoal("g2", "w_maya", "Emergency Fund", null, null),
                     allocatedCentavos = 300_000L,
                 ),
             ),
@@ -118,14 +120,14 @@ class SavingsScreenTest {
     @Test
     fun allocateDialog_blocksExceedingUnallocatedWithClearError() {
         var saveCalled = false
-        val wallet = WalletEntity(
-            id = StarterDataSeeder.WALLET_SAVINGS_ID,
+        val wallet = Wallet(
+            id = StarterIds.WALLET_SAVINGS_ID,
             name = "Maya Savings",
             kind = WalletKind.SAVINGS,
             openingBalanceCentavos = 1_000_000L,
         )
         val goal = SavingsGoalProgress(
-            goal = SavingsGoalEntity("g1", wallet.id, "New Laptop", 2_000_000L, null),
+            goal = SavingsGoal("g1", wallet.id, "New Laptop", 2_000_000L, null),
             allocatedCentavos = 700_000L,
         )
         val breakdown = SavingsWalletBreakdown(
@@ -158,8 +160,8 @@ class SavingsScreenTest {
 
     @Test
     fun savingsScreen_showsUnallocatedAndCreateFirstGoalWhenWalletHasNoGoals() {
-        val wallet = WalletEntity(
-            id = StarterDataSeeder.WALLET_SAVINGS_ID,
+        val wallet = Wallet(
+            id = StarterIds.WALLET_SAVINGS_ID,
             name = "Savings",
             kind = WalletKind.SAVINGS,
             openingBalanceCentavos = 500_000L,
@@ -197,5 +199,22 @@ class SavingsScreenTest {
 
         composeRule.onNodeWithText("Unallocated savings").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("+ Create first goal in Savings").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun alkansyaVessel_exposesFillSemanticsForTargetedAndOpenEndedGoals() {
+        composeRule.setContent {
+            PitakaTheme {
+                Row {
+                    AlkansyaVessel(fillFraction = 0.5f, hasTarget = true, isReached = false, reducedMotion = true)
+                    AlkansyaVessel(fillFraction = 1f, hasTarget = true, isReached = true, reducedMotion = true)
+                    AlkansyaVessel(fillFraction = 0.4f, hasTarget = false, isReached = false, reducedMotion = true)
+                }
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Alkansya 50% full").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Alkansya goal reached").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Open-ended alkansya with savings").assertIsDisplayed()
     }
 }

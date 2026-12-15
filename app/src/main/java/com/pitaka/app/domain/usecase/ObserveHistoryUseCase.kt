@@ -1,0 +1,156 @@
+package com.pitaka.app.domain.usecase
+
+import com.pitaka.app.data.repository.TransactionRepository
+import com.pitaka.app.domain.model.HistoryEntry
+import com.pitaka.app.domain.model.HistoryFilter
+import com.pitaka.app.domain.model.HistoryTypeFilter
+import com.pitaka.app.domain.model.TransactionRecord
+import com.pitaka.app.domain.model.TransactionType
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.time.YearMonth
+import java.time.ZoneId
+import java.util.Locale
+
+class ObserveHistoryUseCase(
+    private val transactionRepository: TransactionRepository,
+) {
+    operator fun invoke(
+        yearMonth: YearMonth,
+        filter: HistoryFilter = HistoryFilter(),
+        zoneId: ZoneId = ZoneId.of("UTC"),
+    ): Flow<List<HistoryEntry>> {
+        return transactionRepository.observeTransactionsInMonth(yearMonth, zoneId).map { rows ->
+            transformAndFilter(rows, filter)
+        }
+    }
+
+    companion object {
+        fun transformAndFilter(
+            rows: List<TransactionRecord>,
+            filter: HistoryFilter,
+        ): List<HistoryEntry> {
+            val rawEntries: List<HistoryEntry> =
+                if (filter.type == HistoryTypeFilter.EXPENSES || filter.categoryId != null) {
+                    rows.map { it.toSingleEntry() }
+                } else {
+                    val groupedTransfers = rows
+                        .filter { it.transferGroupId != null }
+                        .groupBy { it.transferGroupId!! }
+                    val emittedGroups = hashSetOf<String>()
+
+                    buildList {
+                        for (row in rows) {
+                            val groupId = row.transferGroupId
+                            if (groupId != null) {
+                                if (!emittedGroups.add(groupId)) continue
+                                val legs = groupedTransfers[groupId].orEmpty()
+                                val outLeg = legs.firstOrNull { it.type == TransactionType.TRANSFER_OUT }
+                                val inLeg = legs.firstOrNull { it.type == TransactionType.TRANSFER_IN }
+                                val feeLeg = legs.firstOrNull { it.type == TransactionType.EXPENSE }
+                                if (outLeg != null && inLeg != null) {
+                                    add(
+                                        HistoryEntry.Transfer(
+                                            transferGroupId = groupId,
+                                            fromWalletId = outLeg.walletId,
+                                            fromWalletName = outLeg.walletName,
+                                            toWalletId = inLeg.walletId,
+                                            toWalletName = inLeg.walletName,
+                                            amountCentavos = outLeg.amountCentavos,
+                                            feeCentavos = feeLeg?.amountCentavos ?: 0L,
+                                            note = outLeg.note,
+                                            occurredAtMillis = outLeg.occurredAtMillis,
+                                        ),
+                                    )
+                                } else {
+                                    legs.forEach { add(it.toSingleEntry()) }
+                                }
+                            } else {
+                                add(row.toSingleEntry())
+                            }
+                        }
+                    }
+                }
+
+            val query = filter.query.trim().lowercase(Locale.US)
+            return rawEntries.filter { entry ->
+                matchesHistoryFilter(entry, filter, query)
+            }
+        }
+
+        private fun TransactionRecord.toSingleEntry(): HistoryEntry.Single = HistoryEntry.Single(
+            id = id,
+            type = type,
+            amountCentavos = amountCentavos,
+            walletId = walletId,
+            walletName = walletName,
+            categoryId = categoryId,
+            categoryName = categoryName,
+            note = note,
+            occurredAtMillis = occurredAtMillis,
+            billOccurrenceId = billOccurrenceId,
+            debtPaymentId = debtPaymentId,
+            transferGroupId = transferGroupId,
+        )
+
+        private fun matchesHistoryFilter(
+            entry: HistoryEntry,
+            filter: HistoryFilter,
+            normalizedQuery: String,
+        ): Boolean {
+            val typeMatches = when (filter.type) {
+                HistoryTypeFilter.ALL -> true
+                HistoryTypeFilter.EXPENSES -> entry is HistoryEntry.Single && entry.type == TransactionType.EXPENSE
+                HistoryTypeFilter.INCOME -> entry is HistoryEntry.Single && entry.type == TransactionType.INCOME
+                HistoryTypeFilter.TRANSFERS -> entry is HistoryEntry.Transfer ||
+                    (entry is HistoryEntry.Single && (entry.type == TransactionType.TRANSFER_OUT || entry.type == TransactionType.TRANSFER_IN))
+                HistoryTypeFilter.UTANG -> entry is HistoryEntry.Single && (
+                    entry.type == TransactionType.DEBT_BORROWED ||
+                        entry.type == TransactionType.DEBT_LENT ||
+                        entry.type == TransactionType.DEBT_REPAYMENT_IN ||
+                        entry.type == TransactionType.DEBT_REPAYMENT_OUT
+                    )
+                HistoryTypeFilter.ADJUSTMENTS -> entry is HistoryEntry.Single && (
+                    entry.type == TransactionType.ADJUSTMENT_IN ||
+                        entry.type == TransactionType.ADJUSTMENT_OUT
+                    )
+            }
+            if (!typeMatches) return false
+
+            if (filter.walletId != null) {
+                val walletMatches = when (entry) {
+                    is HistoryEntry.Single -> entry.walletId == filter.walletId
+                    is HistoryEntry.Transfer ->
+                        entry.fromWalletId == filter.walletId || entry.toWalletId == filter.walletId
+                }
+                if (!walletMatches) return false
+            }
+
+            if (filter.categoryId != null) {
+                val catMatches = entry is HistoryEntry.Single && entry.categoryId == filter.categoryId
+                if (!catMatches) return false
+            }
+
+            if (normalizedQuery.isNotEmpty()) {
+                val searchable = when (entry) {
+                    is HistoryEntry.Single -> listOfNotNull(
+                        entry.categoryName,
+                        entry.walletName,
+                        entry.note,
+                        entry.type.name.replace('_', ' '),
+                    ).joinToString(" ").lowercase(Locale.US)
+
+                    is HistoryEntry.Transfer -> listOf(
+                        "transfer",
+                        entry.fromWalletName,
+                        entry.toWalletName,
+                        entry.note,
+                    ).joinToString(" ").lowercase(Locale.US)
+                }
+                if (!searchable.contains(normalizedQuery)) return false
+            }
+
+            return true
+        }
+    }
+}

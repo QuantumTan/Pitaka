@@ -20,7 +20,7 @@ data class CategorySpendRow(
 
 data class RecentTransactionRow(
     val id: String,
-    val type: com.pitaka.app.data.local.model.TransactionType,
+    val type: com.pitaka.app.domain.model.TransactionType,
     val amountCentavos: Long,
     val walletId: String,
     val walletName: String,
@@ -32,7 +32,7 @@ data class RecentTransactionRow(
 
 data class HistoryTransactionRow(
     val id: String,
-    val type: com.pitaka.app.data.local.model.TransactionType,
+    val type: com.pitaka.app.domain.model.TransactionType,
     val amountCentavos: Long,
     val walletId: String,
     val walletName: String,
@@ -108,11 +108,47 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE transferGroupId = :transferGroupId")
     suspend fun getByTransferGroup(transferGroupId: String): List<TransactionEntity>
 
+    @Query("SELECT * FROM transactions WHERE debtPaymentId = :debtPaymentId")
+    suspend fun getByDebtPaymentId(debtPaymentId: String): List<TransactionEntity>
+
+    @Query("SELECT * FROM transactions WHERE debtPaymentId IN (:debtPaymentIds)")
+    suspend fun getByDebtPaymentIds(debtPaymentIds: List<String>): List<TransactionEntity>
+
     @Query("DELETE FROM transactions WHERE id = :id")
     suspend fun deleteById(id: String)
 
     @Query("DELETE FROM transactions WHERE transferGroupId = :transferGroupId")
     suspend fun deleteByTransferGroup(transferGroupId: String)
+
+    @Query("SELECT * FROM transactions ORDER BY occurredAtMillis ASC, createdAtMillis ASC")
+    suspend fun getAll(): List<TransactionEntity>
+
+    @Query("DELETE FROM transactions")
+    suspend fun deleteAll()
+
+    @Query(
+        """
+        SELECT
+            t.id AS id,
+            t.type AS type,
+            t.amountCentavos AS amountCentavos,
+            t.walletId AS walletId,
+            w.name AS walletName,
+            t.categoryId AS categoryId,
+            c.name AS categoryName,
+            t.transferGroupId AS transferGroupId,
+            t.billOccurrenceId AS billOccurrenceId,
+            t.debtPaymentId AS debtPaymentId,
+            t.note AS note,
+            t.occurredAtMillis AS occurredAtMillis,
+            t.createdAtMillis AS createdAtMillis
+        FROM transactions t
+        INNER JOIN wallets w ON w.id = t.walletId
+        LEFT JOIN categories c ON c.id = t.categoryId
+        ORDER BY t.occurredAtMillis DESC, t.createdAtMillis DESC
+        """,
+    )
+    suspend fun getAllForCsv(): List<HistoryTransactionRow>
 
     @Query(
         """
