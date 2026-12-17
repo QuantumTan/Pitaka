@@ -42,7 +42,9 @@ jobs:
           PITAKA_KEYSTORE_PASSWORD: ${{ secrets.PITAKA_KEYSTORE_PASSWORD }}
           PITAKA_KEY_ALIAS: ${{ secrets.PITAKA_KEY_ALIAS }}
           PITAKA_KEY_PASSWORD: ${{ secrets.PITAKA_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease --no-daemon
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --no-daemon
 
       - name: Rename release APK with tag name
         run: |
