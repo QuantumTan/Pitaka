@@ -16,9 +16,14 @@ import com.pitaka.app.data.repository.SettingsRepository
 import com.pitaka.app.data.repository.TransactionRepository
 import com.pitaka.app.data.repository.WalletRepository
 import com.pitaka.app.domain.usecase.ObserveHomeOverviewUseCase
+import com.pitaka.app.domain.usecase.PerformUndoUseCase
+import com.pitaka.app.domain.usecase.UndoAction
+import com.pitaka.app.ui.app.FeedbackEvent
 import com.pitaka.app.ui.app.UiFeedbackBus
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -43,6 +48,7 @@ class HomeViewModelTest {
 
     private lateinit var database: PitakaDatabase
     private lateinit var transactionRepository: TransactionRepository
+    private lateinit var feedbackBus: UiFeedbackBus
     private lateinit var viewModelStore: ViewModelStore
     private lateinit var viewModel: HomeViewModel
 
@@ -59,6 +65,7 @@ class HomeViewModelTest {
             .build()
         StarterDataSeeder.seedIfNeeded(database)
         transactionRepository = TransactionRepository(database)
+        feedbackBus = UiFeedbackBus()
         val settingsRepository = SettingsRepository(PitakaPreferences(context))
         viewModelStore = ViewModelStore()
         viewModel = ViewModelProvider(
@@ -75,7 +82,7 @@ class HomeViewModelTest {
                     ),
                     transactionRepository = transactionRepository,
                     settingsRepository = settingsRepository,
-                    feedbackBus = UiFeedbackBus(),
+                    feedbackBus = feedbackBus,
                     currentMonth = dec2026,
                     todayEpochDay = dec14.toEpochDay(),
                     zoneId = ZoneOffset.UTC,
@@ -101,12 +108,88 @@ class HomeViewModelTest {
             occurredAtMillis = dec14.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
         )
 
-        val before = viewModel.uiState.first { it.recentTransactions.isNotEmpty() }
+        val before = viewModel.uiState.first {
+            it.recentTransactions.isNotEmpty() && it.overview.monthlySummary.expenseCentavos == 15_000L
+        }
         assertEquals(15_000L, before.overview.monthlySummary.expenseCentavos)
 
         assertTrue(viewModel.deleteTransaction(txId).isSuccess)
 
-        val after = viewModel.uiState.first { it.recentTransactions.isEmpty() }
+        val after = viewModel.uiState.first {
+            it.recentTransactions.isEmpty() && it.overview.monthlySummary.expenseCentavos == 0L
+        }
         assertEquals(0L, after.overview.monthlySummary.expenseCentavos)
+    }
+
+    @Test
+    fun deleteTransaction_emitsUndoAction_andPerformUndoRestoresEntryAndBalance() = runBlocking {
+        val txId = transactionRepository.recordExpense(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 15_000L,
+            note = "Dinner",
+            occurredAtMillis = dec14.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        )
+
+        val eventDeferred = async(start = CoroutineStart.UNDISPATCHED) {
+            feedbackBus.events.first()
+        }
+
+        val before = viewModel.uiState.first {
+            it.recentTransactions.isNotEmpty() && it.overview.monthlySummary.expenseCentavos == 15_000L
+        }
+        assertEquals(15_000L, before.overview.monthlySummary.expenseCentavos)
+
+        assertTrue(viewModel.deleteTransaction(txId).isSuccess)
+        val afterDelete = viewModel.uiState.first {
+            it.recentTransactions.isEmpty() && it.overview.monthlySummary.expenseCentavos == 0L
+        }
+        assertEquals(0L, afterDelete.overview.monthlySummary.expenseCentavos)
+
+        val messageEvent = eventDeferred.await() as FeedbackEvent.ShowMessage
+        val undoAction = messageEvent.undoAction as UndoAction.RestoreDeletedEntry
+
+        PerformUndoUseCase(transactionRepository).invoke(undoAction)
+
+        val restored = viewModel.uiState.first {
+            it.recentTransactions.isNotEmpty() && it.overview.monthlySummary.expenseCentavos == 15_000L
+        }
+        assertEquals(15_000L, restored.overview.monthlySummary.expenseCentavos)
+        assertEquals(txId, restored.recentTransactions.single().id)
+    }
+
+    @Test
+    fun refreshDate_acrossMidnightAndMonthRollover_updatesCurrentMonthTodayEpochDayAndSummary() = runBlocking {
+        transactionRepository.recordExpense(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 15_000L,
+            note = "Dec dinner",
+            occurredAtMillis = dec14.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        )
+        val jan1 = LocalDate.of(2027, 1, 1)
+        transactionRepository.recordExpense(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 4_500L,
+            note = "New Year coffee",
+            occurredAtMillis = jan1.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        )
+
+        val decState = viewModel.uiState.first {
+            it.currentMonth == dec2026 && it.overview.monthlySummary.expenseCentavos == 15_000L
+        }
+        assertEquals(dec14.toEpochDay(), decState.todayEpochDay)
+
+        viewModel.refreshDate(jan1)
+
+        val janState = viewModel.uiState.first {
+            it.currentMonth == YearMonth.of(2027, 1) &&
+                it.todayEpochDay == jan1.toEpochDay() &&
+                it.overview.monthlySummary.expenseCentavos == 4_500L
+        }
+        assertEquals(YearMonth.of(2027, 1), janState.currentMonth)
+        assertEquals(jan1.toEpochDay(), janState.todayEpochDay)
+        assertEquals(4_500L, janState.overview.monthlySummary.expenseCentavos)
     }
 }

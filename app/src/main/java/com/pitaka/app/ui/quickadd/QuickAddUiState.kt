@@ -1,6 +1,8 @@
 package com.pitaka.app.ui.quickadd
 
 import com.pitaka.app.domain.model.Category
+import com.pitaka.app.domain.model.CategoryBudgetProgress
+import com.pitaka.app.domain.model.EntryTemplate
 import com.pitaka.app.domain.model.StarterIds
 import com.pitaka.app.domain.model.WalletKind
 import com.pitaka.app.domain.model.WalletWithBalance
@@ -10,6 +12,9 @@ data class QuickAddUiState(
     val lastUsedWalletId: String? = null,
     val expenseCategories: List<Category> = emptyList(),
     val incomeCategories: List<Category> = emptyList(),
+    val expenseTemplates: List<EntryTemplate> = emptyList(),
+    val incomeTemplates: List<EntryTemplate> = emptyList(),
+    val budgetsByCategoryId: Map<String, CategoryBudgetProgress> = emptyMap(),
 ) {
     val defaultWalletId: String?
         get() = resolveDefaultWalletId(wallets, lastUsedWalletId)

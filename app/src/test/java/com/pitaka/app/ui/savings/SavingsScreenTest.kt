@@ -217,4 +217,53 @@ class SavingsScreenTest {
         composeRule.onNodeWithContentDescription("Alkansya goal reached").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Open-ended alkansya with savings").assertIsDisplayed()
     }
+
+    @Test
+    fun savingsScreen_withdrawalOnlyMonthShowsNegativeFlowAndReachedGoalOmitsOverlappingPercent() {
+        val wallet = Wallet(
+            id = "w_sav",
+            name = "Alkansya",
+            kind = WalletKind.SAVINGS,
+            openingBalanceCentavos = 500_000L,
+        )
+        val reachedGoal = SavingsGoalProgress(
+            goal = SavingsGoal("g_done", "w_sav", "Phone Fund", 500_000L, null),
+            allocatedCentavos = 500_000L,
+        )
+        val overview = SavingsOverview(
+            totalSavingsCentavos = 500_000L,
+            totalAllocatedCentavos = 500_000L,
+            totalUnallocatedCentavos = 0L,
+            thisMonthFlow = SavingsMonthlyFlow(addedCentavos = 0L, withdrawnCentavos = 100_000L),
+            walletBreakdowns = listOf(
+                SavingsWalletBreakdown(
+                    wallet = wallet,
+                    walletBalanceCentavos = 500_000L,
+                    goals = listOf(reachedGoal),
+                ),
+            ),
+        )
+
+        composeRule.setContent {
+            PitakaTheme {
+                SavingsScreen(
+                    currentMonth = dec2026,
+                    savingsOverview = overview,
+                    everydayWallets = emptyList(),
+                    contentPadding = PaddingValues(),
+                    onOpenWallets = {},
+                    onCreateGoal = { _, _, _, _ -> Result.success(Unit) },
+                    onUpdateGoal = { _, _, _, _ -> Result.success(Unit) },
+                    onDeleteGoal = { _, _ -> Result.success(Unit) },
+                    onAllocateWithinSavings = { _, _, _, _ -> Result.success(Unit) },
+                    onTransferForSavings = { _, _, _, _, _, _, _ -> Result.success(Unit) },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("December: -₱1,000.00").assertIsDisplayed()
+        composeRule.onNodeWithText("100%").assertDoesNotExist()
+        composeRule.onNodeWithText("Add goal").performClick()
+        composeRule.onNodeWithContentDescription("Pick target date").assertIsDisplayed()
+    }
 }

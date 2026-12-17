@@ -1,4 +1,29 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.Properties
+
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) {
+        keystorePropertiesFile.inputStream().use { load(it) }
+    }
+}
+
+val releaseStoreFilePath: String? =
+    keystoreProperties.getProperty("storeFile")?.takeIf { it.isNotBlank() }
+        ?: System.getenv("PITAKA_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+val releaseStorePassword: String? =
+    keystoreProperties.getProperty("storePassword")?.takeIf { it.isNotBlank() }
+        ?: System.getenv("PITAKA_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+val releaseKeyAlias: String? =
+    keystoreProperties.getProperty("keyAlias")?.takeIf { it.isNotBlank() }
+        ?: System.getenv("PITAKA_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+val releaseKeyPassword: String? =
+    keystoreProperties.getProperty("keyPassword")?.takeIf { it.isNotBlank() }
+        ?: System.getenv("PITAKA_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+
+val updateGithubRepo: String =
+    (findProperty("pitaka.updateGithubRepo") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: "QuantumTan/Pitaka"
 
 plugins {
     alias(libs.plugins.android.application)
@@ -16,15 +41,36 @@ android {
         applicationId = "com.pitaka.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
+        // Increment whenever PitakaDatabase.DATABASE_VERSION bumps or a new APK is distributed
+        // so Android blocks accidental downgrades to an older schema.
+        versionCode = 2
         versionName = "0.1.0"
 
+        buildConfigField("String", "UPDATE_GITHUB_REPO", "\"$updateGithubRepo\"")
+
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        if (
+            releaseStoreFilePath != null &&
+            releaseStorePassword != null &&
+            releaseKeyAlias != null &&
+            releaseKeyPassword != null
+        ) {
+            create("release") {
+                storeFile = rootProject.file(releaseStoreFilePath)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -39,6 +85,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     testOptions {

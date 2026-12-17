@@ -9,7 +9,8 @@ data class SavingsUiState(
     val currentMonth: YearMonth = YearMonth.now(),
     val savingsOverview: SavingsOverview = SavingsOverview(),
     val allWallets: List<WalletWithBalance> = emptyList(),
+    val isLoading: Boolean = false,
 ) {
-    val everydayWallets: List<WalletWithBalance>
-        get() = allWallets.filter { it.wallet.kind != WalletKind.SAVINGS }
+    val everydayWallets: List<WalletWithBalance> =
+        allWallets.filter { it.wallet.kind != WalletKind.SAVINGS }
 }

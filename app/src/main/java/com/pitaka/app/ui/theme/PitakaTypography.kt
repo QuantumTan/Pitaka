@@ -47,32 +47,32 @@ val PitakaTypography = Typography(
         fontFeatureSettings = "tnum",
     ),
     headlineLarge = TextStyle(
-        fontFamily = PitakaSansFamily,
+        fontFamily = PitakaDisplayFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 32.sp,
         lineHeight = 38.sp,
-        letterSpacing = (-0.4).sp,
+        letterSpacing = (-0.6).sp,
     ),
     headlineMedium = TextStyle(
-        fontFamily = PitakaSansFamily,
+        fontFamily = PitakaDisplayFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 28.sp,
         lineHeight = 34.sp,
-        letterSpacing = (-0.4).sp,
+        letterSpacing = (-0.5).sp,
     ),
     headlineSmall = TextStyle(
-        fontFamily = PitakaSansFamily,
+        fontFamily = PitakaDisplayFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
         lineHeight = 30.sp,
-        letterSpacing = (-0.3).sp,
+        letterSpacing = (-0.4).sp,
     ),
     titleLarge = TextStyle(
-        fontFamily = PitakaSansFamily,
+        fontFamily = PitakaDisplayFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 20.sp,
         lineHeight = 26.sp,
-        letterSpacing = (-0.2).sp,
+        letterSpacing = (-0.3).sp,
     ),
     titleMedium = TextStyle(
         fontFamily = PitakaSansFamily,
@@ -147,28 +147,28 @@ object PitakaAmountStyles {
 
     /** Screen total, the most important number on secondary screens. */
     val hero = TextStyle(
-        fontFamily = PitakaSansFamily,
+        fontFamily = PitakaDisplayFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 40.sp,
-        lineHeight = 48.sp,
+        fontSize = 38.sp,
+        lineHeight = 46.sp,
         letterSpacing = (-0.8).sp,
         fontFeatureSettings = "tnum",
     )
 
     /** Amount being typed in Quick Add. */
     val keypadDisplay = TextStyle(
-        fontFamily = PitakaSansFamily,
+        fontFamily = PitakaDisplayFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 44.sp,
+        fontSize = 46.sp,
         lineHeight = 52.sp,
-        letterSpacing = (-1).sp,
+        letterSpacing = (-1.0).sp,
         fontFeatureSettings = "tnum",
     )
 
     /** Keypad digits. */
     val keypadKey = TextStyle(
-        fontFamily = PitakaSansFamily,
-        fontWeight = FontWeight.Medium,
+        fontFamily = PitakaDisplayFamily,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 24.sp,
         lineHeight = 30.sp,
         fontFeatureSettings = "tnum",
@@ -176,11 +176,11 @@ object PitakaAmountStyles {
 
     /** Secondary totals: section sums, goal balances. */
     val section = TextStyle(
-        fontFamily = PitakaSansFamily,
+        fontFamily = PitakaDisplayFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 20.sp,
         lineHeight = 26.sp,
-        letterSpacing = (-0.2).sp,
+        letterSpacing = (-0.3).sp,
         fontFeatureSettings = "tnum",
     )
 

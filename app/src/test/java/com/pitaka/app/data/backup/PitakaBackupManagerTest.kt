@@ -11,9 +11,13 @@ import com.pitaka.app.domain.model.GoalAllocationDirection
 import com.pitaka.app.data.preferences.PitakaPreferences
 import com.pitaka.app.data.repository.BillRepository
 import com.pitaka.app.data.repository.DebtRepository
+import com.pitaka.app.data.repository.RoutineRepository
 import com.pitaka.app.data.repository.SavingsRepository
 import com.pitaka.app.data.repository.TransactionRepository
 import com.pitaka.app.data.repository.WalletRepository
+import com.pitaka.app.domain.calculator.RoutineScheduleCalculator
+import com.pitaka.app.domain.model.PlannedFlowDirection
+import java.time.ZonedDateTime
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -224,5 +228,41 @@ class PitakaBackupManagerTest {
         prefs.recordBackupCompleted(day18)
         assertFalse(prefs.isBackupReminderDue(nowMillis = day18 + TimeUnit.DAYS.toMillis(10), hasUserData = true))
         assertTrue(prefs.isBackupReminderDue(nowMillis = day18 + TimeUnit.DAYS.toMillis(14), hasUserData = true))
+    }
+
+    @Test
+    fun backupExportAndRestore_preservesRoutineRulesAndOccurrences() = runTest {
+        val routineRepo = RoutineRepository(database)
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_CASH_ID, 25_000L)
+        val monday8am = ZonedDateTime.of(2026, 12, 14, 8, 0, 0, 0, ZoneOffset.UTC)
+
+        val ruleId = routineRepo.createRoutine(
+            title = "Morning fare",
+            direction = PlannedFlowDirection.EXPENSE,
+            amountCentavos = 15_00L,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FARE_ID,
+            defaultWalletId = StarterDataSeeder.WALLET_CASH_ID,
+            note = "Jeepney",
+            daysOfWeekMask = RoutineScheduleCalculator.DAYS_WEEKDAYS,
+            triggerMinuteOfDay = 7 * 60,
+            includeTodayIfPassed = true,
+            now = monday8am,
+        )
+
+        val json = backupManager.exportJson(exportedAtMillis = monday8am.toInstant().toEpochMilli())
+
+        // Wipe routines and restore from JSON
+        routineRepo.deleteRoutine(ruleId)
+        assertTrue(routineRepo.observeRoutineRules().first().isEmpty())
+        assertTrue(routineRepo.observePendingOccurrences().first().isEmpty())
+
+        backupManager.restoreFromJson(json)
+
+        val restoredRules = routineRepo.observeRoutineRules().first()
+        val restoredPending = routineRepo.observePendingOccurrences().first()
+        assertEquals(1, restoredRules.size)
+        assertEquals("Morning fare", restoredRules.first().rule.title)
+        assertEquals(1, restoredPending.size)
+        assertEquals(15_00L, restoredPending.first().occurrence.expectedAmountCentavos)
     }
 }

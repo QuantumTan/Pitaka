@@ -55,4 +55,5 @@ data class TransactionEntity(
     val note: String,
     val occurredAtMillis: Long,
     val createdAtMillis: Long,
+    val receiptFileName: String? = null,
 )

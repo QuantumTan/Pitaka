@@ -1,20 +1,32 @@
 package com.pitaka.app.data.reminders
 
 import android.content.Context
-import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
-import java.util.concurrent.TimeUnit
+import java.time.ZonedDateTime
 
 object BillReminderScheduler {
-    private const val UNIQUE_WORK_NAME = "pitaka_daily_bill_reminders"
+    fun computeInitialDelayMillis(
+        now: ZonedDateTime,
+        targetHour: Int,
+    ): Long = PitakaReminderScheduler.computeInitialDelayMillis(now, targetHour)
 
-    fun scheduleDaily(context: Context) {
-        val request = PeriodicWorkRequestBuilder<BillReminderWorker>(24, TimeUnit.HOURS).build()
-        WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
-            UNIQUE_WORK_NAME,
-            ExistingPeriodicWorkPolicy.KEEP,
-            request,
+    fun scheduleDaily(
+        context: Context,
+        enabled: Boolean = true,
+        hourOfDay: Int = 8,
+        replaceExisting: Boolean = false,
+    ) {
+        PitakaReminderScheduler.scheduleBillReminders(
+            context = context,
+            enabled = enabled,
+            hourOfDay = hourOfDay,
+            replaceExisting = replaceExisting,
         )
+    }
+
+    fun enqueueImmediateCheck(context: Context) {
+        val request = OneTimeWorkRequestBuilder<BillReminderWorker>().build()
+        WorkManager.getInstance(context.applicationContext).enqueue(request)
     }
 }

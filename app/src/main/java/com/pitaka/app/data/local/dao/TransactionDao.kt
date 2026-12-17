@@ -4,12 +4,20 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Upsert
 import com.pitaka.app.data.local.entity.TransactionEntity
 import kotlinx.coroutines.flow.Flow
 
 data class MonthlyTotalsRow(
     val incomeCentavos: Long,
     val expenseCentavos: Long,
+)
+
+data class PeriodActivityRow(
+    val incomeCentavos: Long,
+    val expenseCentavos: Long,
+    val expenseCount: Int,
+    val totalCount: Int,
 )
 
 data class CategorySpendRow(
@@ -44,6 +52,7 @@ data class HistoryTransactionRow(
     val note: String,
     val occurredAtMillis: Long,
     val createdAtMillis: Long,
+    val receiptFileName: String? = null,
 )
 
 @Dao
@@ -53,6 +62,9 @@ interface TransactionDao {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertAll(transactions: List<TransactionEntity>)
+
+    @Upsert
+    suspend fun upsert(transaction: TransactionEntity)
 
     @Query("SELECT * FROM transactions WHERE id = :id")
     suspend fun getById(id: String): TransactionEntity?
@@ -80,6 +92,9 @@ interface TransactionDao {
         occurredAtMillis: Long,
     )
 
+    @Query("UPDATE transactions SET receiptFileName = :receiptFileName WHERE id = :id")
+    suspend fun updateReceiptFileName(id: String, receiptFileName: String?)
+
     @Query(
         """
         SELECT
@@ -95,7 +110,8 @@ interface TransactionDao {
             t.debtPaymentId AS debtPaymentId,
             t.note AS note,
             t.occurredAtMillis AS occurredAtMillis,
-            t.createdAtMillis AS createdAtMillis
+            t.createdAtMillis AS createdAtMillis,
+            t.receiptFileName AS receiptFileName
         FROM transactions t
         INNER JOIN wallets w ON w.id = t.walletId
         LEFT JOIN categories c ON c.id = t.categoryId
@@ -105,6 +121,34 @@ interface TransactionDao {
     )
     fun observeInRange(startMillis: Long, endExclusiveMillis: Long): Flow<List<HistoryTransactionRow>>
 
+    @Query(
+        """
+        SELECT
+            t.id AS id,
+            t.type AS type,
+            t.amountCentavos AS amountCentavos,
+            t.walletId AS walletId,
+            w.name AS walletName,
+            t.categoryId AS categoryId,
+            c.name AS categoryName,
+            t.transferGroupId AS transferGroupId,
+            t.billOccurrenceId AS billOccurrenceId,
+            t.debtPaymentId AS debtPaymentId,
+            t.note AS note,
+            t.occurredAtMillis AS occurredAtMillis,
+            t.createdAtMillis AS createdAtMillis,
+            t.receiptFileName AS receiptFileName
+        FROM transactions t
+        INNER JOIN wallets w ON w.id = t.walletId
+        LEFT JOIN categories c ON c.id = t.categoryId
+        ORDER BY t.occurredAtMillis DESC, t.createdAtMillis DESC
+        """,
+    )
+    fun observeAll(): Flow<List<HistoryTransactionRow>>
+
+    @Query("SELECT COUNT(*) FROM transactions WHERE categoryId = :categoryId")
+    suspend fun countByCategoryId(categoryId: String): Int
+
     @Query("SELECT * FROM transactions WHERE transferGroupId = :transferGroupId")
     suspend fun getByTransferGroup(transferGroupId: String): List<TransactionEntity>
 
@@ -113,6 +157,9 @@ interface TransactionDao {
 
     @Query("SELECT * FROM transactions WHERE debtPaymentId IN (:debtPaymentIds)")
     suspend fun getByDebtPaymentIds(debtPaymentIds: List<String>): List<TransactionEntity>
+
+    @Query("SELECT COUNT(*) FROM transactions WHERE billOccurrenceId = :billOccurrenceId")
+    suspend fun countByBillOccurrenceId(billOccurrenceId: String): Int
 
     @Query("DELETE FROM transactions WHERE id = :id")
     suspend fun deleteById(id: String)
@@ -141,7 +188,8 @@ interface TransactionDao {
             t.debtPaymentId AS debtPaymentId,
             t.note AS note,
             t.occurredAtMillis AS occurredAtMillis,
-            t.createdAtMillis AS createdAtMillis
+            t.createdAtMillis AS createdAtMillis,
+            t.receiptFileName AS receiptFileName
         FROM transactions t
         INNER JOIN wallets w ON w.id = t.walletId
         LEFT JOIN categories c ON c.id = t.categoryId
@@ -209,4 +257,42 @@ interface TransactionDao {
         """,
     )
     fun observeCategoryExpenses(startMillis: Long, endExclusiveMillis: Long): Flow<List<CategorySpendRow>>
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM transactions
+        WHERE occurredAtMillis >= :startMillis AND occurredAtMillis < :endExclusiveMillis
+        """,
+    )
+    suspend fun countInRange(startMillis: Long, endExclusiveMillis: Long): Int
+
+    @Query(
+        """
+        SELECT
+            COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amountCentavos ELSE 0 END), 0) AS incomeCentavos,
+            COALESCE(SUM(CASE WHEN type = 'EXPENSE' THEN amountCentavos ELSE 0 END), 0) AS expenseCentavos,
+            COALESCE(SUM(CASE WHEN type = 'EXPENSE' THEN 1 ELSE 0 END), 0) AS expenseCount,
+            COUNT(*) AS totalCount
+        FROM transactions
+        WHERE occurredAtMillis >= :startMillis AND occurredAtMillis < :endExclusiveMillis
+        """,
+    )
+    suspend fun getPeriodActivity(startMillis: Long, endExclusiveMillis: Long): PeriodActivityRow
+
+    @Query(
+        """
+        SELECT
+            c.id AS categoryId,
+            c.name AS categoryName,
+            COALESCE(SUM(t.amountCentavos), 0) AS totalCentavos
+        FROM transactions t
+        INNER JOIN categories c ON c.id = t.categoryId
+        WHERE t.type = 'EXPENSE'
+          AND t.occurredAtMillis >= :startMillis
+          AND t.occurredAtMillis < :endExclusiveMillis
+        GROUP BY c.id
+        ORDER BY totalCentavos DESC, c.name ASC
+        """,
+    )
+    suspend fun getCategoryExpensesInRange(startMillis: Long, endExclusiveMillis: Long): List<CategorySpendRow>
 }

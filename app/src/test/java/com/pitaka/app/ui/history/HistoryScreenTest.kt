@@ -4,11 +4,13 @@ import android.app.Application
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.pitaka.app.domain.model.StarterIds
 import com.pitaka.app.domain.model.CategorySpend
+import com.pitaka.app.domain.model.DailySpendPoint
 import com.pitaka.app.domain.model.HistoryEntry
 import com.pitaka.app.domain.model.HistoryFilter
 import com.pitaka.app.domain.model.MonthlySummary
@@ -87,11 +89,14 @@ class HistoryScreenTest {
             }
         }
 
-        composeRule.onNodeWithText("Food").assertIsDisplayed().performClick()
-        assertEquals(StarterIds.CAT_EXPENSE_FOOD_ID, toggledCategory)
-
-        composeRule.onNodeWithText("Transfer · GCash -> Cash").performScrollTo().assertIsDisplayed()
+        // Ledger rows are immediately visible above the fold; expand category breakdown to filter.
+        composeRule.onNodeWithText("Transfer · GCash → Cash").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Transfer fee · GCash").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithText("Spending by category").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Show").performClick()
+        composeRule.onNodeWithText("Food").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(StarterIds.CAT_EXPENSE_FOOD_ID, toggledCategory)
     }
 
     @Test
@@ -129,5 +134,47 @@ class HistoryScreenTest {
         composeRule.onNodeWithText("No matching entries").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Clear filters").performScrollTo().performClick()
         assertEquals(true, cleared)
+    }
+
+    @Test
+    fun historyScreen_rendersDailySpendChartAndOpensInsights() {
+        var insightsOpened = 0
+        val state = HistoryUiState(
+            selectedMonth = dec2026,
+            dailySpend = listOf(
+                DailySpendPoint(LocalDate.of(2026, 12, 1), 0L, 0L),
+                DailySpendPoint(LocalDate.of(2026, 12, 14), 175_000L, 0L),
+            ),
+        )
+
+        composeRule.setContent {
+            PitakaTheme {
+                HistoryScreen(
+                    historyState = state,
+                    wallets = emptyList(),
+                    expenseCategories = emptyList(),
+                    incomeCategories = emptyList(),
+                    contentPadding = PaddingValues(),
+                    onPreviousMonth = {},
+                    onNextMonth = {},
+                    onQueryChange = {},
+                    onTypeFilterChange = {},
+                    onWalletFilterChange = {},
+                    onToggleCategoryFilter = {},
+                    onClearFilters = {},
+                    onUpdateTransaction = { _, _, _, _, _, _ -> Result.success(Unit) },
+                    onDeleteTransaction = { Result.success(Unit) },
+                    onUpdateTransferGroup = { _, _, _, _, _ -> Result.success(Unit) },
+                    onDeleteTransferGroup = { Result.success(Unit) },
+                    onOpenInsights = { insightsOpened++ },
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Open insights").performClick()
+        assertEquals(1, insightsOpened)
+        composeRule.onNodeWithText("Daily spending").assertIsDisplayed()
+        composeRule.onNodeWithText("Show").performClick()
+        composeRule.onNodeWithText("Out ₱1,750.00").assertIsDisplayed()
     }
 }

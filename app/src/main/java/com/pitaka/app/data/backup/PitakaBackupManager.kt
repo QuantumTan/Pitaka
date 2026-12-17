@@ -4,10 +4,14 @@ import androidx.room.withTransaction
 import com.pitaka.app.data.local.PitakaDatabase
 import com.pitaka.app.data.local.entity.BillOccurrenceEntity
 import com.pitaka.app.data.local.entity.BillRuleEntity
+import com.pitaka.app.data.local.entity.CategoryBudgetEntity
 import com.pitaka.app.data.local.entity.CategoryEntity
 import com.pitaka.app.data.local.entity.DebtEntity
 import com.pitaka.app.data.local.entity.DebtPaymentEntity
+import com.pitaka.app.data.local.entity.EntryTemplateEntity
 import com.pitaka.app.data.local.entity.PersonEntity
+import com.pitaka.app.data.local.entity.RoutineOccurrenceEntity
+import com.pitaka.app.data.local.entity.RoutineRuleEntity
 import com.pitaka.app.data.local.entity.SavingsGoalAllocationEntity
 import com.pitaka.app.data.local.entity.SavingsGoalEntity
 import com.pitaka.app.data.local.entity.TransactionEntity
@@ -18,6 +22,8 @@ import com.pitaka.app.domain.model.CategoryDirection
 import com.pitaka.app.domain.model.DebtDirection
 import com.pitaka.app.domain.model.DebtStatus
 import com.pitaka.app.domain.model.GoalAllocationDirection
+import com.pitaka.app.domain.model.PlannedFlowDirection
+import com.pitaka.app.domain.model.RoutineOccurrenceStatus
 import com.pitaka.app.domain.model.TransactionType
 import com.pitaka.app.domain.model.WalletKind
 import kotlinx.serialization.Serializable
@@ -51,6 +57,59 @@ data class PitakaBackupData(
     val debts: List<DebtBackupDto>,
     val debtPayments: List<DebtPaymentBackupDto>,
     val transactions: List<TransactionBackupDto>,
+    val entryTemplates: List<EntryTemplateBackupDto> = emptyList(),
+    val categoryBudgets: List<CategoryBudgetBackupDto> = emptyList(),
+    val routineRules: List<RoutineRuleBackupDto> = emptyList(),
+    val routineOccurrences: List<RoutineOccurrenceBackupDto> = emptyList(),
+)
+
+@Serializable
+data class RoutineRuleBackupDto(
+    val id: String,
+    val title: String,
+    val direction: String,
+    val defaultAmountCentavos: Long,
+    val categoryId: String,
+    val defaultWalletId: String?,
+    val note: String,
+    val daysOfWeekMask: Int,
+    val triggerMinuteOfDay: Int,
+    val isActive: Boolean,
+    val startEpochDay: Long,
+    val createdAtMillis: Long,
+)
+
+@Serializable
+data class RoutineOccurrenceBackupDto(
+    val id: String,
+    val routineRuleId: String,
+    val scheduledEpochDay: Long,
+    val triggerMinuteOfDay: Int,
+    val expectedAmountCentavos: Long,
+    val status: String,
+    val confirmedAmountCentavos: Long?,
+    val confirmedAtMillis: Long?,
+    val transactionId: String?,
+)
+
+@Serializable
+data class CategoryBudgetBackupDto(
+    val categoryId: String,
+    val monthlyLimitCentavos: Long,
+    val updatedAtMillis: Long,
+)
+
+@Serializable
+data class EntryTemplateBackupDto(
+    val id: String,
+    val title: String,
+    val direction: String,
+    val amountCentavos: Long,
+    val walletId: String?,
+    val categoryId: String,
+    val note: String,
+    val sortOrder: Int = 0,
+    val useCount: Int = 0,
 )
 
 @Serializable
@@ -107,6 +166,7 @@ data class BillRuleBackupDto(
     val secondDayOfMonth: Int?,
     val remindDaysBefore: Int,
     val isActive: Boolean,
+    val direction: String = PlannedFlowDirection.EXPENSE.name,
 )
 
 @Serializable
@@ -163,6 +223,7 @@ data class TransactionBackupDto(
     val note: String,
     val occurredAtMillis: Long,
     val createdAtMillis: Long,
+    val receiptFileName: String? = null,
 )
 
 class PitakaBackupManager(
@@ -235,6 +296,7 @@ class PitakaBackupManager(
                         secondDayOfMonth = it.secondDayOfMonth,
                         remindDaysBefore = it.remindDaysBefore,
                         isActive = it.isActive,
+                        direction = it.direction.name,
                     )
                 },
                 billOccurrences = database.billDao().getAllOccurrences().map {
@@ -291,6 +353,56 @@ class PitakaBackupManager(
                         note = it.note,
                         occurredAtMillis = it.occurredAtMillis,
                         createdAtMillis = it.createdAtMillis,
+                        receiptFileName = it.receiptFileName,
+                    )
+                },
+                entryTemplates = database.entryTemplateDao().getAll().map {
+                    EntryTemplateBackupDto(
+                        id = it.id,
+                        title = it.title,
+                        direction = it.direction.name,
+                        amountCentavos = it.amountCentavos,
+                        walletId = it.walletId,
+                        categoryId = it.categoryId,
+                        note = it.note,
+                        sortOrder = it.sortOrder,
+                        useCount = it.useCount,
+                    )
+                },
+                categoryBudgets = database.categoryBudgetDao().getAll().map {
+                    CategoryBudgetBackupDto(
+                        categoryId = it.categoryId,
+                        monthlyLimitCentavos = it.monthlyLimitCentavos,
+                        updatedAtMillis = it.updatedAtMillis,
+                    )
+                },
+                routineRules = database.routineDao().getAllRules().map {
+                    RoutineRuleBackupDto(
+                        id = it.id,
+                        title = it.title,
+                        direction = it.direction.name,
+                        defaultAmountCentavos = it.defaultAmountCentavos,
+                        categoryId = it.categoryId,
+                        defaultWalletId = it.defaultWalletId,
+                        note = it.note,
+                        daysOfWeekMask = it.daysOfWeekMask,
+                        triggerMinuteOfDay = it.triggerMinuteOfDay,
+                        isActive = it.isActive,
+                        startEpochDay = it.startEpochDay,
+                        createdAtMillis = it.createdAtMillis,
+                    )
+                },
+                routineOccurrences = database.routineDao().getAllOccurrences().map {
+                    RoutineOccurrenceBackupDto(
+                        id = it.id,
+                        routineRuleId = it.routineRuleId,
+                        scheduledEpochDay = it.scheduledEpochDay,
+                        triggerMinuteOfDay = it.triggerMinuteOfDay,
+                        expectedAmountCentavos = it.expectedAmountCentavos,
+                        status = it.status.name,
+                        confirmedAmountCentavos = it.confirmedAmountCentavos,
+                        confirmedAtMillis = it.confirmedAtMillis,
+                        transactionId = it.transactionId,
                     )
                 },
             )
@@ -324,8 +436,26 @@ class PitakaBackupManager(
             )
         }
 
-        val expectedHash = sha256Hex(compactJson.encodeToString(envelope.data))
-        if (!envelope.sha256.equals(expectedHash, ignoreCase = true)) {
+        val encodedData = compactJson.encodeToString(envelope.data)
+        val expectedHash = sha256Hex(encodedData)
+        val preRoutineEncoded = encodedData
+            .replace(",\"routineRules\":[]", "")
+            .replace(",\"routineOccurrences\":[]", "")
+        val legacyEncoded = preRoutineEncoded
+            .replace(",\"categoryBudgets\":[]", "")
+            .replace(",\"entryTemplates\":[]", "")
+            .replace(",\"direction\":\"EXPENSE\"", "")
+            .replace(",\"receiptFileName\":null", "")
+        val hashValid = envelope.sha256.equals(expectedHash, ignoreCase = true) ||
+            (envelope.data.routineRules.isEmpty() &&
+                envelope.data.routineOccurrences.isEmpty() &&
+                envelope.sha256.equals(sha256Hex(preRoutineEncoded), ignoreCase = true)) ||
+            (envelope.data.entryTemplates.isEmpty() &&
+                envelope.data.categoryBudgets.isEmpty() &&
+                envelope.data.routineRules.isEmpty() &&
+                envelope.data.routineOccurrences.isEmpty() &&
+                envelope.sha256.equals(sha256Hex(legacyEncoded), ignoreCase = true))
+        if (!hashValid) {
             throw BackupValidationException("Backup file is corrupted or was modified")
         }
 
@@ -426,6 +556,7 @@ class PitakaBackupManager(
                     secondDayOfMonth = it.secondDayOfMonth,
                     remindDaysBefore = it.remindDaysBefore,
                     isActive = it.isActive,
+                    direction = PlannedFlowDirection.valueOf(it.direction),
                 )
             }
         } catch (e: BackupValidationException) {
@@ -490,6 +621,7 @@ class PitakaBackupManager(
                     note = it.note,
                     occurredAtMillis = it.occurredAtMillis,
                     createdAtMillis = it.createdAtMillis,
+                    receiptFileName = it.receiptFileName,
                 )
             }
         } catch (e: BackupValidationException) {
@@ -545,11 +677,114 @@ class PitakaBackupManager(
             }
         }
 
+        val entryTemplates = try {
+            data.entryTemplates.map {
+                if (it.categoryId !in categoryIds) {
+                    throw BackupValidationException("Backup template references missing category")
+                }
+                if (it.walletId != null && it.walletId !in walletIds) {
+                    throw BackupValidationException("Backup template references missing wallet")
+                }
+                EntryTemplateEntity(
+                    id = it.id,
+                    title = it.title,
+                    direction = CategoryDirection.valueOf(it.direction),
+                    amountCentavos = it.amountCentavos,
+                    walletId = it.walletId,
+                    categoryId = it.categoryId,
+                    note = it.note,
+                    sortOrder = it.sortOrder,
+                    useCount = it.useCount,
+                )
+            }
+        } catch (e: BackupValidationException) {
+            throw e
+        } catch (e: Exception) {
+            throw BackupValidationException("Backup contains an invalid template entry")
+        }
+
+        val categoryBudgets = try {
+            data.categoryBudgets.map {
+                if (it.categoryId !in categoryIds) {
+                    throw BackupValidationException("Backup budget references missing category")
+                }
+                CategoryBudgetEntity(
+                    categoryId = it.categoryId,
+                    monthlyLimitCentavos = it.monthlyLimitCentavos,
+                    updatedAtMillis = it.updatedAtMillis,
+                )
+            }
+        } catch (e: BackupValidationException) {
+            throw e
+        } catch (e: Exception) {
+            throw BackupValidationException("Backup contains an invalid budget entry")
+        }
+
+        val routineRules = try {
+            data.routineRules.map {
+                if (it.categoryId !in categoryIds) {
+                    throw BackupValidationException("Backup routine references missing category")
+                }
+                if (it.defaultWalletId != null && it.defaultWalletId !in walletIds) {
+                    throw BackupValidationException("Backup routine references missing wallet")
+                }
+                RoutineRuleEntity(
+                    id = it.id,
+                    title = it.title,
+                    direction = PlannedFlowDirection.valueOf(it.direction),
+                    defaultAmountCentavos = it.defaultAmountCentavos,
+                    categoryId = it.categoryId,
+                    defaultWalletId = it.defaultWalletId,
+                    note = it.note,
+                    daysOfWeekMask = it.daysOfWeekMask,
+                    triggerMinuteOfDay = it.triggerMinuteOfDay,
+                    isActive = it.isActive,
+                    startEpochDay = it.startEpochDay,
+                    createdAtMillis = it.createdAtMillis,
+                )
+            }
+        } catch (e: BackupValidationException) {
+            throw e
+        } catch (e: Exception) {
+            throw BackupValidationException("Backup contains an invalid routine rule")
+        }
+        val routineRuleIds = routineRules.map { it.id }.toSet()
+
+        val routineOccurrences = try {
+            data.routineOccurrences.map {
+                if (it.routineRuleId !in routineRuleIds) {
+                    throw BackupValidationException("Backup routine check-in references missing routine")
+                }
+                if (it.transactionId != null && it.transactionId !in transactionIds) {
+                    throw BackupValidationException("Backup routine check-in references missing transaction")
+                }
+                RoutineOccurrenceEntity(
+                    id = it.id,
+                    routineRuleId = it.routineRuleId,
+                    scheduledEpochDay = it.scheduledEpochDay,
+                    triggerMinuteOfDay = it.triggerMinuteOfDay,
+                    expectedAmountCentavos = it.expectedAmountCentavos,
+                    status = RoutineOccurrenceStatus.valueOf(it.status),
+                    confirmedAmountCentavos = it.confirmedAmountCentavos,
+                    confirmedAtMillis = it.confirmedAtMillis,
+                    transactionId = it.transactionId,
+                )
+            }
+        } catch (e: BackupValidationException) {
+            throw e
+        } catch (e: Exception) {
+            throw BackupValidationException("Backup contains an invalid routine check-in")
+        }
+
         val nonDebtPaymentTxns = transactions.filter { it.debtPaymentId == null }
         val debtPaymentTxns = transactions.filter { it.debtPaymentId != null }
 
         database.withTransaction {
             // Clear children before parents
+            database.routineDao().deleteAllOccurrences()
+            database.routineDao().deleteAllRules()
+            database.categoryBudgetDao().deleteAll()
+            database.entryTemplateDao().deleteAll()
             database.savingsGoalDao().deleteAllAllocations()
             database.savingsGoalDao().deleteAllGoals()
             database.transactionDao().deleteAll()
@@ -573,6 +808,18 @@ class PitakaBackupManager(
             database.debtDao().insertPayments(debtPayments)
             database.transactionDao().insertAll(debtPaymentTxns)
             database.savingsGoalDao().insertAllocations(allocations)
+            if (entryTemplates.isNotEmpty()) {
+                database.entryTemplateDao().insertAll(entryTemplates)
+            }
+            if (categoryBudgets.isNotEmpty()) {
+                database.categoryBudgetDao().insertAll(categoryBudgets)
+            }
+            if (routineRules.isNotEmpty()) {
+                database.routineDao().insertRules(routineRules)
+            }
+            if (routineOccurrences.isNotEmpty()) {
+                database.routineDao().insertOccurrences(routineOccurrences)
+            }
         }
     }
 

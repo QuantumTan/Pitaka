@@ -2,43 +2,168 @@ package com.pitaka.app.ui.quickadd
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.pitaka.app.data.repository.DebtRepository
 import com.pitaka.app.data.repository.SettingsRepository
+import com.pitaka.app.data.repository.TemplateRepository
 import com.pitaka.app.data.repository.TransactionRepository
 import com.pitaka.app.data.repository.WalletRepository
 import com.pitaka.app.domain.calculator.Money
+import com.pitaka.app.domain.model.BudgetOverview
 import com.pitaka.app.domain.model.CategoryDirection
+import com.pitaka.app.domain.model.DebtDirection
+import com.pitaka.app.domain.model.EntryTemplate
+import com.pitaka.app.domain.usecase.ObserveBudgetOverviewUseCase
 import com.pitaka.app.domain.usecase.UndoAction
 import com.pitaka.app.ui.app.PrintedReceiptSlip
 import com.pitaka.app.ui.app.UiFeedbackBus
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import java.time.YearMonth
 
 class QuickAddViewModel(
-    walletRepository: WalletRepository,
+    private val walletRepository: WalletRepository,
     private val transactionRepository: TransactionRepository,
     private val settingsRepository: SettingsRepository,
     private val feedbackBus: UiFeedbackBus,
+    private val templateRepository: TemplateRepository? = null,
+    observeBudgetOverview: ObserveBudgetOverviewUseCase? = null,
+    private val debtRepository: DebtRepository? = null,
 ) : ViewModel() {
 
+    private val templatesFlow = templateRepository?.observeAllTemplates() ?: flowOf(emptyList())
+    private val budgetsFlow = observeBudgetOverview?.invoke(YearMonth.now()) ?: flowOf(BudgetOverview())
+    private var pendingReceiptFileName: String? = null
+
+    fun setPendingReceiptFileName(fileName: String?) {
+        pendingReceiptFileName = fileName
+    }
+
     val uiState: StateFlow<QuickAddUiState> = combine(
-        walletRepository.observeWalletBalances(),
-        settingsRepository.lastUsedWalletId,
-        walletRepository.observeCategories(CategoryDirection.EXPENSE),
-        walletRepository.observeCategories(CategoryDirection.INCOME),
-    ) { wallets, lastWalletId, expCats, incCats ->
+        combine(
+            walletRepository.observeWalletBalances(),
+            settingsRepository.lastUsedWalletId,
+            walletRepository.observeCategories(CategoryDirection.EXPENSE),
+            walletRepository.observeCategories(CategoryDirection.INCOME),
+        ) { wallets, lastWalletId, expCats, incCats ->
+            QuickAddCore(wallets, lastWalletId, expCats.filterNot { it.isSystem }, incCats)
+        },
+        templatesFlow,
+        budgetsFlow,
+    ) { core, templates, budgetOverview ->
         QuickAddUiState(
-            wallets = wallets,
-            lastUsedWalletId = lastWalletId,
-            expenseCategories = expCats.filterNot { it.isSystem },
-            incomeCategories = incCats,
+            wallets = core.wallets,
+            lastUsedWalletId = core.lastWalletId,
+            expenseCategories = core.expCats,
+            incomeCategories = core.incCats,
+            expenseTemplates = templates.filter { it.direction == CategoryDirection.EXPENSE },
+            incomeTemplates = templates.filter { it.direction == CategoryDirection.INCOME },
+            budgetsByCategoryId = budgetOverview.budgetedCategories.associateBy { it.category.id },
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = QuickAddUiState(),
-    )
+    }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = QuickAddUiState(),
+        )
+
+    suspend fun saveTemplate(
+        title: String,
+        direction: CategoryDirection,
+        amountCentavos: Long,
+        walletId: String?,
+        categoryId: String,
+        note: String,
+    ): Result<Unit> = runCatching {
+        val repo = templateRepository ?: error("Templates unavailable")
+        repo.saveTemplate(
+            title = title,
+            direction = direction,
+            amountCentavos = amountCentavos,
+            walletId = walletId,
+            categoryId = categoryId,
+            note = note,
+        )
+        feedbackBus.emit("Saved template \"$title\"")
+    }
+
+    suspend fun deleteTemplate(templateId: String): Result<Unit> = runCatching {
+        templateRepository?.deleteTemplate(templateId)
+        feedbackBus.emit("Template removed")
+    }
+
+    suspend fun markTemplateUsed(templateId: String) {
+        runCatching { templateRepository?.recordTemplateUsed(templateId) }
+    }
+
+    suspend fun createCategory(
+        name: String,
+        direction: CategoryDirection,
+        iconKey: String,
+    ): Result<String> = runCatching {
+        val id = walletRepository.createCategory(name = name, direction = direction, iconKey = iconKey)
+        feedbackBus.emit("Added category ${name.trim()}")
+        id
+    }
+
+    suspend fun saveExpenseWithKkbSplit(
+        walletId: String,
+        categoryId: String,
+        amountCentavos: Long,
+        note: String,
+        occurredAtMillis: Long,
+        splitPersonName: String,
+        splitShareCentavos: Long,
+    ): Result<Unit> = runCatching {
+        val cleanPerson = splitPersonName.trim()
+        require(cleanPerson.isNotEmpty()) { "Enter who owes you for the KKB split" }
+        require(splitShareCentavos in 1L..amountCentavos) { "Split share must be within the total expense" }
+        val debts = debtRepository ?: error("Utang tracking unavailable")
+        val receipt = pendingReceiptFileName
+        val id = transactionRepository.recordExpense(
+            walletId = walletId,
+            categoryId = categoryId,
+            amountCentavos = amountCentavos,
+            note = note,
+            occurredAtMillis = occurredAtMillis,
+            receiptFileName = receipt,
+        )
+        pendingReceiptFileName = null
+        settingsRepository.setLastUsedWalletId(walletId)
+
+        val state = uiState.value
+        val catName = state.expenseCategories.firstOrNull { it.id == categoryId }?.name ?: "Expense"
+        val walletName = state.wallets.firstOrNull { it.wallet.id == walletId }?.wallet?.name ?: "Wallet"
+        val debtNote = if (note.isNotBlank()) "KKB: ${note.trim()}" else "KKB: $catName"
+        debts.recordDebt(
+            personName = cleanPerson,
+            direction = DebtDirection.OWED_TO_ME,
+            principalCentavos = splitShareCentavos,
+            dueEpochDay = null,
+            note = debtNote,
+            updateWalletBalance = false,
+            walletId = null,
+            occurredAtMillis = occurredAtMillis,
+        )
+        feedbackBus.emit(
+            message = "Saved ${Money.formatPhp(amountCentavos)} + KKB utang for $cleanPerson",
+            undoAction = UndoAction.DeleteTransaction(id),
+            receiptSlip = PrintedReceiptSlip(
+                id = System.nanoTime(),
+                title = "$catName · KKB",
+                subtitle = "$walletName · $cleanPerson owes ${Money.formatPhp(splitShareCentavos)}",
+                amountText = Money.formatPhp(-amountCentavos),
+                isPositive = false,
+            ),
+        )
+    }
 
     suspend fun saveExpense(
         walletId: String,
@@ -47,13 +172,16 @@ class QuickAddViewModel(
         note: String,
         occurredAtMillis: Long,
     ): Result<Unit> = runCatching {
+        val receipt = pendingReceiptFileName
         val id = transactionRepository.recordExpense(
             walletId = walletId,
             categoryId = categoryId,
             amountCentavos = amountCentavos,
             note = note,
             occurredAtMillis = occurredAtMillis,
+            receiptFileName = receipt,
         )
+        pendingReceiptFileName = null
         settingsRepository.setLastUsedWalletId(walletId)
         val state = uiState.value
         val catName = state.expenseCategories.firstOrNull { it.id == categoryId }?.name ?: "Expense"
@@ -79,13 +207,16 @@ class QuickAddViewModel(
         note: String,
         occurredAtMillis: Long,
     ): Result<Unit> = runCatching {
+        val receipt = pendingReceiptFileName
         val id = transactionRepository.recordIncome(
             walletId = walletId,
             categoryId = categoryId,
             amountCentavos = amountCentavos,
             note = note,
             occurredAtMillis = occurredAtMillis,
+            receiptFileName = receipt,
         )
+        pendingReceiptFileName = null
         settingsRepository.setLastUsedWalletId(walletId)
         val state = uiState.value
         val catName = state.incomeCategories.firstOrNull { it.id == categoryId }?.name ?: "Income"
@@ -137,3 +268,10 @@ class QuickAddViewModel(
         )
     }
 }
+
+private data class QuickAddCore(
+    val wallets: List<com.pitaka.app.domain.model.WalletWithBalance>,
+    val lastWalletId: String?,
+    val expCats: List<com.pitaka.app.domain.model.Category>,
+    val incCats: List<com.pitaka.app.domain.model.Category>,
+)

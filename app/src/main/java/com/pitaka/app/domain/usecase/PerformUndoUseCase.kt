@@ -5,6 +5,7 @@ import com.pitaka.app.data.repository.TransactionRepository
 sealed interface UndoAction {
     data class DeleteTransaction(val transactionId: String) : UndoAction
     data class DeleteTransferGroup(val transferGroupId: String) : UndoAction
+    data class RestoreDeletedEntry(val snapshotId: String) : UndoAction
 }
 
 class PerformUndoUseCase(
@@ -14,6 +15,7 @@ class PerformUndoUseCase(
         when (action) {
             is UndoAction.DeleteTransaction -> transactionRepository.deleteTransaction(action.transactionId)
             is UndoAction.DeleteTransferGroup -> transactionRepository.deleteTransferGroup(action.transferGroupId)
+            is UndoAction.RestoreDeletedEntry -> transactionRepository.restoreDeletedEntry(action.snapshotId)
         }
     }
 }

@@ -1,13 +1,17 @@
 package com.pitaka.app.data.local.mapper
 
 import com.pitaka.app.data.local.dao.HistoryTransactionRow
+import com.pitaka.app.data.local.dao.PendingRoutineRow
 import com.pitaka.app.data.local.dao.RecentTransactionRow
+import com.pitaka.app.data.local.dao.RoutineRuleWithDetailsRow
 import com.pitaka.app.data.local.entity.BillOccurrenceEntity
 import com.pitaka.app.data.local.entity.BillRuleEntity
 import com.pitaka.app.data.local.entity.CategoryEntity
 import com.pitaka.app.data.local.entity.DebtEntity
 import com.pitaka.app.data.local.entity.DebtPaymentEntity
 import com.pitaka.app.data.local.entity.PersonEntity
+import com.pitaka.app.data.local.entity.RoutineOccurrenceEntity
+import com.pitaka.app.data.local.entity.RoutineRuleEntity
 import com.pitaka.app.data.local.entity.SavingsGoalAllocationEntity
 import com.pitaka.app.data.local.entity.SavingsGoalEntity
 import com.pitaka.app.data.local.entity.TransactionEntity
@@ -17,8 +21,12 @@ import com.pitaka.app.domain.model.BillRule
 import com.pitaka.app.domain.model.Category
 import com.pitaka.app.domain.model.Debt
 import com.pitaka.app.domain.model.DebtPayment
+import com.pitaka.app.domain.model.PendingRoutineItem
 import com.pitaka.app.domain.model.Person
 import com.pitaka.app.domain.model.RecentTransaction
+import com.pitaka.app.domain.model.RoutineOccurrence
+import com.pitaka.app.domain.model.RoutineRule
+import com.pitaka.app.domain.model.RoutineRuleItem
 import com.pitaka.app.domain.model.SavingsGoal
 import com.pitaka.app.domain.model.SavingsGoalAllocation
 import com.pitaka.app.domain.model.TransactionRecord
@@ -74,6 +82,7 @@ fun BillRuleEntity.toDomain(): BillRule = BillRule(
     secondDayOfMonth = secondDayOfMonth,
     remindDaysBefore = remindDaysBefore,
     isActive = isActive,
+    direction = direction,
 )
 
 fun BillOccurrenceEntity.toDomain(): BillOccurrence = BillOccurrence(
@@ -139,10 +148,55 @@ fun HistoryTransactionRow.toDomain(): TransactionRecord = TransactionRecord(
     note = note,
     occurredAtMillis = occurredAtMillis,
     createdAtMillis = createdAtMillis,
+    receiptFileName = receiptFileName,
 )
 
 fun TransactionEntity.toCashFlowPoint(): WalletCashFlowPoint = WalletCashFlowPoint(
     type = type,
     amountCentavos = amountCentavos,
     occurredAtMillis = occurredAtMillis,
+)
+
+fun RoutineRuleEntity.toDomain(): RoutineRule = RoutineRule(
+    id = id,
+    title = title,
+    direction = direction,
+    defaultAmountCentavos = defaultAmountCentavos,
+    categoryId = categoryId,
+    defaultWalletId = defaultWalletId,
+    note = note,
+    daysOfWeekMask = daysOfWeekMask,
+    triggerMinuteOfDay = triggerMinuteOfDay,
+    isActive = isActive,
+    startEpochDay = startEpochDay,
+    createdAtMillis = createdAtMillis,
+)
+
+fun RoutineOccurrenceEntity.toDomain(): RoutineOccurrence = RoutineOccurrence(
+    id = id,
+    routineRuleId = routineRuleId,
+    scheduledEpochDay = scheduledEpochDay,
+    triggerMinuteOfDay = triggerMinuteOfDay,
+    expectedAmountCentavos = expectedAmountCentavos,
+    status = status,
+    confirmedAmountCentavos = confirmedAmountCentavos,
+    confirmedAtMillis = confirmedAtMillis,
+    transactionId = transactionId,
+)
+
+fun RoutineRuleWithDetailsRow.toDomain(): RoutineRuleItem = RoutineRuleItem(
+    rule = rule.toDomain(),
+    categoryName = categoryName,
+    categoryIconKey = categoryIconKey,
+    defaultWalletName = defaultWalletName,
+    confirmedCount = confirmedCount,
+    skippedCount = skippedCount,
+)
+
+fun PendingRoutineRow.toDomain(): PendingRoutineItem = PendingRoutineItem(
+    occurrence = occurrence.toDomain(),
+    rule = rule.toDomain(),
+    categoryName = categoryName,
+    categoryIconKey = categoryIconKey,
+    defaultWalletName = defaultWalletName,
 )

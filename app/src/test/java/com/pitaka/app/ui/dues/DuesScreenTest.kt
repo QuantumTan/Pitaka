@@ -19,7 +19,13 @@ import com.pitaka.app.domain.model.Debt
 import com.pitaka.app.domain.model.DebtDirection
 import com.pitaka.app.domain.model.DebtStatus
 import com.pitaka.app.domain.model.DebtWithBalance
+import com.pitaka.app.domain.model.PersonUtangGroup
+import com.pitaka.app.domain.model.PlannedFlowDirection
+import com.pitaka.app.domain.model.Wallet
+import com.pitaka.app.domain.model.WalletKind
+import com.pitaka.app.domain.model.WalletWithBalance
 import com.pitaka.app.ui.theme.PitakaTheme
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -216,5 +222,214 @@ class DuesScreenTest {
         composeRule.onNodeWithText("No bills yet").assertIsDisplayed()
         composeRule.onNodeWithText("Utang").performClick()
         composeRule.onNodeWithText("Nothing owed").assertIsDisplayed()
+    }
+
+    @Test
+    fun formatUtangSummaryForClipboard_formatsOpenAndSettledGroups() {
+        val today = LocalDate.of(2026, 6, 10).toEpochDay()
+        val openDebt = DebtWithBalance(
+            debt = Debt(
+                id = "d1",
+                personId = "p1",
+                direction = DebtDirection.OWED_TO_ME,
+                principalCentavos = 50_000L,
+                dueEpochDay = today + 2L,
+                originTransactionId = null,
+                note = "Samgyup KKB",
+                status = DebtStatus.OPEN,
+                createdAtMillis = 1_000L,
+            ),
+            personName = "Marco",
+            paidCentavos = 10_000L,
+        )
+        val openGroup = PersonUtangGroup(
+            personId = "p1",
+            personName = "Marco",
+            direction = DebtDirection.OWED_TO_ME,
+            debts = listOf(openDebt),
+        )
+        val openSummary = formatUtangSummaryForClipboard(openGroup, today)
+        assertTrue(openSummary.contains("Marco"))
+        assertTrue(openSummary.contains("Samgyup KKB"))
+        assertTrue(openSummary.contains("₱400.00"))
+
+        val settledGroup = openGroup.copy(
+            debts = listOf(openDebt.copy(paidCentavos = 50_000L)),
+        )
+        val settledSummary = formatUtangSummaryForClipboard(settledGroup, today)
+        assertTrue(settledSummary.contains("BAYAD in full"))
+    }
+
+    @Test
+    fun timelineRendersDatedUtangAndPlannedIncomeUsesReceiveCopy() {
+        val today = LocalDate.of(2026, 6, 10).toEpochDay()
+        val plannedSalary = BillOccurrenceItem(
+            occurrence = BillOccurrence(
+                id = "occ_inc_1",
+                billRuleId = "rule_inc_1",
+                dueEpochDay = today + 5L,
+                expectedAmountCentavos = 2_000_000L,
+                status = BillOccurrenceStatus.UNPAID,
+                paidAmountCentavos = null,
+                paidAtMillis = null,
+            ),
+            rule = BillRule(
+                id = "rule_inc_1",
+                title = "Sweldo",
+                defaultAmountCentavos = 2_000_000L,
+                categoryId = "cat_salary",
+                defaultWalletId = "w_bpi",
+                recurrence = BillRecurrence.SEMI_MONTHLY,
+                dayOfMonth = 15,
+                secondDayOfMonth = 30,
+                direction = PlannedFlowDirection.INCOME,
+            ),
+            categoryName = "Salary",
+        )
+        val datedUtang = DebtWithBalance(
+            debt = Debt(
+                id = "d_tl_1",
+                personId = "p_tl_1",
+                direction = DebtDirection.I_OWE,
+                principalCentavos = 75_000L,
+                dueEpochDay = today + 2L,
+                originTransactionId = null,
+                note = "Grocery split",
+                status = DebtStatus.OPEN,
+                createdAtMillis = 1_000L,
+            ),
+            personName = "Carlo",
+            paidCentavos = 0L,
+        )
+        val wallets = listOf(
+            WalletWithBalance(Wallet("w_bpi", "BPI", WalletKind.BANK, 0L), 500_000L),
+        )
+
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                BillsUtangScreen(
+                    billOccurrences = listOf(plannedSalary),
+                    debts = listOf(datedUtang),
+                    people = emptyList(),
+                    wallets = wallets,
+                    expenseCategories = emptyList(),
+                    defaultWalletId = "w_bpi",
+                    contentPadding = PaddingValues(),
+                    paymentsByDebtId = emptyMap(),
+                    onInspectDebtIds = {},
+                    onCreateBill = { _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onUpdateBillRule = { _, _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onPayBill = { _, _, _ -> Result.success(Unit) },
+                    onSkipBill = { Result.success(Unit) },
+                    onDeleteBillRule = { Result.success(Unit) },
+                    onRecordDebt = { _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onRecordDebtPayment = { _, _, _, _ -> Result.success(Unit) },
+                    onUpdateDebtDueDate = { _, _ -> Result.success(Unit) },
+                    onDeleteDebtPayment = { Result.success(Unit) },
+                    onDeleteDebt = { Result.success(Unit) },
+                    todayEpochDay = today,
+                    initialSection = BillsUtangSection.TIMELINE,
+                )
+            }
+        }
+
+        // Dated utang appears right on Timeline alongside planned income.
+        composeRule.onNodeWithText("Carlo").assertIsDisplayed()
+        composeRule.onNodeWithText("Sweldo").assertIsDisplayed()
+
+        // Tapping Receive opens income-worded sheet (not Pay / Pay from / Mark paid).
+        composeRule.onNodeWithText("Receive").performClick()
+        composeRule.onNodeWithText("Receive Sweldo").assertIsDisplayed()
+        composeRule.onNodeWithText("Deposit to").assertIsDisplayed()
+        composeRule.onNodeWithText("Mark received").assertIsDisplayed()
+    }
+
+    @Test
+    fun loadingStateHidesEmptyPromptAndPaidPlannedIncomeExcludedFromPaidBills() {
+        val today = LocalDate.of(2026, 6, 10).toEpochDay()
+        val receivedIncome = BillOccurrenceItem(
+            occurrence = BillOccurrence(
+                id = "occ_inc_paid",
+                billRuleId = "rule_inc_1",
+                dueEpochDay = today,
+                expectedAmountCentavos = 2_000_000L,
+                status = BillOccurrenceStatus.PAID,
+                paidAmountCentavos = 2_000_000L,
+                paidAtMillis = 1_000L,
+            ),
+            rule = BillRule(
+                id = "rule_inc_1",
+                title = "Sweldo",
+                defaultAmountCentavos = 2_000_000L,
+                categoryId = "cat_salary",
+                defaultWalletId = "w_bpi",
+                recurrence = BillRecurrence.MONTHLY,
+                dayOfMonth = 10,
+                secondDayOfMonth = null,
+                direction = PlannedFlowDirection.INCOME,
+            ),
+            categoryName = "Salary",
+        )
+
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                BillsUtangScreen(
+                    billOccurrences = listOf(receivedIncome),
+                    debts = emptyList(),
+                    people = emptyList(),
+                    wallets = emptyList(),
+                    expenseCategories = emptyList(),
+                    defaultWalletId = null,
+                    contentPadding = PaddingValues(),
+                    onCreateBill = { _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onUpdateBillRule = { _, _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onPayBill = { _, _, _ -> Result.success(Unit) },
+                    onSkipBill = { Result.success(Unit) },
+                    onDeleteBillRule = { Result.success(Unit) },
+                    onRecordDebt = { _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onRecordDebtPayment = { _, _, _, _ -> Result.success(Unit) },
+                    onUpdateDebtDueDate = { _, _ -> Result.success(Unit) },
+                    onDeleteDebtPayment = { Result.success(Unit) },
+                    onDeleteDebt = { Result.success(Unit) },
+                    todayEpochDay = today,
+                    isLoading = false,
+                )
+            }
+        }
+
+        // Paid planned income must not pollute the Paid bills list.
+        composeRule.onNodeWithText("No bills yet").assertIsDisplayed()
+        composeRule.onNodeWithText("Paid (1)").assertDoesNotExist()
+    }
+
+    @Test
+    fun loadingFlagDisplaysLoadingStateInsteadOfEmptyPrompt() {
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                BillsUtangScreen(
+                    billOccurrences = emptyList(),
+                    debts = emptyList(),
+                    people = emptyList(),
+                    wallets = emptyList(),
+                    expenseCategories = emptyList(),
+                    defaultWalletId = null,
+                    contentPadding = PaddingValues(),
+                    onCreateBill = { _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onUpdateBillRule = { _, _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onPayBill = { _, _, _ -> Result.success(Unit) },
+                    onSkipBill = { Result.success(Unit) },
+                    onDeleteBillRule = { Result.success(Unit) },
+                    onRecordDebt = { _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onRecordDebtPayment = { _, _, _, _ -> Result.success(Unit) },
+                    onUpdateDebtDueDate = { _, _ -> Result.success(Unit) },
+                    onDeleteDebtPayment = { Result.success(Unit) },
+                    onDeleteDebt = { Result.success(Unit) },
+                    isLoading = true,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Loading bills & utang…").assertIsDisplayed()
+        composeRule.onNodeWithText("No bills yet").assertDoesNotExist()
     }
 }

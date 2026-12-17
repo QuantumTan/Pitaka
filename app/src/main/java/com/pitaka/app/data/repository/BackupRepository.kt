@@ -8,9 +8,11 @@ class BackupRepository(
     private val settingsRepository: SettingsRepository,
 ) {
     suspend fun exportBackupJson(): String {
-        val json = backupManager.exportJson()
+        return backupManager.exportJson()
+    }
+
+    fun markBackupCompleted() {
         settingsRepository.recordBackupCompleted()
-        return json
     }
 
     suspend fun restoreBackupJson(rawJson: String) {

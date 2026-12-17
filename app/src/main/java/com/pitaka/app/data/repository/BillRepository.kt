@@ -10,6 +10,7 @@ import com.pitaka.app.domain.calculator.BillRecurrenceCalculator
 import com.pitaka.app.domain.model.BillOccurrenceItem
 import com.pitaka.app.domain.model.BillOccurrenceStatus
 import com.pitaka.app.domain.model.BillRecurrence
+import com.pitaka.app.domain.model.PlannedFlowDirection
 import com.pitaka.app.domain.model.TransactionType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -54,10 +55,11 @@ class BillRepository(
         recurrence: BillRecurrence,
         dueEpochDay: Long,
         remindDaysBefore: Int = 2,
+        direction: PlannedFlowDirection = PlannedFlowDirection.EXPENSE,
     ): String {
         val cleaned = title.trim()
-        require(cleaned.isNotEmpty()) { "Bill name is required" }
-        require(amountCentavos > 0L) { "Bill amount must be greater than zero" }
+        require(cleaned.isNotEmpty()) { "Title is required" }
+        require(amountCentavos > 0L) { "Amount must be greater than zero" }
         require(remindDaysBefore in 0..30) { "Reminder days must be between 0 and 30" }
 
         val dueDate = LocalDate.ofEpochDay(dueEpochDay)
@@ -82,6 +84,7 @@ class BillRepository(
                     secondDayOfMonth = secondDayOfMonth,
                     remindDaysBefore = remindDaysBefore,
                     isActive = true,
+                    direction = direction,
                 ),
             )
             billDao.insertOccurrence(
@@ -138,6 +141,7 @@ class BillRepository(
                 secondDayOfMonth = secondDayOfMonth,
                 remindDaysBefore = remindDaysBefore,
             )
+            val unpaidOccurrenceIds = billDao.getUnpaidOccurrenceIdsForRule(ruleId)
             billDao.updateUnpaidOccurrenceAmounts(ruleId, amountCentavos)
         }
     }
@@ -160,6 +164,7 @@ class BillRepository(
 
     suspend fun deleteBillRule(ruleId: String) {
         database.withTransaction {
+            val occurrenceIds = billDao.getOccurrenceIdsForRule(ruleId)
             billDao.deleteRuleById(ruleId)
         }
     }
@@ -184,10 +189,15 @@ class BillRepository(
                 "Bill rule not found"
             }
 
+            val txnType = if (rule.direction == PlannedFlowDirection.INCOME) {
+                TransactionType.INCOME
+            } else {
+                TransactionType.EXPENSE
+            }
             transactionDao.insert(
                 TransactionEntity(
                     id = txnId,
-                    type = TransactionType.EXPENSE,
+                    type = txnType,
                     amountCentavos = actualAmountCentavos,
                     walletId = walletId,
                     categoryId = rule.categoryId,
@@ -224,9 +234,10 @@ class BillRepository(
         ) ?: return
         val nextEpochDay = nextDate.toEpochDay()
         if (billDao.countOccurrenceForDate(rule.id, nextEpochDay) == 0) {
+            val nextId = newId()
             billDao.insertOccurrence(
                 BillOccurrenceEntity(
-                    id = newId(),
+                    id = nextId,
                     billRuleId = rule.id,
                     dueEpochDay = nextEpochDay,
                     expectedAmountCentavos = rule.defaultAmountCentavos,

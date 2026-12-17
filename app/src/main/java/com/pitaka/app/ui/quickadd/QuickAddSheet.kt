@@ -1,20 +1,36 @@
 package com.pitaka.app.ui.quickadd
 
+import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,27 +39,48 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.Dialpad
+import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Handshake
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -51,33 +88,71 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.pitaka.app.domain.model.Category
+import com.pitaka.app.data.media.ReceiptStorageManager
 import com.pitaka.app.domain.calculator.AmountExpressionEvaluator
 import com.pitaka.app.domain.calculator.Money
+import com.pitaka.app.domain.calculator.OfflineEntryParser
+import com.pitaka.app.domain.model.Category
+import com.pitaka.app.domain.model.CategoryBudgetProgress
+import com.pitaka.app.domain.model.CategoryDirection
+import com.pitaka.app.domain.model.EntryTemplate
 import com.pitaka.app.domain.model.WalletWithBalance
+import com.pitaka.app.ui.components.CATEGORY_ICON_OPTIONS
 import com.pitaka.app.ui.components.PitakaChip
+import com.pitaka.app.ui.components.PitakaDatePickerDialog
 import com.pitaka.app.ui.components.PitakaModalSheet
+import com.pitaka.app.ui.components.PitakaMotion
 import com.pitaka.app.ui.components.PitakaSlidingSegmentBar
 import com.pitaka.app.ui.components.PrimaryButton
 import com.pitaka.app.ui.components.RollingPesoText
 import com.pitaka.app.ui.components.ScreenPadding
+import com.pitaka.app.ui.components.ToneIcon
 import com.pitaka.app.ui.components.categoryVectorFor
+import com.pitaka.app.ui.components.dateToOccurredAtMillis
+import com.pitaka.app.ui.components.formatTransactionDateChipLabel
 import com.pitaka.app.ui.components.rememberReducedMotionEnabled
+import com.pitaka.app.ui.components.tactilePress
 import com.pitaka.app.ui.components.walletKindIcon
 import com.pitaka.app.ui.theme.PitakaAmountStyles
 import com.pitaka.app.ui.theme.PitakaThemeDefaults
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
-import java.time.ZoneId
+import java.time.ZoneOffset
+import kotlin.math.roundToInt
+
+private val QuickAddDenominations = listOf(
+    50 to "+₱50",
+    100 to "+₱100",
+    200 to "+₱200",
+    500 to "+₱500",
+    1000 to "+₱1k",
+)
+private val TransferAmountPresets = listOf("500" to "₱500", "1000" to "₱1,000")
+private val TransferFeePresets = listOf("" to "₱0", "15" to "₱15", "25" to "₱25")
+private const val MAX_KEYPAD_EXPRESSION_LENGTH = 18
 
 enum class QuickAddMode(val label: String) {
     EXPENSE("Expense"),
@@ -93,20 +168,60 @@ fun QuickAddSheet(
     defaultWalletId: String?,
     expenseCategories: List<Category>,
     incomeCategories: List<Category>,
+    expenseTemplates: List<EntryTemplate> = emptyList(),
+    incomeTemplates: List<EntryTemplate> = emptyList(),
+    budgetsByCategoryId: Map<String, CategoryBudgetProgress> = emptyMap(),
     onDismiss: () -> Unit,
     onSaveExpense: suspend (walletId: String, categoryId: String, amountCentavos: Long, note: String, occurredAtMillis: Long) -> Result<Unit>,
+    onSaveExpenseWithKkbSplit: (suspend (walletId: String, categoryId: String, amountCentavos: Long, note: String, occurredAtMillis: Long, splitPersonName: String, splitShareCentavos: Long) -> Result<Unit>)? = null,
     onSaveIncome: suspend (walletId: String, categoryId: String, amountCentavos: Long, note: String, occurredAtMillis: Long) -> Result<Unit>,
     onSaveTransfer: suspend (fromWalletId: String, toWalletId: String, amountCentavos: Long, feeCentavos: Long, note: String, occurredAtMillis: Long) -> Result<Unit>,
+    onCreateCategory: (suspend (name: String, direction: CategoryDirection, iconKey: String) -> Result<String>)? = null,
+    onSaveTemplate: suspend (title: String, direction: CategoryDirection, amountCentavos: Long, walletId: String?, categoryId: String, note: String) -> Result<Unit> = { _, _, _, _, _, _ -> Result.success(Unit) },
+    onDeleteTemplate: suspend (templateId: String) -> Result<Unit> = { Result.success(Unit) },
+    onTemplateUsed: suspend (templateId: String) -> Unit = {},
+    onPendingReceiptChanged: (String?) -> Unit = {},
+    onDraftChanged: (Boolean) -> Unit = {},
 ) {
     val reducedMotion = rememberReducedMotionEnabled()
     var mode by rememberSaveable { mutableStateOf(initialMode) }
+    var hasDraft by remember { mutableStateOf(false) }
+    var showDiscardConfirm by remember { mutableStateOf(false) }
+    var pendingModeSwitch by remember { mutableStateOf<QuickAddMode?>(null) }
 
-    PitakaModalSheet(onDismissRequest = onDismiss) {
+    LaunchedEffect(hasDraft) {
+        onDraftChanged(hasDraft)
+    }
+
+    val handleDismissRequest: () -> Unit = {
+        if (hasDraft) {
+            pendingModeSwitch = null
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
+
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { target ->
+            if (target == SheetValue.Hidden && hasDraft) {
+                pendingModeSwitch = null
+                showDiscardConfirm = true
+                false
+            } else {
+                true
+            }
+        },
+    )
+
+    PitakaModalSheet(
+        onDismissRequest = handleDismissRequest,
+        sheetState = sheetState,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
                 .padding(horizontal = ScreenPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -114,7 +229,16 @@ fun QuickAddSheet(
                 options = QuickAddMode.entries,
                 selectedOption = mode,
                 labelFor = { it.label },
-                onSelect = { mode = it },
+                onSelect = { targetMode ->
+                    if (targetMode != mode) {
+                        if (hasDraft) {
+                            pendingModeSwitch = targetMode
+                            showDiscardConfirm = true
+                        } else {
+                            mode = targetMode
+                        }
+                    }
+                },
                 reducedMotion = reducedMotion,
             )
 
@@ -124,7 +248,16 @@ fun QuickAddSheet(
                     if (reducedMotion) {
                         EnterTransition.None togetherWith ExitTransition.None
                     } else {
-                        fadeIn(tween(160)) togetherWith fadeOut(tween(110))
+                        val forward = targetState.ordinal >= initialState.ordinal
+                        val enter = slideInHorizontally(
+                            animationSpec = tween(200, easing = PitakaMotion.EaseOutExpo),
+                            initialOffsetX = { full -> if (forward) (full * 0.08f).roundToInt() else -(full * 0.08f).roundToInt() },
+                        ) + fadeIn(tween(150))
+                        val exit = slideOutHorizontally(
+                            animationSpec = tween(140, easing = PitakaMotion.EaseOutExpo),
+                            targetOffsetX = { full -> if (forward) -(full * 0.06f).roundToInt() else (full * 0.06f).roundToInt() },
+                        ) + fadeOut(tween(110))
+                        enter togetherWith exit
                     }
                 },
                 label = "quickAddModeBody",
@@ -135,8 +268,21 @@ fun QuickAddSheet(
                         wallets = wallets,
                         defaultWalletId = defaultWalletId,
                         categories = expenseCategories,
+                        templates = expenseTemplates,
+                        budgetsByCategoryId = budgetsByCategoryId,
                         onDismiss = onDismiss,
                         onSave = onSaveExpense,
+                        onSaveWithKkbSplit = onSaveExpenseWithKkbSplit,
+                        onCreateCategory = onCreateCategory?.let { create ->
+                            { name, iconKey -> create(name, CategoryDirection.EXPENSE, iconKey) }
+                        },
+                        onSaveTemplate = { title, amount, walletId, catId, note ->
+                            onSaveTemplate(title, CategoryDirection.EXPENSE, amount, walletId, catId, note)
+                        },
+                        onDeleteTemplate = onDeleteTemplate,
+                        onTemplateUsed = onTemplateUsed,
+                        onPendingReceiptChanged = onPendingReceiptChanged,
+                        onDraftChanged = { hasDraft = it },
                     )
 
                     QuickAddMode.INCOME -> FastEntryForm(
@@ -144,8 +290,19 @@ fun QuickAddSheet(
                         wallets = wallets,
                         defaultWalletId = defaultWalletId,
                         categories = incomeCategories,
+                        templates = incomeTemplates,
                         onDismiss = onDismiss,
                         onSave = onSaveIncome,
+                        onCreateCategory = onCreateCategory?.let { create ->
+                            { name, iconKey -> create(name, CategoryDirection.INCOME, iconKey) }
+                        },
+                        onSaveTemplate = { title, amount, walletId, catId, note ->
+                            onSaveTemplate(title, CategoryDirection.INCOME, amount, walletId, catId, note)
+                        },
+                        onDeleteTemplate = onDeleteTemplate,
+                        onTemplateUsed = onTemplateUsed,
+                        onPendingReceiptChanged = onPendingReceiptChanged,
+                        onDraftChanged = { hasDraft = it },
                     )
 
                     QuickAddMode.TRANSFER -> TransferEntryForm(
@@ -153,6 +310,7 @@ fun QuickAddSheet(
                         defaultFromWalletId = defaultWalletId,
                         onDismiss = onDismiss,
                         onSaveTransfer = onSaveTransfer,
+                        onDraftChanged = { hasDraft = it },
                     )
                 }
             }
@@ -160,31 +318,143 @@ fun QuickAddSheet(
             Spacer(modifier = Modifier.height(8.dp))
         }
     }
+
+    if (showDiscardConfirm) {
+        val targetMode = pendingModeSwitch
+        AlertDialog(
+            onDismissRequest = {
+                showDiscardConfirm = false
+                pendingModeSwitch = null
+            },
+            shape = MaterialTheme.shapes.large,
+            title = {
+                Text(
+                    text = if (targetMode != null) "Switch to ${targetMode.label}?" else "Discard entry?",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            },
+            text = {
+                Text(
+                    text = if (targetMode != null) {
+                        "Your unsaved details in ${mode.label} will be cleared."
+                    } else {
+                        "You have unsaved details in Quick Add."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardConfirm = false
+                        pendingModeSwitch = null
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Keep editing")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardConfirm = false
+                        onPendingReceiptChanged(null)
+                        if (targetMode != null) {
+                            mode = targetMode
+                            pendingModeSwitch = null
+                            hasDraft = false
+                        } else {
+                            onDismiss()
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        text = if (targetMode != null) "Switch" else "Discard",
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+        )
+    }
 }
 
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun FastEntryForm(
     isExpense: Boolean,
     wallets: List<WalletWithBalance>,
     defaultWalletId: String?,
     categories: List<Category>,
+    templates: List<EntryTemplate> = emptyList(),
+    budgetsByCategoryId: Map<String, CategoryBudgetProgress> = emptyMap(),
     onDismiss: () -> Unit,
     onSave: suspend (walletId: String, categoryId: String, amountCentavos: Long, note: String, occurredAtMillis: Long) -> Result<Unit>,
+    onSaveWithKkbSplit: (suspend (walletId: String, categoryId: String, amountCentavos: Long, note: String, occurredAtMillis: Long, splitPersonName: String, splitShareCentavos: Long) -> Result<Unit>)? = null,
+    onCreateCategory: (suspend (name: String, iconKey: String) -> Result<String>)? = null,
+    onSaveTemplate: suspend (title: String, amountCentavos: Long, walletId: String?, categoryId: String, note: String) -> Result<Unit> = { _, _, _, _, _ -> Result.success(Unit) },
+    onDeleteTemplate: suspend (templateId: String) -> Result<Unit> = { Result.success(Unit) },
+    onTemplateUsed: suspend (templateId: String) -> Unit = {},
+    onPendingReceiptChanged: (String?) -> Unit = {},
+    onDraftChanged: (Boolean) -> Unit = {},
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val extended = PitakaThemeDefaults.colors
     val reducedMotion = rememberReducedMotionEnabled()
     val haptics = LocalHapticFeedback.current
 
+    val today = remember { LocalDate.now() }
     var expression by rememberSaveable(isExpense) { mutableStateOf("") }
     var selectedWalletId by rememberSaveable(isExpense) { mutableStateOf(defaultWalletId) }
     var selectedCategoryId by rememberSaveable(isExpense) { mutableStateOf<String?>(null) }
-    var useYesterday by rememberSaveable(isExpense) { mutableStateOf(false) }
+    var selectedEpochDay by rememberSaveable(isExpense) { mutableStateOf(today.toEpochDay()) }
+    var showDatePickerRow by rememberSaveable(isExpense) { mutableStateOf(false) }
+    var showDateDialog by remember { mutableStateOf(false) }
     var showWalletPicker by rememberSaveable(isExpense) { mutableStateOf(false) }
     var showNoteField by rememberSaveable(isExpense) { mutableStateOf(false) }
+    var useTextLogging by rememberSaveable(isExpense) { mutableStateOf(false) }
+    var textLogInput by rememberSaveable(isExpense) { mutableStateOf("") }
     var note by rememberSaveable(isExpense) { mutableStateOf("") }
+    var receiptFileName by rememberSaveable(isExpense) { mutableStateOf<String?>(null) }
+    var showReceiptOptionsDialog by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val imported = withContext(Dispatchers.IO) {
+                    ReceiptStorageManager.importFromUri(context, uri)
+                }
+                if (imported != null) {
+                    val previous = receiptFileName
+                    receiptFileName = imported
+                    onPendingReceiptChanged(imported)
+                    if (previous != null && previous != imported) {
+                        withContext(Dispatchers.IO) {
+                            ReceiptStorageManager.deleteReceipt(context, previous)
+                        }
+                    }
+                } else {
+                    errorMessage = "Could not import receipt photo."
+                }
+            }
+        }
+    }
+    var activeTemplateId by rememberSaveable(isExpense) { mutableStateOf<String?>(null) }
+    var showSaveTemplateDialog by remember { mutableStateOf(false) }
+    var templateTitleInput by remember { mutableStateOf("") }
+    var managingTemplate by remember { mutableStateOf<EntryTemplate?>(null) }
+    var showCreateCategoryDialog by remember { mutableStateOf(false) }
+    var newCategoryName by remember { mutableStateOf("") }
+    var newCategoryIconKey by remember { mutableStateOf(CATEGORY_ICON_OPTIONS.first().key) }
+    var newCategoryError by remember { mutableStateOf<String?>(null) }
+    var showKkbSplit by rememberSaveable(isExpense) { mutableStateOf(false) }
+    var kkbPersonName by rememberSaveable(isExpense) { mutableStateOf("") }
+    var kkbDivisor by rememberSaveable(isExpense) { mutableIntStateOf(2) }
+    val selectedDate = LocalDate.ofEpochDay(selectedEpochDay)
 
     LaunchedEffect(wallets, defaultWalletId) {
         if (selectedWalletId == null || wallets.none { it.wallet.id == selectedWalletId }) {
@@ -197,9 +467,44 @@ internal fun FastEntryForm(
         }
     }
 
+    val formHasDraft = expression.isNotEmpty() ||
+        note.isNotBlank() ||
+        textLogInput.isNotBlank() ||
+        receiptFileName != null
+    LaunchedEffect(formHasDraft) {
+        onDraftChanged(formHasDraft)
+    }
+
     val evaluatedCentavos = remember(expression) { AmountExpressionEvaluator.evaluateCentavos(expression) }
+    val parsedTextEntry = remember(useTextLogging, textLogInput, wallets, categories, selectedWalletId, today, isExpense) {
+        if (!useTextLogging) {
+            null
+        } else {
+            OfflineEntryParser.parse(
+                input = textLogInput,
+                wallets = wallets,
+                expenseCategories = if (isExpense) categories else emptyList(),
+                incomeCategories = if (!isExpense) categories else emptyList(),
+                defaultDirection = if (isExpense) CategoryDirection.EXPENSE else CategoryDirection.INCOME,
+                defaultWalletId = selectedWalletId,
+                today = today,
+            )
+        }
+    }
     val selectedWallet = wallets.firstOrNull { it.wallet.id == selectedWalletId }
-    val hasOperator = expression.contains('+') || expression.contains('-')
+    val hasOperator = !useTextLogging && (expression.contains('+') || expression.contains('-'))
+    val stageAmountText = if (useTextLogging) {
+        parsedTextEntry?.amountCentavos?.let { Money.formatPhp(it) } ?: "₱0"
+    } else if (expression.isEmpty()) {
+        "₱0"
+    } else {
+        "₱$expression"
+    }
+    val stageHasAmount = if (useTextLogging) {
+        parsedTextEntry?.amountCentavos != null
+    } else {
+        expression.isNotEmpty()
+    }
 
     fun appendKey(key: String) {
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -213,30 +518,69 @@ internal fun FastEntryForm(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Amount directly on the sheet surface, auto-fitting long expressions and large fonts.
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 2.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            RollingPesoText(
-                text = if (expression.isEmpty()) "₱0" else "₱$expression",
-                style = PitakaAmountStyles.keypadDisplay,
-                color = if (expression.isEmpty()) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
+        // Framed high-contrast fintech Amount Stage paired with Type / Keypad toggle.
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = if (extended.isDark) MaterialTheme.colorScheme.background else extended.control,
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (!isExpense && stageHasAmount) {
+                    extended.positive.copy(alpha = 0.4f)
                 } else {
-                    MaterialTheme.colorScheme.onSurface
+                    extended.divider
                 },
-                reducedMotion = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (hasOperator && evaluatedCentavos != null) {
-                Text(
-                    text = "= ${Money.formatPhp(evaluatedCentavos)}",
-                    style = PitakaAmountStyles.row,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    RollingPesoText(
+                        text = stageAmountText,
+                        style = PitakaAmountStyles.keypadDisplay,
+                        color = when {
+                            !stageHasAmount -> MaterialTheme.colorScheme.onSurfaceVariant
+                            !isExpense -> extended.positive
+                            else -> MaterialTheme.colorScheme.onSurface
+                        },
+                        reducedMotion = reducedMotion,
+                        digitDurationMs = 110,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (hasOperator && evaluatedCentavos != null) {
+                        Text(
+                            text = "= ${Money.formatPhp(evaluatedCentavos)}",
+                            style = PitakaAmountStyles.row,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                        )
+                    } else if (selectedWallet != null) {
+                        Text(
+                            text = "${selectedWallet.wallet.name} · ${Money.formatPhp(selectedWallet.balanceCentavos)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                PitakaChip(
+                    label = if (useTextLogging) "Keypad" else "Type",
+                    selected = useTextLogging,
+                    leadingIcon = if (useTextLogging) Icons.Outlined.Dialpad else Icons.Outlined.Keyboard,
+                    onClick = {
+                        useTextLogging = !useTextLogging
+                        errorMessage = null
+                    },
+                    reducedMotion = reducedMotion,
                 )
             }
         }
@@ -252,21 +596,143 @@ internal fun FastEntryForm(
                 label = selectedWallet?.wallet?.name ?: "Wallet",
                 selected = showWalletPicker,
                 leadingIcon = selectedWallet?.wallet?.kind?.let(::walletKindIcon),
-                onClick = { showWalletPicker = !showWalletPicker },
+                onClick = {
+                    showWalletPicker = !showWalletPicker
+                    if (showWalletPicker) showDatePickerRow = false
+                },
                 reducedMotion = reducedMotion,
             )
             PitakaChip(
-                label = if (useYesterday) "Yesterday" else "Today",
-                selected = useYesterday,
-                onClick = { useYesterday = !useYesterday },
+                label = formatTransactionDateChipLabel(selectedDate, today),
+                selected = showDatePickerRow || selectedDate != today,
+                leadingIcon = Icons.Outlined.CalendarToday,
+                onClick = {
+                    showDatePickerRow = !showDatePickerRow
+                    if (showDatePickerRow) showWalletPicker = false
+                },
                 reducedMotion = reducedMotion,
             )
             PitakaChip(
-                label = if (note.isNotBlank()) "Note added" else "+ Note",
+                label = if (note.isNotBlank()) "Note ✓" else "Note",
                 selected = showNoteField || note.isNotBlank(),
                 onClick = { showNoteField = !showNoteField },
                 reducedMotion = reducedMotion,
             )
+            PitakaChip(
+                label = if (receiptFileName != null) "Receipt ✓" else "Receipt",
+                selected = receiptFileName != null,
+                leadingIcon = Icons.Outlined.PhotoCamera,
+                onClick = {
+                    if (receiptFileName != null) {
+                        showReceiptOptionsDialog = true
+                    } else {
+                        runCatching {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        }
+                    }
+                },
+                reducedMotion = reducedMotion,
+            )
+            if (isExpense && onSaveWithKkbSplit != null) {
+                PitakaChip(
+                    label = if (showKkbSplit) "KKB on" else "Split (KKB)",
+                    selected = showKkbSplit,
+                    leadingIcon = Icons.Rounded.Handshake,
+                    onClick = { showKkbSplit = !showKkbSplit },
+                    reducedMotion = reducedMotion,
+                )
+            }
+            if (evaluatedCentavos != null && evaluatedCentavos > 0L && selectedCategoryId != null) {
+                PitakaChip(
+                    label = "Save preset",
+                    selected = false,
+                    leadingIcon = Icons.Outlined.BookmarkBorder,
+                    onClick = {
+                        val catName = categories.firstOrNull { it.id == selectedCategoryId }?.name.orEmpty()
+                        templateTitleInput = note.trim().ifBlank { catName }
+                        showSaveTemplateDialog = true
+                    },
+                    reducedMotion = reducedMotion,
+                )
+            }
+        }
+
+        if (templates.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                templates.take(8).forEach { template ->
+                    val isApplied = activeTemplateId == template.id
+                    PitakaChip(
+                        label = "${template.title} · ${formatCompactTemplateAmount(template.amountCentavos)}",
+                        selected = isApplied,
+                        leadingIcon = if (isApplied) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            expression = formatCentavosForKeypad(template.amountCentavos)
+                            selectedCategoryId = template.categoryId
+                            if (template.walletId != null && wallets.any { it.wallet.id == template.walletId }) {
+                                selectedWalletId = template.walletId
+                            }
+                            note = template.note
+                            activeTemplateId = template.id
+                            errorMessage = null
+                        },
+                        reducedMotion = reducedMotion,
+                    )
+                }
+                PitakaChip(
+                    label = "Manage",
+                    selected = false,
+                    onClick = { managingTemplate = templates.firstOrNull() },
+                    reducedMotion = reducedMotion,
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showDatePickerRow,
+            enter = if (reducedMotion) EnterTransition.None else expandVertically(tween(160)) + fadeIn(tween(120)),
+            exit = if (reducedMotion) ExitTransition.None else shrinkVertically(tween(120)) + fadeOut(tween(90)),
+        ) {
+            val isCustomPastDate = selectedDate != today && selectedDate != today.minusDays(1)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PitakaChip(
+                    label = "Today",
+                    selected = selectedDate == today,
+                    onClick = {
+                        selectedEpochDay = today.toEpochDay()
+                        showDatePickerRow = false
+                    },
+                    reducedMotion = reducedMotion,
+                )
+                PitakaChip(
+                    label = "Yesterday",
+                    selected = selectedDate == today.minusDays(1),
+                    onClick = {
+                        selectedEpochDay = today.minusDays(1).toEpochDay()
+                        showDatePickerRow = false
+                    },
+                    reducedMotion = reducedMotion,
+                )
+                PitakaChip(
+                    label = if (isCustomPastDate) formatTransactionDateChipLabel(selectedDate, today) else "Pick date",
+                    selected = isCustomPastDate,
+                    leadingIcon = Icons.Outlined.CalendarToday,
+                    onClick = { showDateDialog = true },
+                    reducedMotion = reducedMotion,
+                )
+            }
         }
 
         AnimatedVisibility(
@@ -310,6 +776,66 @@ internal fun FastEntryForm(
             )
         }
 
+        AnimatedVisibility(
+            visible = isExpense && showKkbSplit && onSaveWithKkbSplit != null,
+            enter = if (reducedMotion) EnterTransition.None else expandVertically(tween(180)) + fadeIn(tween(130)),
+            exit = if (reducedMotion) ExitTransition.None else shrinkVertically(tween(130)) + fadeOut(tween(100)),
+        ) {
+            val totalNow = evaluatedCentavos ?: 0L
+            val computedShare = if (totalNow > 0L && kkbDivisor >= 2) (totalNow * (kkbDivisor - 1)) / kkbDivisor else 0L
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = extended.fill,
+                border = BorderStroke(1.dp, extended.divider),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "KKB split to Utang",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    OutlinedTextField(
+                        value = kkbPersonName,
+                        onValueChange = {
+                            kkbPersonName = it
+                            errorMessage = null
+                        },
+                        label = { Text("Who owes you?") },
+                        placeholder = { Text("e.g. Marco, Barkada") },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(2 to "Half (50%)", 3 to "2/3 share", 4 to "3/4 share").forEach { (div, lbl) ->
+                            PitakaChip(
+                                label = lbl,
+                                selected = kkbDivisor == div,
+                                onClick = { kkbDivisor = div },
+                                reducedMotion = reducedMotion,
+                            )
+                        }
+                    }
+                    if (computedShare > 0L) {
+                        Text(
+                            text = "Logs ${Money.formatPhp(computedShare)} as Owed to me in Utang",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+        }
+
         // Category strip (always starts unselected so entries aren't miscategorized)
         Row(
             modifier = Modifier
@@ -319,19 +845,95 @@ internal fun FastEntryForm(
         ) {
             categories.forEach { category ->
                 val isSelected = category.id == selectedCategoryId
-                val iconTint = if (isExpense) {
-                    extended.categoryToneFor(category.name).content
+                val tone = if (isExpense) {
+                    extended.categoryToneFor(category.name)
                 } else {
-                    extended.positive
+                    extended.categoryTone(2)
                 }
+                val budget = if (isExpense) budgetsByCategoryId[category.id] else null
+                val categoryInteraction = remember { MutableInteractionSource() }
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else extended.fill,
+                    border = BorderStroke(
+                        width = if (isSelected) 2.dp else 1.dp,
+                        color = if (isSelected) MaterialTheme.colorScheme.primary else extended.divider,
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .tactilePress(
+                            interactionSource = categoryInteraction,
+                            pressedScale = 0.96f,
+                            reducedMotion = reducedMotion,
+                        )
+                        .clip(MaterialTheme.shapes.medium)
+                        .selectable(
+                            selected = isSelected,
+                            role = Role.Tab,
+                            interactionSource = categoryInteraction,
+                            indication = ripple(color = MaterialTheme.colorScheme.primary),
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                selectedCategoryId = category.id
+                                errorMessage = null
+                            },
+                        ),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ToneIcon(
+                            icon = categoryVectorFor(category.iconKey, category.name),
+                            tone = tone,
+                            size = 30.dp,
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = category.name,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (budget != null) {
+                                val budgetSummary = "${formatCompactTemplateAmount(budget.spentCentavos)}/${formatCompactTemplateAmount(budget.limitCentavos)}" +
+                                    if (budget.isOverPlan) " · Over" else ""
+                                Text(
+                                    text = budgetSummary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (budget.isOverPlan) {
+                                        extended.warning
+                                    } else if (isSelected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    modifier = Modifier.semantics {
+                                        contentDescription = "Spent ${Money.formatPhp(budget.spentCentavos)} of ${Money.formatPhp(budget.limitCentavos)} budget" +
+                                            if (budget.isOverPlan) ", over budget" else ""
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (onCreateCategory != null) {
                 PitakaChip(
-                    label = category.name,
-                    selected = isSelected,
-                    leadingIcon = categoryVectorFor(category.iconKey, category.name),
-                    leadingIconTint = iconTint,
+                    label = "New",
+                    selected = false,
+                    leadingIcon = Icons.Rounded.Add,
                     onClick = {
-                        selectedCategoryId = category.id
-                        errorMessage = null
+                        newCategoryName = ""
+                        newCategoryError = null
+                        showCreateCategoryDialog = true
                     },
                     reducedMotion = reducedMotion,
                 )
@@ -349,8 +951,145 @@ internal fun FastEntryForm(
             )
         }
 
-        // Thumb-zone 4x4 numeric expression keypad
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (useTextLogging && parsedTextEntry != null) {
+            val parsed = parsedTextEntry
+            val effectiveDate = if (parsed.date != today) parsed.date else selectedDate
+            val effectiveNote = parsed.note.ifBlank { note }
+            val parsedWalletName = wallets.firstOrNull { it.wallet.id == parsed.walletId }?.wallet?.name ?: "Wallet"
+            val parsedCatName = categories.firstOrNull { it.id == parsed.categoryId }?.name
+            val focusManager = LocalFocusManager.current
+
+            fun submitTextLog() {
+                val centavos = parsed.amountCentavos
+                val walletId = parsed.walletId ?: selectedWalletId
+                val categoryId = parsed.categoryId ?: selectedCategoryId
+                if (centavos == null || centavos <= 0L) {
+                    errorMessage = "Include an amount, e.g. \"kape 120 gcash\"."
+                    return
+                }
+                if (walletId == null) {
+                    errorMessage = "Select a wallet first."
+                    return
+                }
+                if (categoryId == null) {
+                    errorMessage = "Pick a category above to save."
+                    return
+                }
+                val useKkb = isExpense && showKkbSplit && onSaveWithKkbSplit != null
+                if (useKkb && kkbPersonName.isBlank()) {
+                    errorMessage = "Enter who owes you for the KKB split."
+                    return
+                }
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                val occurredAt = dateToOccurredAtMillis(
+                    date = effectiveDate,
+                    today = LocalDate.now(),
+                )
+                isSaving = true
+                scope.launch {
+                    val result = if (useKkb) {
+                        val share = ((centavos * (kkbDivisor - 1)) / kkbDivisor).coerceAtLeast(1L)
+                        onSaveWithKkbSplit!!.invoke(
+                            walletId,
+                            categoryId,
+                            centavos,
+                            effectiveNote,
+                            occurredAt,
+                            kkbPersonName.trim(),
+                            share,
+                        )
+                    } else {
+                        onSave(walletId, categoryId, centavos, effectiveNote, occurredAt)
+                    }
+                    result
+                        .onSuccess { onDismiss() }
+                        .onFailure { err ->
+                            errorMessage = err.message ?: "Could not save entry."
+                            isSaving = false
+                        }
+                }
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedTextField(
+                    value = textLogInput,
+                    onValueChange = {
+                        textLogInput = it
+                        errorMessage = null
+                    },
+                    label = { Text("Quick type (offline)") },
+                    placeholder = { Text(if (isExpense) "kape 120 gcash" else "sweldo 15000 bpi") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (textLogInput.isNotBlank()) {
+                    val previewParts = buildList {
+                        parsed.amountCentavos?.let { add(Money.formatPhp(it)) }
+                        parsedCatName?.let { add(it) }
+                        add(parsedWalletName)
+                        add(formatTransactionDateChipLabel(effectiveDate, today))
+                        if (effectiveNote.isNotBlank()) add("\"$effectiveNote\"")
+                    }
+                    Text(
+                        text = previewParts.joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (parsed.amountCentavos != null) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
+                PrimaryButton(
+                    text = "Save",
+                    isLoading = isSaving,
+                    onClick = ::submitTextLog,
+                )
+            }
+        } else {
+        // 1-tap Philippine Peso denomination quick-add pills
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            QuickAddDenominations.forEach { (pesos, label) ->
+                PitakaChip(
+                    label = label,
+                    selected = false,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        errorMessage = null
+                        val currentCentavos = AmountExpressionEvaluator.evaluateCentavos(expression) ?: 0L
+                        val updated = currentCentavos + pesos * 100L
+                        expression = formatCentavosForKeypad(updated)
+                    },
+                    reducedMotion = reducedMotion,
+                )
+            }
+        }
+
+        // Thumb-zone 4x4 numeric expression keypad inside a tactile tray
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = if (extended.isDark) MaterialTheme.colorScheme.background else extended.control,
+            border = BorderStroke(1.dp, extended.divider),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -360,24 +1099,59 @@ internal fun FastEntryForm(
                 KeypadButton("1", Modifier.weight(1f).fillMaxHeight()) { appendKey("1") }
                 KeypadButton("2", Modifier.weight(1f).fillMaxHeight()) { appendKey("2") }
                 KeypadButton("3", Modifier.weight(1f).fillMaxHeight()) { appendKey("3") }
+                val backspaceInteraction = remember { MutableInteractionSource() }
+                val backspaceShape = MaterialTheme.shapes.small
                 Surface(
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        errorMessage = null
-                        if (expression.isNotEmpty()) expression = expression.dropLast(1)
-                    },
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .heightIn(min = 52.dp),
-                    shape = MaterialTheme.shapes.small,
+                        .heightIn(min = 52.dp)
+                        .tactilePress(
+                            interactionSource = backspaceInteraction,
+                            pressedScale = 0.92f,
+                            reducedMotion = reducedMotion,
+                        )
+                        .clip(backspaceShape)
+                        .combinedClickable(
+                            interactionSource = backspaceInteraction,
+                            indication = ripple(color = MaterialTheme.colorScheme.onPrimaryContainer),
+                            role = Role.Button,
+                            onClickLabel = "Delete last digit",
+                            onLongClickLabel = "Clear amount",
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                errorMessage = null
+                                if (expression.isNotEmpty()) expression = expression.dropLast(1)
+                            },
+                            onLongClick = {
+                                if (expression.isNotEmpty()) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    errorMessage = null
+                                    expression = ""
+                                }
+                            },
+                        )
+                        .semantics {
+                            contentDescription = "Backspace"
+                            customActions = listOf(
+                                CustomAccessibilityAction("Clear amount") {
+                                    if (expression.isNotEmpty()) {
+                                        expression = ""
+                                        errorMessage = null
+                                    }
+                                    true
+                                },
+                            )
+                        },
+                    shape = backspaceShape,
                     color = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Backspace,
-                            contentDescription = "Backspace",
+                            contentDescription = null,
                         )
                     }
                 }
@@ -391,7 +1165,7 @@ internal fun FastEntryForm(
                 KeypadButton("4", Modifier.weight(1f).fillMaxHeight()) { appendKey("4") }
                 KeypadButton("5", Modifier.weight(1f).fillMaxHeight()) { appendKey("5") }
                 KeypadButton("6", Modifier.weight(1f).fillMaxHeight()) { appendKey("6") }
-                KeypadButton("+", Modifier.weight(1f).fillMaxHeight(), isOperator = true) { appendKey("+") }
+                KeypadButton("+", Modifier.weight(1f).fillMaxHeight(), isOperator = true, spokenLabel = "Plus") { appendKey("+") }
             }
             Row(
                 modifier = Modifier
@@ -402,7 +1176,7 @@ internal fun FastEntryForm(
                 KeypadButton("7", Modifier.weight(1f).fillMaxHeight()) { appendKey("7") }
                 KeypadButton("8", Modifier.weight(1f).fillMaxHeight()) { appendKey("8") }
                 KeypadButton("9", Modifier.weight(1f).fillMaxHeight()) { appendKey("9") }
-                KeypadButton("-", Modifier.weight(1f).fillMaxHeight(), isOperator = true) { appendKey("-") }
+                KeypadButton("-", Modifier.weight(1f).fillMaxHeight(), isOperator = true, spokenLabel = "Minus") { appendKey("-") }
             }
             Row(
                 modifier = Modifier
@@ -410,19 +1184,30 @@ internal fun FastEntryForm(
                     .height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                KeypadButton(".", Modifier.weight(1f).fillMaxHeight()) { appendKey(".") }
+                KeypadButton(".", Modifier.weight(1f).fillMaxHeight(), spokenLabel = "Decimal point") { appendKey(".") }
                 KeypadButton("0", Modifier.weight(1f).fillMaxHeight()) { appendKey("0") }
-                KeypadButton("00", Modifier.weight(1f).fillMaxHeight()) { appendKey("00") }
+                KeypadButton("00", Modifier.weight(1f).fillMaxHeight(), spokenLabel = "Double zero") { appendKey("00") }
+                val saveBgColor by animateColorAsState(
+                    targetValue = if (isExpense) MaterialTheme.colorScheme.primary else extended.positive,
+                    animationSpec = if (reducedMotion) snap() else tween(200),
+                    label = "quickAddSaveColor",
+                )
+                val saveFgColor by animateColorAsState(
+                    targetValue = if (isExpense) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onTertiary,
+                    animationSpec = if (reducedMotion) snap() else tween(200),
+                    label = "quickAddSaveFgColor",
+                )
+                val saveInteraction = remember { MutableInteractionSource() }
                 Button(
-                    enabled = !isSaving,
+                    interactionSource = saveInteraction,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        containerColor = saveBgColor,
+                        contentColor = saveFgColor,
                     ),
-                    shape = MaterialTheme.shapes.small,
+                    shape = MaterialTheme.shapes.medium,
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
                     onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (isSaving) return@Button
                         val centavos = evaluatedCentavos
                         val walletId = selectedWalletId
                         val categoryId = selectedCategoryId
@@ -438,19 +1223,40 @@ internal fun FastEntryForm(
                             errorMessage = "Pick a category to save."
                             return@Button
                         }
-                        val occurredAt = if (useYesterday) {
-                            LocalDate.now().minusDays(1)
-                                .atTime(12, 0)
-                                .atZone(ZoneId.systemDefault())
-                                .toInstant()
-                                .toEpochMilli()
-                        } else {
-                            System.currentTimeMillis()
+                        val useKkb = isExpense && showKkbSplit && onSaveWithKkbSplit != null
+                        if (useKkb && kkbPersonName.isBlank()) {
+                            errorMessage = "Enter who owes you for the KKB split."
+                            return@Button
                         }
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        val occurredAt = dateToOccurredAtMillis(
+                            date = selectedDate,
+                            today = LocalDate.now(),
+                        )
                         isSaving = true
+                        val usedTemplateId = activeTemplateId
                         scope.launch {
-                            onSave(walletId, categoryId, centavos, note, occurredAt)
-                                .onSuccess { onDismiss() }
+                            val result = if (useKkb) {
+                                val share = ((centavos * (kkbDivisor - 1)) / kkbDivisor).coerceAtLeast(1L)
+                                onSaveWithKkbSplit!!.invoke(
+                                    walletId,
+                                    categoryId,
+                                    centavos,
+                                    note,
+                                    occurredAt,
+                                    kkbPersonName.trim(),
+                                    share,
+                                )
+                            } else {
+                                onSave(walletId, categoryId, centavos, note, occurredAt)
+                            }
+                            result
+                                .onSuccess {
+                                    if (usedTemplateId != null) {
+                                        onTemplateUsed(usedTemplateId)
+                                    }
+                                    onDismiss()
+                                }
                                 .onFailure { err ->
                                     errorMessage = err.message ?: "Could not save entry."
                                     isSaving = false
@@ -460,23 +1266,331 @@ internal fun FastEntryForm(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .heightIn(min = 52.dp),
+                        .heightIn(min = 52.dp)
+                        .tactilePress(saveInteraction, pressedScale = 0.94f, reducedMotion = reducedMotion || isSaving),
                 ) {
-                    val saveLabelStyle = if (LocalDensity.current.fontScale >= 1.35f) {
-                        MaterialTheme.typography.labelMedium
+                    if (isSaving) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = LocalContentColor.current,
+                        )
                     } else {
-                        MaterialTheme.typography.labelLarge
+                        val saveLabelStyle = if (LocalDensity.current.fontScale >= 1.35f) {
+                            MaterialTheme.typography.labelMedium
+                        } else {
+                            MaterialTheme.typography.labelLarge
+                        }
+                        Text(
+                            text = "Save",
+                            style = saveLabelStyle,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
-                    Text(
-                        text = "Save",
-                        style = saveLabelStyle,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                 }
             }
         }
+        }
+        }
     }
+
+    if (showReceiptOptionsDialog && receiptFileName != null) {
+        val currentFile = receiptFileName
+        val previewBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = currentFile) {
+            value = withContext(Dispatchers.IO) {
+                val file = ReceiptStorageManager.resolveFile(context, currentFile) ?: return@withContext null
+                runCatching {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(file.absolutePath, bounds)
+                    val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+                    var sample = 1
+                    while (maxDim / sample > 1200) {
+                        sample *= 2
+                    }
+                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                    BitmapFactory.decodeFile(file.absolutePath, opts)?.asImageBitmap()
+                }.getOrNull()
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showReceiptOptionsDialog = false },
+            shape = MaterialTheme.shapes.large,
+            title = { Text("Attached receipt", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    previewBitmap?.let { bmp ->
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = "Attached receipt photo preview",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(160.dp)
+                                .clip(MaterialTheme.shapes.medium),
+                        )
+                    } ?: Text(
+                        text = "Receipt photo is attached to this entry.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(
+                        onClick = {
+                            showReceiptOptionsDialog = false
+                            runCatching {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Text("Replace photo")
+                    }
+                    TextButton(
+                        onClick = {
+                            showReceiptOptionsDialog = false
+                            receiptFileName = null
+                            onPendingReceiptChanged(null)
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    ReceiptStorageManager.deleteReceipt(context, currentFile)
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Text("Remove receipt", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showReceiptOptionsDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Close")
+                }
+            },
+        )
+    }
+
+    if (showDateDialog) {
+        val initialMillis = selectedDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        PitakaDatePickerDialog(
+            initialSelectedMillis = initialMillis,
+            maxEpochDay = today.toEpochDay(),
+            onConfirmDate = { picked ->
+                selectedEpochDay = picked.toEpochDay()
+                showDateDialog = false
+                showDatePickerRow = false
+            },
+            onDismiss = { showDateDialog = false },
+        )
+    }
+
+    if (showSaveTemplateDialog) {
+        val amountCentavos = evaluatedCentavos ?: 0L
+        val categoryId = selectedCategoryId
+        AlertDialog(
+            onDismissRequest = { showSaveTemplateDialog = false },
+            title = { Text("Save preset", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Fill this entry in one tap next time.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = templateTitleInput,
+                        onValueChange = { templateTitleInput = it },
+                        label = { Text("Preset name") },
+                        placeholder = { Text("e.g. Kape, Pamasahe") },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showSaveTemplateDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Cancel")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = templateTitleInput.isNotBlank() && amountCentavos > 0L && categoryId != null,
+                    onClick = {
+                        val title = templateTitleInput.trim()
+                        val catId = categoryId ?: return@TextButton
+                        showSaveTemplateDialog = false
+                        scope.launch {
+                            onSaveTemplate(title, amountCentavos, selectedWalletId, catId, note)
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Save")
+                }
+            },
+        )
+    }
+
+    if (managingTemplate != null) {
+        AlertDialog(
+            onDismissRequest = { managingTemplate = null },
+            shape = MaterialTheme.shapes.large,
+            title = { Text("Saved presets", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    templates.forEach { tpl ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = tpl.title,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = Money.formatPhp(tpl.amountCentavos),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        onDeleteTemplate(tpl.id)
+                                        if (activeTemplateId == tpl.id) activeTemplateId = null
+                                        if (templates.size <= 1) managingTemplate = null
+                                    }
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text("Remove", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { managingTemplate = null },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Done")
+                }
+            },
+        )
+    }
+
+    if (showCreateCategoryDialog && onCreateCategory != null) {
+        AlertDialog(
+            onDismissRequest = { showCreateCategoryDialog = false },
+            shape = MaterialTheme.shapes.large,
+            title = { Text(if (isExpense) "New expense category" else "New income category", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedTextField(
+                        value = newCategoryName,
+                        onValueChange = {
+                            newCategoryName = it
+                            newCategoryError = null
+                        },
+                        label = { Text("Category name") },
+                        placeholder = { Text(if (isExpense) "e.g. Pets, Gym, Laundry" else "e.g. Sideline, Dividend") },
+                        isError = newCategoryError != null,
+                        supportingText = newCategoryError?.let { msg -> { Text(msg) } },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        CATEGORY_ICON_OPTIONS.take(12).forEach { opt ->
+                            PitakaChip(
+                                label = opt.label,
+                                selected = newCategoryIconKey == opt.key,
+                                leadingIcon = opt.icon,
+                                onClick = { newCategoryIconKey = opt.key },
+                                reducedMotion = reducedMotion,
+                            )
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showCreateCategoryDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Cancel")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val cleaned = newCategoryName.trim()
+                        if (cleaned.isEmpty()) {
+                            newCategoryError = "Enter a category name."
+                            return@TextButton
+                        }
+                        scope.launch {
+                            onCreateCategory(cleaned, newCategoryIconKey)
+                                .onSuccess { createdId ->
+                                    selectedCategoryId = createdId
+                                    showCreateCategoryDialog = false
+                                }
+                                .onFailure { err ->
+                                    newCategoryError = err.message ?: "Could not create category."
+                                }
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Create")
+                }
+            },
+        )
+    }
+}
+
+private fun formatCentavosForKeypad(centavos: Long): String {
+    val pesos = centavos / 100L
+    val rem = centavos % 100L
+    return if (rem == 0L) pesos.toString() else "$pesos.${rem.toString().padStart(2, '0')}"
+}
+
+private fun formatCompactTemplateAmount(centavos: Long): String {
+    val pesos = centavos / 100L
+    val rem = centavos % 100L
+    return if (rem == 0L) "₱$pesos" else Money.formatPhp(centavos)
 }
 
 @Composable
@@ -484,18 +1598,43 @@ private fun KeypadButton(
     label: String,
     modifier: Modifier = Modifier,
     isOperator: Boolean = false,
+    spokenLabel: String? = null,
     onClick: () -> Unit,
 ) {
     val extended = PitakaThemeDefaults.colors
-    val containerColor = if (isOperator) MaterialTheme.colorScheme.primaryContainer else extended.control
+    val reducedMotion = rememberReducedMotionEnabled()
+    val interactionSource = remember { MutableInteractionSource() }
+    val containerColor = if (isOperator) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else if (extended.isDark) {
+        extended.control
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
     val contentColor = if (isOperator) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+    val borderColor = if (isOperator) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else extended.divider
 
     Surface(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 52.dp),
+        interactionSource = interactionSource,
+        modifier = modifier
+            .heightIn(min = 52.dp)
+            .tactilePress(
+                interactionSource = interactionSource,
+                pressedScale = 0.92f,
+                reducedMotion = reducedMotion,
+            )
+            .then(
+                if (spokenLabel != null) {
+                    Modifier.semantics { contentDescription = spokenLabel }
+                } else {
+                    Modifier
+                },
+            ),
         shape = MaterialTheme.shapes.small,
         color = containerColor,
         contentColor = contentColor,
+        border = BorderStroke(1.dp, borderColor),
     ) {
         Box(
             contentAlignment = Alignment.Center,
@@ -512,28 +1651,35 @@ private fun KeypadButton(
 }
 
 @Composable
-private fun TransferEntryForm(
+internal fun TransferEntryForm(
     wallets: List<WalletWithBalance>,
     defaultFromWalletId: String?,
     onDismiss: () -> Unit,
     onSaveTransfer: suspend (fromWalletId: String, toWalletId: String, amountCentavos: Long, feeCentavos: Long, note: String, occurredAtMillis: Long) -> Result<Unit>,
+    onDraftChanged: (Boolean) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
     val extended = PitakaThemeDefaults.colors
     val reducedMotion = rememberReducedMotionEnabled()
+    val haptics = LocalHapticFeedback.current
+    val today = remember { LocalDate.now() }
 
     var fromWalletId by rememberSaveable { mutableStateOf(defaultFromWalletId ?: wallets.firstOrNull()?.wallet?.id) }
     var toWalletId by rememberSaveable {
         mutableStateOf(wallets.firstOrNull { it.wallet.id != fromWalletId }?.wallet?.id)
     }
     var amountInput by rememberSaveable { mutableStateOf("") }
-    var feeInput by rememberSaveable { mutableStateOf("0") }
+    var feeInput by rememberSaveable { mutableStateOf("") }
     var note by rememberSaveable { mutableStateOf("") }
+    var selectedEpochDay by rememberSaveable { mutableStateOf(today.toEpochDay()) }
+    var showDateDialog by remember { mutableStateOf(false) }
     var amountError by remember { mutableStateOf<String?>(null) }
     var feeError by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showInsufficientWarning by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
+    val selectedDate = LocalDate.ofEpochDay(selectedEpochDay)
 
     LaunchedEffect(wallets, defaultFromWalletId) {
         if (fromWalletId == null || wallets.none { it.wallet.id == fromWalletId }) {
@@ -545,8 +1691,19 @@ private fun TransferEntryForm(
     }
 
     val fromWallet = wallets.firstOrNull { it.wallet.id == fromWalletId }
-    val parsedAmount = Money.parsePesosToCentavos(amountInput)
-    val parsedFee = if (feeInput.trim().isEmpty()) 0L else Money.parsePesosToCentavos(feeInput)
+    val targetWallets = remember(wallets, fromWalletId) {
+        wallets.filter { it.wallet.id != fromWalletId }
+    }
+    val transferHasDraft = amountInput.isNotBlank() ||
+        (feeInput.isNotBlank() && feeInput.trim() != "0") ||
+        note.isNotBlank()
+    LaunchedEffect(transferHasDraft) {
+        onDraftChanged(transferHasDraft)
+    }
+    val parsedAmount = remember(amountInput) { Money.parsePesosToCentavos(amountInput) }
+    val parsedFee = remember(feeInput) {
+        if (feeInput.trim().isEmpty()) 0L else Money.parsePesosToCentavos(feeInput)
+    }
 
     fun clearErrors() {
         amountError = null
@@ -582,9 +1739,14 @@ private fun TransferEntryForm(
             return
         }
 
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         isSaving = true
+        val occurredAt = dateToOccurredAtMillis(
+            date = selectedDate,
+            today = LocalDate.now(),
+        )
         scope.launch {
-            onSaveTransfer(fromId, toId, amount, fee, note, System.currentTimeMillis())
+            onSaveTransfer(fromId, toId, amount, fee, note, occurredAt)
                 .onSuccess { onDismiss() }
                 .onFailure { err ->
                     errorMessage = err.message ?: "Could not save transfer."
@@ -594,17 +1756,78 @@ private fun TransferEntryForm(
         }
     }
 
+    var swapTurns by remember { mutableFloatStateOf(0f) }
+    val animatedSwapDeg by animateFloatAsState(
+        targetValue = swapTurns * 180f,
+        animationSpec = if (reducedMotion) snap() else PitakaMotion.TactileSpring,
+        label = "transferSwapRotation",
+    )
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = "From wallet",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "From wallet",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics { heading() },
+            )
+            if (wallets.size >= 2) {
+                val swapInteraction = remember { MutableInteractionSource() }
+                Surface(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        val oldFrom = fromWalletId
+                        fromWalletId = toWalletId
+                        toWalletId = oldFrom
+                        swapTurns += 1f
+                        clearErrors()
+                    },
+                    interactionSource = swapInteraction,
+                    shape = MaterialTheme.shapes.small,
+                    color = extended.control,
+                    border = BorderStroke(1.dp, extended.divider),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .tactilePress(
+                            interactionSource = swapInteraction,
+                            pressedScale = 0.95f,
+                            reducedMotion = reducedMotion,
+                        )
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = "Swap wallets"
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SwapVert,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .graphicsLayer { rotationZ = animatedSwapDeg },
+                        )
+                        Text(
+                            text = "Swap",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -631,6 +1854,7 @@ private fun TransferEntryForm(
             text = "To wallet",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.semantics { heading() },
         )
         Row(
             modifier = Modifier
@@ -638,7 +1862,7 @@ private fun TransferEntryForm(
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            wallets.forEach { item ->
+            targetWallets.forEach { item ->
                 PitakaChip(
                     label = item.wallet.name,
                     selected = item.wallet.id == toWalletId,
@@ -663,23 +1887,10 @@ private fun TransferEntryForm(
             supportingText = amountError?.let { err -> { Text(err) } },
             singleLine = true,
             shape = MaterialTheme.shapes.small,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        OutlinedTextField(
-            value = feeInput,
-            onValueChange = {
-                feeInput = it
-                clearErrors()
-            },
-            label = { Text("Fee (optional)") },
-            prefix = { Text("₱ ") },
-            isError = feeError != null,
-            supportingText = feeError?.let { err -> { Text(err) } },
-            singleLine = true,
-            shape = MaterialTheme.shapes.small,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Decimal,
+                imeAction = ImeAction.Next,
+            ),
             modifier = Modifier.fillMaxWidth(),
         )
 
@@ -689,10 +1900,70 @@ private fun TransferEntryForm(
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            listOf("0" to "₱0", "15" to "₱15", "25" to "₱25").forEach { (value, label) ->
+            TransferAmountPresets.forEach { (raw, lbl) ->
+                PitakaChip(
+                    label = lbl,
+                    selected = amountInput.trim() == raw,
+                    onClick = {
+                        amountInput = raw
+                        clearErrors()
+                    },
+                    reducedMotion = reducedMotion,
+                )
+            }
+            if (fromWallet != null && fromWallet.balanceCentavos > 0L) {
+                val safeFee = (parsedFee ?: 0L).coerceAtLeast(0L)
+                val maxTransferable = (fromWallet.balanceCentavos - safeFee).coerceAtLeast(0L)
+                if (maxTransferable > 0L) {
+                    val allStr = formatCentavosForKeypad(maxTransferable)
+                    PitakaChip(
+                        label = "All (${Money.formatPhp(maxTransferable)})",
+                        selected = amountInput.trim() == allStr,
+                        onClick = {
+                            amountInput = allStr
+                            clearErrors()
+                        },
+                        reducedMotion = reducedMotion,
+                    )
+                }
+            }
+        }
+
+        OutlinedTextField(
+            value = feeInput,
+            onValueChange = {
+                feeInput = it
+                clearErrors()
+            },
+            label = { Text("Fee (optional)") },
+            placeholder = { Text("0") },
+            prefix = { Text("₱ ") },
+            isError = feeError != null,
+            supportingText = feeError?.let { err -> { Text(err) } },
+            singleLine = true,
+            shape = MaterialTheme.shapes.small,
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Decimal,
+                imeAction = ImeAction.Next,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TransferFeePresets.forEach { (value, label) ->
+                val isSelected = if (value.isEmpty()) {
+                    feeInput.trim().isEmpty() || feeInput.trim() == "0"
+                } else {
+                    feeInput.trim() == value
+                }
                 PitakaChip(
                     label = label,
-                    selected = feeInput.trim() == value,
+                    selected = isSelected,
                     onClick = {
                         feeInput = value
                         clearErrors()
@@ -702,11 +1973,47 @@ private fun TransferEntryForm(
             }
         }
 
+        Text(
+            text = "Date",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.semantics { heading() },
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val isCustomPastDate = selectedDate != today && selectedDate != today.minusDays(1)
+            PitakaChip(
+                label = "Today",
+                selected = selectedDate == today,
+                onClick = { selectedEpochDay = today.toEpochDay() },
+                reducedMotion = reducedMotion,
+            )
+            PitakaChip(
+                label = "Yesterday",
+                selected = selectedDate == today.minusDays(1),
+                onClick = { selectedEpochDay = today.minusDays(1).toEpochDay() },
+                reducedMotion = reducedMotion,
+            )
+            PitakaChip(
+                label = if (isCustomPastDate) formatTransactionDateChipLabel(selectedDate, today) else "Pick date",
+                selected = isCustomPastDate,
+                leadingIcon = Icons.Outlined.CalendarToday,
+                onClick = { showDateDialog = true },
+                reducedMotion = reducedMotion,
+            )
+        }
+
         OutlinedTextField(
             value = note,
             onValueChange = { note = it },
             label = { Text("Note (optional)") },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
             shape = MaterialTheme.shapes.small,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -719,6 +2026,7 @@ private fun TransferEntryForm(
                     .fillMaxWidth()
                     .clip(MaterialTheme.shapes.medium)
                     .background(extended.warningContainer)
+                    .semantics { liveRegion = LiveRegionMode.Polite }
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -734,7 +2042,7 @@ private fun TransferEntryForm(
                 )
                 PrimaryButton(
                     text = "Save anyway",
-                    enabled = !isSaving,
+                    isLoading = isSaving,
                     onClick = { submit(ignoreLowBalanceWarning = true) },
                 )
                 TextButton(
@@ -763,10 +2071,23 @@ private fun TransferEntryForm(
         if (!showInsufficientWarning) {
             PrimaryButton(
                 text = "Save transfer",
-                enabled = !isSaving,
+                isLoading = isSaving,
                 onClick = { submit(ignoreLowBalanceWarning = false) },
             )
         }
+    }
+
+    if (showDateDialog) {
+        val initialMillis = selectedDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        PitakaDatePickerDialog(
+            initialSelectedMillis = initialMillis,
+            maxEpochDay = today.toEpochDay(),
+            onConfirmDate = { picked ->
+                selectedEpochDay = picked.toEpochDay()
+                showDateDialog = false
+            },
+            onDismiss = { showDateDialog = false },
+        )
     }
 }
 
@@ -775,10 +2096,13 @@ private fun applyKeypadInput(current: String, key: String): String {
         if (current.isEmpty()) return current
         return if (current.endsWith('+') || current.endsWith('-')) {
             current.dropLast(1) + key
-        } else {
+        } else if (current.length < MAX_KEYPAD_EXPRESSION_LENGTH) {
             current + key
+        } else {
+            current
         }
     }
+    if (current.length >= MAX_KEYPAD_EXPRESSION_LENGTH) return current
     val currentSegment = current.substringAfterLast('+').substringAfterLast('-')
     if (key == ".") {
         if (currentSegment.contains('.')) return current
@@ -788,8 +2112,18 @@ private fun applyKeypadInput(current: String, key: String): String {
         val decimals = currentSegment.substringAfter('.')
         val allowed = (2 - decimals.length).coerceAtLeast(0)
         if (allowed == 0) return current
-        return current + key.take(allowed)
+        return (current + key.take(allowed)).take(MAX_KEYPAD_EXPRESSION_LENGTH)
     }
-    if (currentSegment == "0" && (key == "0" || key == "00")) return current
-    return current + key
+    if (currentSegment.isEmpty() && key == "00") {
+        return "${current}0"
+    }
+    if (currentSegment == "0") {
+        return if (key == "0" || key == "00") {
+            current
+        } else {
+            current.dropLast(1) + key
+        }
+    }
+    val remaining = (MAX_KEYPAD_EXPRESSION_LENGTH - current.length).coerceAtLeast(0)
+    return current + key.take(remaining)
 }

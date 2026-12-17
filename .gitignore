@@ -13,3 +13,7 @@
 *.aab
 .agents/
 skills-lock.json
+app/google-services.json
+keystore.properties
+*.jks
+*.keystore

@@ -2,18 +2,41 @@ package com.pitaka.app.ui.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.pitaka.app.data.repository.RoutineRepository
 import com.pitaka.app.data.repository.SettingsRepository
 import com.pitaka.app.data.repository.TransactionRepository
+import com.pitaka.app.domain.calculator.Money
+import com.pitaka.app.domain.model.BudgetOverview
+import com.pitaka.app.domain.model.PendingRoutineItem
+import com.pitaka.app.domain.model.PlannedFlowDirection
+import com.pitaka.app.domain.model.RoutineSuggestion
+import com.pitaka.app.domain.model.WalletKind
+import com.pitaka.app.domain.usecase.ObserveBudgetOverviewUseCase
 import com.pitaka.app.domain.usecase.ObserveHomeOverviewUseCase
+import com.pitaka.app.domain.usecase.ObserveRoutineSuggestionsUseCase
+import com.pitaka.app.domain.usecase.UndoAction
+import com.pitaka.app.ui.app.PrintedReceiptSlip
 import com.pitaka.app.ui.app.UiFeedbackBus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.util.concurrent.atomic.AtomicLong
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class HomeViewModel(
     observeHomeOverview: ObserveHomeOverviewUseCase,
     private val transactionRepository: TransactionRepository,
@@ -21,39 +44,242 @@ class HomeViewModel(
     private val feedbackBus: UiFeedbackBus,
     currentMonth: YearMonth = YearMonth.now(),
     todayEpochDay: Long = LocalDate.now().toEpochDay(),
-    zoneId: ZoneId = ZoneId.systemDefault(),
+    private val zoneId: ZoneId = ZoneId.systemDefault(),
+    private val observeBudgetOverview: ObserveBudgetOverviewUseCase? = null,
+    private val routineRepository: RoutineRepository? = null,
+    private val observeRoutineSuggestions: ObserveRoutineSuggestionsUseCase? = null,
 ) : ViewModel() {
 
-    val uiState: StateFlow<HomeUiState> = combine(
-        observeHomeOverview(
-            currentMonth = currentMonth,
-            todayEpochDay = todayEpochDay,
-            zoneId = zoneId,
-        ),
-        settingsRepository.themeMode,
-    ) { overviewData, themeMode ->
-        HomeUiState(
-            currentMonth = currentMonth,
-            overview = overviewData.overview,
-            wallets = overviewData.wallets,
-            recentTransactions = overviewData.recentTransactions,
-            upcomingItems = overviewData.upcomingItems,
-            themeMode = themeMode,
-            showBackupReminder = overviewData.showBackupReminder,
-        )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = HomeUiState(currentMonth = currentMonth),
+    private val receiptIdSeq = AtomicLong(10_000L)
+    private val dateAnchor = MutableStateFlow(currentMonth to todayEpochDay)
+
+    init {
+        materializeRoutinesIfAvailable()
+    }
+
+    private data class RoutineHomeSnapshot(
+        val pending: List<PendingRoutineItem> = emptyList(),
+        val topSuggestion: RoutineSuggestion? = null,
+        val activeRuleCount: Int = 0,
+        val lastUsedWalletId: String? = null,
     )
+
+    val uiState: StateFlow<HomeUiState> = dateAnchor
+        .flatMapLatest { (month, epochDay) ->
+            val routineHomeFlow = combine(
+                routineRepository?.observePendingOccurrences() ?: flowOf(emptyList()),
+                observeRoutineSuggestions?.invoke(todayEpochDay = epochDay, zoneId = zoneId, maxSuggestions = 1)
+                    ?: flowOf(emptyList()),
+                routineRepository?.observeRoutineRules() ?: flowOf(emptyList()),
+                settingsRepository.lastUsedWalletId,
+            ) { pending, suggestions, rules, lastWalletId ->
+                RoutineHomeSnapshot(
+                    pending = pending,
+                    topSuggestion = suggestions.firstOrNull(),
+                    activeRuleCount = rules.count { it.rule.isActive },
+                    lastUsedWalletId = lastWalletId,
+                )
+            }
+
+            val profileAndRoutineFlow = combine(
+                settingsRepository.profileDisplayName,
+                settingsRepository.profileAvatarToneIndex,
+                routineHomeFlow,
+            ) { name, tone, routineSnap ->
+                Triple(name, tone, routineSnap)
+            }
+
+            combine(
+                observeHomeOverview(
+                    currentMonth = month,
+                    todayEpochDay = epochDay,
+                    zoneId = zoneId,
+                ),
+                settingsRepository.themeMode,
+                settingsRepository.showLoggingStreak,
+                observeBudgetOverview?.invoke(yearMonth = month, zoneId = zoneId) ?: flowOf(BudgetOverview()),
+                profileAndRoutineFlow,
+            ) { overviewData, themeMode, showStreak, budgetOverview, (displayName, avatarTone, routineSnap) ->
+                val activeWallets = overviewData.wallets.filter { !it.wallet.isArchived }
+                val defaultWalletId = routineSnap.lastUsedWalletId
+                    ?.takeIf { id -> activeWallets.any { it.wallet.id == id } }
+                    ?: activeWallets.firstOrNull { it.wallet.kind != WalletKind.SAVINGS }?.wallet?.id
+                    ?: activeWallets.firstOrNull()?.wallet?.id
+
+                HomeUiState(
+                    currentMonth = month,
+                    todayEpochDay = epochDay,
+                    overview = overviewData.overview,
+                    wallets = overviewData.wallets,
+                    recentTransactions = overviewData.recentTransactions,
+                    upcomingItems = overviewData.upcomingItems,
+                    themeMode = themeMode,
+                    showBackupReminder = overviewData.showBackupReminder,
+                    monthlyTrend = overviewData.monthlyTrend,
+                    todaySummary = overviewData.todaySummary,
+                    loggingStreak = overviewData.loggingStreak,
+                    showLoggingStreak = showStreak,
+                    paydayForecast = overviewData.paydayForecast,
+                    last7DaysSpend = overviewData.last7DaysSpend,
+                    budgetOverview = budgetOverview,
+                    profileDisplayName = displayName,
+                    profileAvatarToneIndex = avatarTone,
+                    pendingRoutines = routineSnap.pending,
+                    topRoutineSuggestion = routineSnap.topSuggestion,
+                    activeRoutineCount = routineSnap.activeRuleCount,
+                    defaultWalletId = defaultWalletId,
+                    isLoading = false,
+                )
+            }
+        }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = HomeUiState(
+                currentMonth = currentMonth,
+                todayEpochDay = todayEpochDay,
+                isLoading = true,
+            ),
+        )
+
+    val todayEpochDay: StateFlow<Long> = dateAnchor
+        .map { (_, epochDay) -> epochDay }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = todayEpochDay,
+        )
+
+    val hasOverdueDues: StateFlow<Boolean> = uiState
+        .map { state ->
+            state.upcomingItems.any { !it.isIncome && it.dueEpochDay < state.todayEpochDay }
+        }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = false,
+        )
+
+    fun refreshDate(nowDate: LocalDate = LocalDate.now(zoneId)) {
+        val updated = YearMonth.from(nowDate) to nowDate.toEpochDay()
+        if (dateAnchor.value != updated) {
+            dateAnchor.value = updated
+        }
+        materializeRoutinesIfAvailable()
+    }
+
+    private fun materializeRoutinesIfAvailable(now: ZonedDateTime = ZonedDateTime.now(zoneId)) {
+        val repo = routineRepository ?: return
+        viewModelScope.launch {
+            runCatching {
+                repo.materializeDueOccurrences(now = now)
+            }
+        }
+    }
+
+    suspend fun confirmRoutine(
+        occurrenceId: String,
+        actualAmountCentavos: Long,
+        walletId: String,
+        noteOverride: String? = null,
+    ): Result<String> = runCatching {
+        val repo = requireNotNull(routineRepository) { "Routines are unavailable" }
+        val currentState = uiState.value
+        val item = currentState.pendingRoutines.firstOrNull { it.occurrence.id == occurrenceId }
+        val walletName = currentState.wallets.firstOrNull { it.wallet.id == walletId }?.wallet?.name
+            ?: item?.defaultWalletName
+            ?: "Wallet"
+        val txnId = repo.confirmOccurrence(
+            occurrenceId = occurrenceId,
+            actualAmountCentavos = actualAmountCentavos,
+            walletId = walletId,
+            noteOverride = noteOverride,
+            zoneId = zoneId,
+        )
+        val isIncome = item?.rule?.direction == PlannedFlowDirection.INCOME
+        val amountText = (if (isIncome) "+" else "-") + Money.formatPhp(actualAmountCentavos)
+        val title = item?.rule?.title ?: "Routine confirmed"
+        feedbackBus.emit(
+            message = "$title logged",
+            receiptSlip = PrintedReceiptSlip(
+                id = receiptIdSeq.getAndIncrement(),
+                title = title,
+                subtitle = "${item?.categoryName ?: "Routine"} · $walletName",
+                amountText = amountText,
+                isPositive = isIncome,
+            ),
+        )
+        txnId
+    }.onFailure { error ->
+        feedbackBus.emit(error.message ?: "Could not confirm routine")
+    }
+
+    suspend fun confirmAllPendingRoutines(): Result<Unit> = runCatching {
+        val repo = requireNotNull(routineRepository) { "Routines are unavailable" }
+        val result = repo.confirmAllPending(
+            fallbackWalletId = uiState.value.defaultWalletId,
+            zoneId = zoneId,
+        )
+        val message = when {
+            result.confirmedCount == 0 && result.skippedDueToMissingWalletCount > 0 ->
+                "Choose a wallet to confirm pending routines"
+            result.confirmedCount == 0 ->
+                "Could not confirm pending routines"
+            result.failedCount > 0 || result.skippedDueToMissingWalletCount > 0 ->
+                "Confirmed ${result.confirmedCount} routine(s); some need review"
+            else ->
+                "Confirmed ${result.confirmedCount} ${if (result.confirmedCount == 1) "routine" else "routines"}"
+        }
+        feedbackBus.emit(message)
+    }.onFailure { error ->
+        feedbackBus.emit(error.message ?: "Could not confirm routines")
+    }
+
+    suspend fun skipRoutine(occurrenceId: String): Result<Unit> = runCatching {
+        val repo = requireNotNull(routineRepository) { "Routines are unavailable" }
+        repo.skipOccurrence(occurrenceId)
+        feedbackBus.emit("Routine skipped")
+    }.onFailure { error ->
+        feedbackBus.emit(error.message ?: "Could not skip routine")
+    }
+
+    suspend fun skipOldPendingRoutines(): Result<Unit> = runCatching {
+        val repo = requireNotNull(routineRepository) { "Routines are unavailable" }
+        val skipped = repo.skipOlderPending(dateAnchor.value.second)
+        if (skipped > 0) {
+            feedbackBus.emit("Skipped $skipped missed ${if (skipped == 1) "check-in" else "check-ins"}")
+        }
+    }.onFailure { error ->
+        feedbackBus.emit(error.message ?: "Could not skip old check-ins")
+    }
+
+    fun dismissRoutineSuggestion(signature: String) {
+        settingsRepository.dismissRoutineSuggestion(signature)
+    }
 
     fun dismissBackupReminder() {
         settingsRepository.dismissBackupReminder()
     }
 
+    fun toggleNoSpendToday() {
+        settingsRepository.toggleNoSpendDay(dateAnchor.value.second)
+    }
+
     suspend fun deleteTransaction(transactionId: String): Result<Unit> = runCatching {
-        transactionRepository.deleteTransaction(transactionId)
-        feedbackBus.emit("Entry deleted")
+        val result = transactionRepository.deleteTransactionWithUndo(transactionId)
+        val message = if (result.keptNextBillCycle) {
+            "Entry deleted. Next bill cycle was kept because it was already edited or paid."
+        } else {
+            "Entry deleted"
+        }
+        feedbackBus.emit(
+            message = message,
+            undoAction = result.undoSnapshotId?.let { UndoAction.RestoreDeletedEntry(it) },
+        )
     }.onFailure { error ->
         feedbackBus.emit(error.message ?: "Could not delete entry")
     }

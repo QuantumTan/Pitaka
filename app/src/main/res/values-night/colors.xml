@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="pitaka_splash_background">#111318</color>
+    <color name="pitaka_splash_tile">#86A8FF</color>
+    <color name="pitaka_splash_mark">#0B1A3D</color>
+    <color name="widget_surface">#161B24</color>
+    <color name="widget_border">#272F40</color>
+    <color name="widget_text_primary">#F2F3F7</color>
+    <color name="widget_text_secondary">#A4ACBC</color>
+    <color name="widget_button_bg">#86A8FF</color>
+    <color name="widget_button_fg">#0A193B</color>
+</resources>

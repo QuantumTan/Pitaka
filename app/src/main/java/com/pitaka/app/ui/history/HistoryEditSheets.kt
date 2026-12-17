@@ -1,59 +1,56 @@
 package com.pitaka.app.ui.history
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
+import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -61,53 +58,67 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.pitaka.app.domain.model.Category
-import com.pitaka.app.domain.model.TransactionType
-import com.pitaka.app.domain.model.CategorySpend
-import com.pitaka.app.domain.model.HistoryEntry
-import com.pitaka.app.domain.model.HistoryTypeFilter
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.pitaka.app.data.media.ReceiptStorageManager
 import com.pitaka.app.domain.calculator.Money
-import com.pitaka.app.domain.model.MonthlySummary
+import com.pitaka.app.domain.model.Category
+import com.pitaka.app.domain.model.HistoryEntry
+import com.pitaka.app.domain.model.TransactionType
 import com.pitaka.app.domain.model.WalletWithBalance
-import com.pitaka.app.ui.components.CategoryIcon
-import com.pitaka.app.ui.components.EmptyState
 import com.pitaka.app.ui.components.LabelValueRow
 import com.pitaka.app.ui.components.PitakaChip
+import com.pitaka.app.ui.components.PitakaDatePickerDialog
 import com.pitaka.app.ui.components.PitakaDivider
-import com.pitaka.app.ui.components.PitakaListRow
 import com.pitaka.app.ui.components.PitakaModalSheet
 import com.pitaka.app.ui.components.PitakaMotion
 import com.pitaka.app.ui.components.PrimaryButton
-import com.pitaka.app.ui.components.RollingPesoText
 import com.pitaka.app.ui.components.ScreenPadding
-import com.pitaka.app.ui.components.ScreenTitle
-import com.pitaka.app.ui.components.SectionHeader
 import com.pitaka.app.ui.components.rememberReducedMotionEnabled
-import com.pitaka.app.ui.theme.PitakaAmountStyles
 import com.pitaka.app.ui.theme.PitakaThemeDefaults
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
-import java.time.format.TextStyle
 import java.util.Locale
-import kotlin.math.roundToInt
+
+private val ReadableEditDateFormatter = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.US)
+
+private fun resolveEditedOccurredAtMillis(
+    editedDate: LocalDate,
+    originalMillis: Long,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+): Long {
+    val originalZoned = Instant.ofEpochMilli(originalMillis).atZone(zoneId)
+    return if (editedDate == originalZoned.toLocalDate()) {
+        originalMillis
+    } else {
+        editedDate.atTime(originalZoned.toLocalTime()).atZone(zoneId).toInstant().toEpochMilli()
+    }
+}
 
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -119,10 +130,14 @@ internal fun EditTransactionSheet(
     incomeCategories: List<Category>,
     onDismiss: () -> Unit,
     onSave: suspend (id: String, amountCentavos: Long, walletId: String, categoryId: String?, note: String, occurredAtMillis: Long) -> Result<Unit>,
+    onUpdateReceipt: suspend (id: String, receiptFileName: String?) -> Result<Unit> = { _, _ -> Result.success(Unit) },
     onDelete: suspend (id: String) -> Result<Unit>,
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
     val reducedMotion = rememberReducedMotionEnabled()
+    val extended = PitakaThemeDefaults.colors
     val isLinked = entry.transferGroupId != null || entry.debtPaymentId != null
     val categories = when (entry.type) {
         TransactionType.EXPENSE -> expenseCategories
@@ -134,23 +149,76 @@ internal fun EditTransactionSheet(
     var selectedWalletId by rememberSaveable(entry.id) { mutableStateOf(entry.walletId) }
     var selectedCategoryId by rememberSaveable(entry.id) { mutableStateOf(entry.categoryId) }
     var note by rememberSaveable(entry.id) { mutableStateOf(entry.note) }
-    var dateInput by rememberSaveable(entry.id) {
+    var selectedEpochDay by rememberSaveable(entry.id) {
         mutableStateOf(
-            Instant.ofEpochMilli(entry.occurredAtMillis).atZone(ZoneId.systemDefault()).toLocalDate().toString(),
+            Instant.ofEpochMilli(entry.occurredAtMillis).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay(),
         )
     }
     var amountError by remember { mutableStateOf<String?>(null) }
-    var dateError by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showDatePicker by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showFullReceipt by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
+    var currentReceiptFileName by rememberSaveable(entry.id) { mutableStateOf(entry.receiptFileName) }
+    val selectedDate = remember(selectedEpochDay) { LocalDate.ofEpochDay(selectedEpochDay) }
 
-    PitakaModalSheet(onDismissRequest = { if (!isSaving) onDismiss() }) {
+    val receiptBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = currentReceiptFileName) {
+        value = withContext(Dispatchers.IO) {
+            val file = ReceiptStorageManager.resolveFile(context, currentReceiptFileName)
+                ?: return@withContext null
+            runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, bounds)
+                val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+                var sample = 1
+                while (maxDim / sample > 1600) {
+                    sample *= 2
+                }
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                BitmapFactory.decodeFile(file.absolutePath, opts)?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    val receiptPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val imported = withContext(Dispatchers.IO) {
+                    ReceiptStorageManager.importFromUri(context, uri)
+                }
+                if (imported != null) {
+                    val previous = currentReceiptFileName
+                    onUpdateReceipt(entry.id, imported)
+                        .onSuccess {
+                            currentReceiptFileName = imported
+                            if (previous != null && previous != imported) {
+                                withContext(Dispatchers.IO) {
+                                    ReceiptStorageManager.deleteReceipt(context, previous)
+                                }
+                            }
+                        }
+                        .onFailure { err ->
+                            withContext(Dispatchers.IO) {
+                                ReceiptStorageManager.deleteReceipt(context, imported)
+                            }
+                            errorMessage = err.message ?: "Could not attach receipt photo."
+                        }
+                } else {
+                    errorMessage = "Could not import receipt photo."
+                }
+            }
+        }
+    }
+
+    PitakaModalSheet(
+        onDismissRequest = { if (!isSaving) onDismiss() },
+        dismissOnBackPress = !isSaving,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = ScreenPadding, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -160,6 +228,88 @@ internal fun EditTransactionSheet(
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.semantics { heading() },
             )
+
+            val loadedReceiptBitmap = receiptBitmap
+            if (loadedReceiptBitmap != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp)
+                        .clip(MaterialTheme.shapes.medium)
+                        .clickable(role = Role.Button, onClickLabel = "Zoom receipt photo") {
+                            showFullReceipt = true
+                        }
+                        .semantics(mergeDescendants = true) {},
+                ) {
+                    Image(
+                        bitmap = loadedReceiptBitmap,
+                        contentDescription = "Receipt photo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                            .clip(MaterialTheme.shapes.small)
+                            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.68f))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ZoomIn,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = "Zoom",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PitakaChip(
+                    label = if (currentReceiptFileName != null) "Replace receipt" else "+ Add receipt photo",
+                    selected = currentReceiptFileName != null,
+                    onClick = {
+                        runCatching {
+                            receiptPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        }
+                    },
+                    reducedMotion = reducedMotion,
+                )
+                if (currentReceiptFileName != null) {
+                    TextButton(
+                        onClick = {
+                            val removed = currentReceiptFileName
+                            scope.launch {
+                                onUpdateReceipt(entry.id, null)
+                                    .onSuccess {
+                                        currentReceiptFileName = null
+                                        withContext(Dispatchers.IO) {
+                                            ReceiptStorageManager.deleteReceipt(context, removed)
+                                        }
+                                    }
+                                    .onFailure { err ->
+                                        errorMessage = err.message ?: "Could not remove receipt photo."
+                                    }
+                            }
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text("Remove", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
 
             if (isLinked) {
                 Text(
@@ -184,7 +334,10 @@ internal fun EditTransactionSheet(
                     supportingText = amountError?.let { err -> { Text(err) } },
                     singleLine = true,
                     shape = MaterialTheme.shapes.small,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Next,
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -234,33 +387,56 @@ internal fun EditTransactionSheet(
                     }
                 }
 
-                OutlinedTextField(
-                    value = dateInput,
-                    onValueChange = {
-                        dateInput = it
-                        dateError = null
-                        errorMessage = null
-                    },
-                    label = { Text("Date (YYYY-MM-DD)") },
-                    isError = dateError != null,
-                    supportingText = dateError?.let { err -> { Text(err) } },
-                    singleLine = true,
+                Surface(
+                    onClick = { showDatePicker = true },
                     shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                    color = extended.fill,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Date",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = selectedDate.format(ReadableEditDateFormatter),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Outlined.CalendarToday,
+                            contentDescription = "Pick date",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
 
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
                     label = { Text("Note (optional)") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier.fillMaxWidth(),
                 )
 
                 PrimaryButton(
                     text = "Save changes",
-                    enabled = !isSaving,
+                    isLoading = isSaving,
                     onClick = {
                         val centavos = Money.parsePesosToCentavos(amountInput)
                         if (centavos == null || centavos <= 0L) {
@@ -271,16 +447,10 @@ internal fun EditTransactionSheet(
                             errorMessage = "Pick a category."
                             return@PrimaryButton
                         }
-                        val millis = runCatching {
-                            LocalDate.parse(dateInput.trim())
-                                .atTime(12, 0)
-                                .atZone(ZoneId.systemDefault())
-                                .toInstant()
-                                .toEpochMilli()
-                        }.getOrElse {
-                            dateError = "Use YYYY-MM-DD for the date."
-                            return@PrimaryButton
-                        }
+                        val millis = resolveEditedOccurredAtMillis(
+                            editedDate = selectedDate,
+                            originalMillis = entry.occurredAtMillis,
+                        )
 
                         isSaving = true
                         scope.launch {
@@ -317,9 +487,25 @@ internal fun EditTransactionSheet(
         }
     }
 
+    if (showDatePicker) {
+        val today = LocalDate.now()
+        val initialMillis = selectedDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        PitakaDatePickerDialog(
+            initialSelectedMillis = initialMillis,
+            maxEpochDay = today.toEpochDay(),
+            onConfirmDate = { picked ->
+                selectedEpochDay = picked.toEpochDay()
+                errorMessage = null
+                showDatePicker = false
+            },
+            onDismiss = { showDatePicker = false },
+        )
+    }
+
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { if (!isSaving) showDeleteConfirm = false },
+            shape = MaterialTheme.shapes.large,
             title = { Text("Delete this entry?", style = MaterialTheme.typography.titleLarge) },
             text = { Text("Wallet balances and monthly totals will update automatically.", style = MaterialTheme.typography.bodyMedium) },
             dismissButton = {
@@ -353,6 +539,124 @@ internal fun EditTransactionSheet(
             },
         )
     }
+
+    val fullReceiptBitmap = receiptBitmap
+    if (showFullReceipt && fullReceiptBitmap != null) {
+        Dialog(
+            onDismissRequest = { showFullReceipt = false },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+            ),
+        ) {
+            val viewerScope = rememberCoroutineScope()
+            val zoomAnim = remember { Animatable(1f) }
+            var pan by remember { mutableStateOf(Offset.Zero) }
+            val isZoomed by remember { derivedStateOf { zoomAnim.value > 1.05f } }
+            val scrimBase = MaterialTheme.colorScheme.scrim
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(scrimBase.copy(alpha = 0.94f))
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, panDelta, zoomDelta, _ ->
+                            val nextZoom = (zoomAnim.value * zoomDelta).coerceIn(1f, 4f)
+                            viewerScope.launch { zoomAnim.snapTo(nextZoom) }
+                            pan = if (nextZoom <= 1.02f) {
+                                Offset.Zero
+                            } else {
+                                val maxX = (size.width * (nextZoom - 1f) * 0.5f).coerceAtLeast(0f)
+                                val maxY = (size.height * (nextZoom - 1f) * 0.5f).coerceAtLeast(0f)
+                                Offset(
+                                    x = (pan.x + panDelta.x).coerceIn(-maxX, maxX),
+                                    y = (pan.y + panDelta.y).coerceIn(-maxY, maxY),
+                                )
+                            }
+                        }
+                    }
+                    .pointerInput(reducedMotion) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                viewerScope.launch {
+                                    if (zoomAnim.value > 1.2f) {
+                                        pan = Offset.Zero
+                                        if (reducedMotion) zoomAnim.snapTo(1f) else zoomAnim.animateTo(1f, tween(200, easing = PitakaMotion.EaseOutExpo))
+                                    } else {
+                                        if (reducedMotion) zoomAnim.snapTo(2.2f) else zoomAnim.animateTo(2.2f, tween(220, easing = PitakaMotion.EaseOutExpo))
+                                    }
+                                }
+                            },
+                        )
+                    }
+                    .semantics {
+                        customActions = listOf(
+                            CustomAccessibilityAction(if (isZoomed) "Reset zoom" else "Zoom in") {
+                                viewerScope.launch {
+                                    if (zoomAnim.value > 1.2f) {
+                                        pan = Offset.Zero
+                                        zoomAnim.snapTo(1f)
+                                    } else {
+                                        zoomAnim.snapTo(2.2f)
+                                    }
+                                }
+                                true
+                            },
+                            CustomAccessibilityAction("Close receipt viewer") {
+                                showFullReceipt = false
+                                true
+                            },
+                        )
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    bitmap = fullReceiptBitmap,
+                    contentDescription = "Full receipt photo. Pinch to zoom or double tap to reset.",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp)
+                        .graphicsLayer {
+                            val z = zoomAnim.value
+                            scaleX = z
+                            scaleY = z
+                            translationX = pan.x
+                            translationY = pan.y
+                        },
+                )
+                IconButton(
+                    onClick = { showFullReceipt = false },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .displayCutoutPadding()
+                        .padding(top = 12.dp, end = 16.dp)
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(scrimBase.copy(alpha = 0.68f)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close receipt viewer",
+                        tint = Color.White,
+                    )
+                }
+                Text(
+                    text = if (isZoomed) "Double-tap to reset zoom" else "Pinch to zoom",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 20.dp)
+                        .clip(CircleShape)
+                        .background(scrimBase.copy(alpha = 0.6f))
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                )
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -364,31 +668,35 @@ internal fun EditTransferSheet(
     onDelete: suspend (groupId: String) -> Result<Unit>,
 ) {
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val extended = PitakaThemeDefaults.colors
     var amountInput by rememberSaveable(entry.transferGroupId) {
         mutableStateOf(formatCentavosForEdit(entry.amountCentavos))
     }
     var feeInput by rememberSaveable(entry.transferGroupId) {
-        mutableStateOf(formatCentavosForEdit(entry.feeCentavos))
+        mutableStateOf(if (entry.feeCentavos == 0L) "" else formatCentavosForEdit(entry.feeCentavos))
     }
     var note by rememberSaveable(entry.transferGroupId) { mutableStateOf(entry.note) }
-    var dateInput by rememberSaveable(entry.transferGroupId) {
+    var selectedEpochDay by rememberSaveable(entry.transferGroupId) {
         mutableStateOf(
-            Instant.ofEpochMilli(entry.occurredAtMillis).atZone(ZoneId.systemDefault()).toLocalDate().toString(),
+            Instant.ofEpochMilli(entry.occurredAtMillis).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay(),
         )
     }
     var amountError by remember { mutableStateOf<String?>(null) }
     var feeError by remember { mutableStateOf<String?>(null) }
-    var dateError by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showDatePicker by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
+    val selectedDate = remember(selectedEpochDay) { LocalDate.ofEpochDay(selectedEpochDay) }
 
-    PitakaModalSheet(onDismissRequest = { if (!isSaving) onDismiss() }) {
+    PitakaModalSheet(
+        onDismissRequest = { if (!isSaving) onDismiss() },
+        dismissOnBackPress = !isSaving,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = ScreenPadding, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -399,7 +707,7 @@ internal fun EditTransferSheet(
                 modifier = Modifier.semantics { heading() },
             )
             Text(
-                text = "${entry.fromWalletName} -> ${entry.toWalletName}",
+                text = "${entry.fromWalletName} → ${entry.toWalletName}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -417,7 +725,10 @@ internal fun EditTransferSheet(
                 supportingText = amountError?.let { err -> { Text(err) } },
                 singleLine = true,
                 shape = MaterialTheme.shapes.small,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Next,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -429,35 +740,62 @@ internal fun EditTransferSheet(
                     errorMessage = null
                 },
                 label = { Text("Transfer fee (optional)") },
+                placeholder = { Text("0") },
                 prefix = { Text("₱ ") },
                 isError = feeError != null,
                 supportingText = feeError?.let { err -> { Text(err) } },
                 singleLine = true,
                 shape = MaterialTheme.shapes.small,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Next,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            OutlinedTextField(
-                value = dateInput,
-                onValueChange = {
-                    dateInput = it
-                    dateError = null
-                    errorMessage = null
-                },
-                label = { Text("Date (YYYY-MM-DD)") },
-                isError = dateError != null,
-                supportingText = dateError?.let { err -> { Text(err) } },
-                singleLine = true,
+            Surface(
+                onClick = { showDatePicker = true },
                 shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth(),
-            )
+                color = extended.fill,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Date",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = selectedDate.format(ReadableEditDateFormatter),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Outlined.CalendarToday,
+                        contentDescription = "Pick date",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
 
             OutlinedTextField(
                 value = note,
                 onValueChange = { note = it },
                 label = { Text("Note (optional)") },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                 shape = MaterialTheme.shapes.small,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -473,7 +811,7 @@ internal fun EditTransferSheet(
 
             PrimaryButton(
                 text = "Save transfer",
-                enabled = !isSaving,
+                isLoading = isSaving,
                 onClick = {
                     val amount = Money.parsePesosToCentavos(amountInput)
                     if (amount == null || amount <= 0L) {
@@ -485,16 +823,10 @@ internal fun EditTransferSheet(
                         feeError = "Enter a valid non-negative transfer fee."
                         return@PrimaryButton
                     }
-                    val millis = runCatching {
-                        LocalDate.parse(dateInput.trim())
-                            .atTime(12, 0)
-                            .atZone(ZoneId.systemDefault())
-                            .toInstant()
-                            .toEpochMilli()
-                    }.getOrElse {
-                        dateError = "Use YYYY-MM-DD for the date."
-                        return@PrimaryButton
-                    }
+                    val millis = resolveEditedOccurredAtMillis(
+                        editedDate = selectedDate,
+                        originalMillis = entry.occurredAtMillis,
+                    )
 
                     isSaving = true
                     scope.launch {
@@ -519,6 +851,21 @@ internal fun EditTransferSheet(
             }
             Spacer(modifier = Modifier.height(8.dp))
         }
+    }
+
+    if (showDatePicker) {
+        val today = LocalDate.now()
+        val initialMillis = selectedDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        PitakaDatePickerDialog(
+            initialSelectedMillis = initialMillis,
+            maxEpochDay = today.toEpochDay(),
+            onConfirmDate = { picked ->
+                selectedEpochDay = picked.toEpochDay()
+                errorMessage = null
+                showDatePicker = false
+            },
+            onDismiss = { showDatePicker = false },
+        )
     }
 
     if (showDeleteConfirm) {

@@ -8,6 +8,7 @@ import com.pitaka.app.domain.model.TransactionRecord
 import com.pitaka.app.domain.model.TransactionType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
 import java.util.Locale
@@ -21,7 +22,7 @@ class ObserveHistoryUseCase(
         zoneId: ZoneId = ZoneId.of("UTC"),
     ): Flow<List<HistoryEntry>> {
         return transactionRepository.observeTransactionsInMonth(yearMonth, zoneId).map { rows ->
-            transformAndFilter(rows, filter)
+            transformAndFilter(rows, filter, zoneId)
         }
     }
 
@@ -29,6 +30,7 @@ class ObserveHistoryUseCase(
         fun transformAndFilter(
             rows: List<TransactionRecord>,
             filter: HistoryFilter,
+            zoneId: ZoneId = ZoneId.systemDefault(),
         ): List<HistoryEntry> {
             val rawEntries: List<HistoryEntry> =
                 if (filter.type == HistoryTypeFilter.EXPENSES || filter.categoryId != null) {
@@ -74,7 +76,7 @@ class ObserveHistoryUseCase(
 
             val query = filter.query.trim().lowercase(Locale.US)
             return rawEntries.filter { entry ->
-                matchesHistoryFilter(entry, filter, query)
+                matchesHistoryFilter(entry, filter, query, zoneId)
             }
         }
 
@@ -91,13 +93,21 @@ class ObserveHistoryUseCase(
             billOccurrenceId = billOccurrenceId,
             debtPaymentId = debtPaymentId,
             transferGroupId = transferGroupId,
+            receiptFileName = receiptFileName,
         )
 
         private fun matchesHistoryFilter(
             entry: HistoryEntry,
             filter: HistoryFilter,
             normalizedQuery: String,
+            zoneId: ZoneId,
         ): Boolean {
+            val targetDay = filter.selectedEpochDay
+            if (targetDay != null) {
+                val entryDay = Instant.ofEpochMilli(entry.occurredAtMillis).atZone(zoneId).toLocalDate().toEpochDay()
+                if (entryDay != targetDay) return false
+            }
+
             val typeMatches = when (filter.type) {
                 HistoryTypeFilter.ALL -> true
                 HistoryTypeFilter.EXPENSES -> entry is HistoryEntry.Single && entry.type == TransactionType.EXPENSE

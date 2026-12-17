@@ -11,16 +11,22 @@ import com.pitaka.app.domain.model.BillRecurrence
 import com.pitaka.app.domain.model.CategoryDirection
 import com.pitaka.app.domain.model.DebtDirection
 import com.pitaka.app.domain.model.DebtPayment
+import com.pitaka.app.domain.model.PlannedFlowDirection
 import com.pitaka.app.ui.app.PrintedReceiptSlip
 import com.pitaka.app.ui.app.UiFeedbackBus
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import java.time.LocalDate
+import java.time.ZoneId
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DuesViewModel(
@@ -29,8 +35,11 @@ class DuesViewModel(
     walletRepository: WalletRepository,
     settingsRepository: SettingsRepository,
     private val feedbackBus: UiFeedbackBus,
+    todayEpochDay: Long = LocalDate.now().toEpochDay(),
+    private val zoneId: ZoneId = ZoneId.systemDefault(),
 ) : ViewModel() {
 
+    private val todayEpochDayAnchor = MutableStateFlow(todayEpochDay)
     private val inspectedDebtIds = MutableStateFlow<List<String>>(emptyList())
 
     private val inspectedDebtPaymentsFlow = inspectedDebtIds.flatMapLatest { debtIds ->
@@ -58,30 +67,51 @@ class DuesViewModel(
     private val lookupFlow = combine(
         walletRepository.observeWalletBalances(),
         walletRepository.observeCategories(CategoryDirection.EXPENSE),
+        walletRepository.observeCategories(CategoryDirection.INCOME),
         settingsRepository.lastUsedWalletId,
-    ) { wallets, expCats, lastWalletId ->
-        Triple(wallets, expCats.filterNot { it.isSystem }, lastWalletId)
+    ) { wallets, expCats, incCats, lastWalletId ->
+        DuesLookup(wallets, expCats.filterNot { it.isSystem }, incCats, lastWalletId)
     }
 
     val uiState: StateFlow<DuesUiState> = combine(
         duesDataFlow,
         lookupFlow,
         inspectedDebtPaymentsFlow,
-    ) { (bills, debts, people), (wallets, expCats, lastWalletId), paymentsByDebtId ->
+        todayEpochDayAnchor,
+    ) { (bills, debts, people), lookup, paymentsByDebtId, currentEpochDay ->
+        val derived = computeDuesDerivedSnapshot(
+            billOccurrences = bills,
+            debts = debts,
+            wallets = lookup.wallets,
+            todayEpochDay = currentEpochDay,
+        )
         DuesUiState(
             billOccurrences = bills,
             debts = debts,
             people = people,
-            wallets = wallets,
-            expenseCategories = expCats,
-            lastUsedWalletId = lastWalletId,
+            wallets = lookup.wallets,
+            expenseCategories = lookup.expenseCategories,
+            incomeCategories = lookup.incomeCategories,
+            lastUsedWalletId = lookup.lastUsedWalletId,
             paymentsByDebtId = paymentsByDebtId,
+            derived = derived,
+            isLoading = false,
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = DuesUiState(),
-    )
+    }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = DuesUiState(isLoading = true),
+        )
+
+    fun refreshDate(nowDate: LocalDate = LocalDate.now(zoneId)) {
+        val epochDay = nowDate.toEpochDay()
+        if (todayEpochDayAnchor.value != epochDay) {
+            todayEpochDayAnchor.value = epochDay
+        }
+    }
 
     fun inspectDebtIds(debtIds: List<String>) {
         inspectedDebtIds.value = debtIds
@@ -95,6 +125,7 @@ class DuesViewModel(
         recurrence: BillRecurrence,
         dueEpochDay: Long,
         remindDaysBefore: Int,
+        direction: PlannedFlowDirection = PlannedFlowDirection.EXPENSE,
     ): Result<Unit> = runCatching {
         billRepository.createBill(
             title = title,
@@ -104,8 +135,10 @@ class DuesViewModel(
             recurrence = recurrence,
             dueEpochDay = dueEpochDay,
             remindDaysBefore = remindDaysBefore,
+            direction = direction,
         )
-        feedbackBus.emit("Added bill ${title.trim()}")
+        val kindLabel = if (direction == PlannedFlowDirection.INCOME) "planned income" else "bill"
+        feedbackBus.emit("Added $kindLabel ${title.trim()}")
     }
 
     suspend fun updateBillRule(
@@ -138,9 +171,9 @@ class DuesViewModel(
         paidAtMillis: Long = System.currentTimeMillis(),
     ): Result<Unit> = runCatching {
         val state = uiState.value
-        val billTitle = state.billOccurrences
-            .firstOrNull { it.occurrence.id == occurrenceId }
-            ?.rule?.title ?: "Bill"
+        val item = state.billOccurrences.firstOrNull { it.occurrence.id == occurrenceId }
+        val isIncome = item?.rule?.direction == PlannedFlowDirection.INCOME
+        val billTitle = item?.rule?.title ?: if (isIncome) "Planned income" else "Bill"
         val walletName = state.wallets.firstOrNull { it.wallet.id == walletId }?.wallet?.name ?: "Wallet"
         billRepository.payBillOccurrence(
             occurrenceId = occurrenceId,
@@ -149,13 +182,21 @@ class DuesViewModel(
             paidAtMillis = paidAtMillis,
         )
         feedbackBus.emit(
-            message = "Paid $billTitle ${Money.formatPhp(actualAmountCentavos)}",
+            message = if (isIncome) {
+                "Received $billTitle ${Money.formatPhp(actualAmountCentavos)}"
+            } else {
+                "Paid $billTitle ${Money.formatPhp(actualAmountCentavos)}"
+            },
             receiptSlip = PrintedReceiptSlip(
                 id = System.nanoTime(),
                 title = billTitle,
-                subtitle = "$walletName · Bill paid",
-                amountText = Money.formatPhp(-actualAmountCentavos),
-                isPositive = false,
+                subtitle = if (isIncome) "$walletName · Income received" else "$walletName · Bill paid",
+                amountText = if (isIncome) {
+                    Money.formatPhp(actualAmountCentavos, showSign = true)
+                } else {
+                    Money.formatPhp(-actualAmountCentavos)
+                },
+                isPositive = isIncome,
             ),
         )
     }
@@ -245,3 +286,10 @@ class DuesViewModel(
         feedbackBus.emit("Utang deleted")
     }
 }
+
+private data class DuesLookup(
+    val wallets: List<com.pitaka.app.domain.model.WalletWithBalance>,
+    val expenseCategories: List<com.pitaka.app.domain.model.Category>,
+    val incomeCategories: List<com.pitaka.app.domain.model.Category>,
+    val lastUsedWalletId: String?,
+)

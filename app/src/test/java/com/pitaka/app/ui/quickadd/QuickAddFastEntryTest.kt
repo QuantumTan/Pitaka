@@ -1,17 +1,25 @@
 package com.pitaka.app.ui.quickadd
 
 import android.app.Application
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import com.pitaka.app.domain.model.StarterIds
 import com.pitaka.app.domain.model.Category
 import com.pitaka.app.domain.model.Wallet
 import com.pitaka.app.domain.model.CategoryDirection
 import com.pitaka.app.domain.model.WalletKind
 import com.pitaka.app.domain.model.WalletWithBalance
+import com.pitaka.app.ui.components.dateToOccurredAtMillis
+import com.pitaka.app.ui.components.formatTransactionDateChipLabel
 import com.pitaka.app.ui.theme.PitakaTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -20,6 +28,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -130,5 +141,173 @@ class QuickAddFastEntryTest {
         composeRule.onNodeWithText("Pick a category to save.").assertIsDisplayed()
         composeRule.onNodeWithText("₱45+40").assertIsDisplayed()
         composeRule.onNodeWithText("= ₱85.00").assertIsDisplayed()
+    }
+
+    @Test
+    fun quickAdd_dateSelectorShowsYesterdayAndPickDateAndSavesSelectedPastDate() {
+        var savedOccurredAtMillis: Long? = null
+
+        composeRule.setContent {
+            PitakaTheme {
+                FastEntryForm(
+                    isExpense = true,
+                    wallets = sampleWallets,
+                    defaultWalletId = StarterIds.WALLET_CASH_ID,
+                    categories = sampleCategories,
+                    onDismiss = {},
+                    onSave = { _, _, _, _, occurredAtMillis ->
+                        savedOccurredAtMillis = occurredAtMillis
+                        Result.success(Unit)
+                    },
+                )
+            }
+        }
+
+        // Open the inline date selector from the Today chip
+        composeRule.onNodeWithText("Today").performClick()
+        composeRule.onNodeWithText("Yesterday").assertIsDisplayed()
+        composeRule.onNodeWithText("Pick date").assertIsDisplayed()
+
+        // Selecting Yesterday updates the date chip and saves with yesterday's date
+        composeRule.onNodeWithText("Yesterday").performClick()
+        composeRule.onNodeWithText("5").performClick()
+        composeRule.onNodeWithText("0").performClick()
+        composeRule.onNodeWithText("Food").performClick()
+        composeRule.onNodeWithText("Save").performClick()
+        composeRule.waitForIdle()
+
+        val savedDate = Instant.ofEpochMilli(requireNotNull(savedOccurredAtMillis))
+            .atZone(ZoneId.systemDefault())
+            .toLocalDate()
+        assertEquals(LocalDate.now().minusDays(1), savedDate)
+    }
+
+    @Test
+    fun quickAdd_backspaceLongPressClearsWholeExpression() {
+        composeRule.setContent {
+            PitakaTheme {
+                FastEntryForm(
+                    isExpense = true,
+                    wallets = sampleWallets,
+                    defaultWalletId = StarterIds.WALLET_CASH_ID,
+                    categories = sampleCategories,
+                    onDismiss = {},
+                    onSave = { _, _, _, _, _ -> Result.success(Unit) },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("1").performClick()
+        composeRule.onNodeWithText("2").performClick()
+        composeRule.onNodeWithText("5").performClick()
+        composeRule.onNodeWithText("₱125").assertIsDisplayed()
+
+        composeRule.onNodeWithContentDescription("Backspace").performTouchInput { longClick() }
+        composeRule.onNodeWithText("₱0").assertIsDisplayed()
+    }
+
+    @Test
+    fun formatTransactionDateChipLabel_formatsTodayYesterdaySameYearAndPastYear() {
+        val today = LocalDate.of(2026, 12, 16)
+        assertEquals("Today", formatTransactionDateChipLabel(today, today))
+        assertEquals("Yesterday", formatTransactionDateChipLabel(today.minusDays(1), today))
+        assertEquals("Dec 10", formatTransactionDateChipLabel(LocalDate.of(2026, 12, 10), today))
+        assertEquals("Nov 5, 2025", formatTransactionDateChipLabel(LocalDate.of(2025, 11, 5), today))
+
+        val pastDate = LocalDate.of(2026, 11, 20)
+        val millis = dateToOccurredAtMillis(pastDate, today = today, nowMillis = 999L)
+        assertEquals(pastDate, Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate())
+        assertEquals(999L, dateToOccurredAtMillis(today, today = today, nowMillis = 999L))
+    }
+
+    @Test
+    fun quickAdd_keypadNormalizesLeadingZerosAndEnforcesMaxLength() {
+        composeRule.setContent {
+            PitakaTheme {
+                FastEntryForm(
+                    isExpense = true,
+                    wallets = sampleWallets,
+                    defaultWalletId = StarterIds.WALLET_CASH_ID,
+                    categories = sampleCategories,
+                    onDismiss = {},
+                    onSave = { _, _, _, _, _ -> Result.success(Unit) },
+                )
+            }
+        }
+
+        // Double zero on empty stays ₱0
+        composeRule.onNodeWithText("00").performClick()
+        composeRule.onNodeWithText("₱0").assertIsDisplayed()
+
+        // Leading zero replaced by non-zero digit
+        composeRule.onNodeWithText("0").performClick()
+        composeRule.onNodeWithText("5").performClick()
+        composeRule.onNodeWithText("₱5").assertIsDisplayed()
+
+        // Typing past 18 characters is capped cleanly
+        repeat(20) {
+            composeRule.onNodeWithText("9").performClick()
+        }
+        composeRule.onNodeWithText("₱5" + "9".repeat(17)).assertIsDisplayed()
+    }
+
+    @Test
+    fun quickAdd_textLoggingUpdatesTopAmountStageAndSavesParsedEntry() {
+        var savedAmount: Long? = null
+        var savedNote: String? = null
+
+        composeRule.setContent {
+            PitakaTheme {
+                FastEntryForm(
+                    isExpense = true,
+                    wallets = sampleWallets,
+                    defaultWalletId = StarterIds.WALLET_CASH_ID,
+                    categories = sampleCategories,
+                    onDismiss = {},
+                    onSave = { _, _, amount, note, _ ->
+                        savedAmount = amount
+                        savedNote = note
+                        Result.success(Unit)
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Type").performClick()
+        composeRule.onNodeWithText("Quick type (offline)").performTextInput("120 Jollibee")
+        composeRule.onNodeWithText("₱120.00").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Food").performClick()
+        composeRule.onNodeWithText("Save").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(12_000L, savedAmount)
+        assertEquals("Jollibee", savedNote)
+    }
+
+    @Test
+    fun transferForm_excludesSourceWalletFromDestinationOptions() {
+        val wallets = listOf(
+            WalletWithBalance(Wallet("w_cash", "Cash", WalletKind.CASH, 0L), 50_000L),
+            WalletWithBalance(Wallet("w_gcash", "GCash", WalletKind.EWALLET, 0L), 80_000L),
+            WalletWithBalance(Wallet("w_bpi", "BPI", WalletKind.BANK, 0L), 100_000L),
+        )
+
+        composeRule.setContent {
+            PitakaTheme {
+                TransferEntryForm(
+                    wallets = wallets,
+                    defaultFromWalletId = "w_cash",
+                    onDismiss = {},
+                    onSaveTransfer = { _, _, _, _, _, _ -> Result.success(Unit) },
+                )
+            }
+        }
+
+        // Source wallet ("Cash") appears in "From wallet" with its balance, and is excluded from "To wallet" chips.
+        composeRule.onNodeWithText("Cash (₱500.00)").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Cash").assertCountEquals(0)
+        composeRule.onAllNodesWithText("GCash").assertCountEquals(1)
+        composeRule.onAllNodesWithText("BPI").assertCountEquals(1)
     }
 }

@@ -7,12 +7,17 @@ import com.pitaka.app.data.local.PitakaDatabase
 import com.pitaka.app.data.local.StarterDataSeeder
 import com.pitaka.app.data.local.entity.BillOccurrenceEntity
 import com.pitaka.app.data.local.entity.BillRuleEntity
+import com.pitaka.app.data.local.entity.TransactionEntity
 import com.pitaka.app.domain.model.BillOccurrenceStatus
 import com.pitaka.app.domain.model.BillRecurrence
+import com.pitaka.app.domain.model.TransactionType
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -182,5 +187,202 @@ class BillRepositoryTest {
 
         val summary = transactionRepository.observeMonthlySummary(YearMonth.of(2026, 3), ZoneOffset.UTC).first()
         assertEquals(0L, summary.expenseCentavos)
+    }
+
+    @Test
+    fun deletingBillPaymentExpense_revertsOccurrenceToUnpaid_andRemovesUneditedUnpaidNextOccurrence() = runTest {
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_GCASH_ID, 500_000L)
+        val jan15 = LocalDate.of(2026, 1, 15)
+        billRepository.createBill(
+            title = "Internet",
+            amountCentavos = 150_000L,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_BILLS_ID,
+            defaultWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+            recurrence = BillRecurrence.MONTHLY,
+            dueEpochDay = jan15.toEpochDay(),
+        )
+        val janOcc = billRepository.observeBillOccurrences().first().single()
+        val txId = billRepository.payBillOccurrence(
+            occurrenceId = janOcc.occurrence.id,
+            actualAmountCentavos = 150_000L,
+            walletId = StarterDataSeeder.WALLET_GCASH_ID,
+            paidAtMillis = jan15.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        )
+        assertEquals(2, billRepository.observeBillOccurrences().first().size)
+
+        val result = transactionRepository.deleteTransactionWithUndo(txId)
+        assertFalse(result.keptNextBillCycle)
+
+        val after = billRepository.observeBillOccurrences().first()
+        assertEquals(1, after.size)
+        val reverted = after.single().occurrence
+        assertEquals(janOcc.occurrence.id, reverted.id)
+        assertEquals(BillOccurrenceStatus.UNPAID, reverted.status)
+        assertNull(reverted.paidAmountCentavos)
+        assertNull(reverted.paidAtMillis)
+    }
+
+    @Test
+    fun deletingBillPaymentExpense_keepsNextOccurrenceWhenAlreadyPaid_andReportsKeptFlag() = runTest {
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_GCASH_ID, 500_000L)
+        val jan15 = LocalDate.of(2026, 1, 15)
+        billRepository.createBill(
+            title = "Internet",
+            amountCentavos = 150_000L,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_BILLS_ID,
+            defaultWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+            recurrence = BillRecurrence.MONTHLY,
+            dueEpochDay = jan15.toEpochDay(),
+        )
+        val janOcc = billRepository.observeBillOccurrences().first().single()
+        val janTxId = billRepository.payBillOccurrence(
+            occurrenceId = janOcc.occurrence.id,
+            actualAmountCentavos = 150_000L,
+            walletId = StarterDataSeeder.WALLET_GCASH_ID,
+            paidAtMillis = jan15.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        )
+        val febOcc = billRepository.observeBillOccurrences().first().first { it.occurrence.status == BillOccurrenceStatus.UNPAID }
+        billRepository.payBillOccurrence(
+            occurrenceId = febOcc.occurrence.id,
+            actualAmountCentavos = 150_000L,
+            walletId = StarterDataSeeder.WALLET_GCASH_ID,
+            paidAtMillis = LocalDate.of(2026, 2, 15).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        )
+
+        val result = transactionRepository.deleteTransactionWithUndo(janTxId)
+        assertTrue(result.keptNextBillCycle)
+
+        val janAfter = database.billDao().getOccurrenceById(janOcc.occurrence.id)!!
+        assertEquals(BillOccurrenceStatus.UNPAID, janAfter.status)
+        val febAfter = database.billDao().getOccurrenceById(febOcc.occurrence.id)
+        assertNotNull(febAfter)
+        assertEquals(BillOccurrenceStatus.PAID, febAfter!!.status)
+    }
+
+    @Test
+    fun deletingBillPaymentExpense_keepsNextOccurrenceWhenEdited_andReportsKeptFlag() = runTest {
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_GCASH_ID, 500_000L)
+        val jan15 = LocalDate.of(2026, 1, 15)
+        val ruleId = billRepository.createBill(
+            title = "Internet",
+            amountCentavos = 150_000L,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_BILLS_ID,
+            defaultWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+            recurrence = BillRecurrence.MONTHLY,
+            dueEpochDay = jan15.toEpochDay(),
+        )
+        val janOcc = billRepository.observeBillOccurrences().first().single()
+        val janTxId = billRepository.payBillOccurrence(
+            occurrenceId = janOcc.occurrence.id,
+            actualAmountCentavos = 150_000L,
+            walletId = StarterDataSeeder.WALLET_GCASH_ID,
+            paidAtMillis = jan15.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        )
+        val febOcc = billRepository.observeBillOccurrences().first().first { it.occurrence.status == BillOccurrenceStatus.UNPAID }
+
+        // Edit the rule so the next unpaid occurrence has a different expected amount.
+        billRepository.updateBillRule(
+            ruleId = ruleId,
+            title = "Internet",
+            amountCentavos = 180_000L,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_BILLS_ID,
+            defaultWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+            recurrence = BillRecurrence.MONTHLY,
+            remindDaysBefore = 2,
+        )
+
+        val result = transactionRepository.deleteTransactionWithUndo(janTxId)
+        assertTrue(result.keptNextBillCycle)
+
+        val janAfter = database.billDao().getOccurrenceById(janOcc.occurrence.id)!!
+        assertEquals(BillOccurrenceStatus.UNPAID, janAfter.status)
+        val febAfter = database.billDao().getOccurrenceById(febOcc.occurrence.id)
+        assertNotNull(febAfter)
+        assertEquals(180_000L, febAfter!!.expectedAmountCentavos)
+    }
+
+    @Test
+    fun deletingBillPaymentExpense_keepsNextOccurrenceWhenItHasLinkedRecord_andReportsKeptFlag() = runTest {
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_GCASH_ID, 500_000L)
+        val jan15 = LocalDate.of(2026, 1, 15)
+        billRepository.createBill(
+            title = "Internet",
+            amountCentavos = 150_000L,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_BILLS_ID,
+            defaultWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+            recurrence = BillRecurrence.MONTHLY,
+            dueEpochDay = jan15.toEpochDay(),
+        )
+        val janOcc = billRepository.observeBillOccurrences().first().single()
+        val janTxId = billRepository.payBillOccurrence(
+            occurrenceId = janOcc.occurrence.id,
+            actualAmountCentavos = 150_000L,
+            walletId = StarterDataSeeder.WALLET_GCASH_ID,
+            paidAtMillis = jan15.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        )
+        val febOcc = billRepository.observeBillOccurrences().first().first { it.occurrence.status == BillOccurrenceStatus.UNPAID }
+
+        // Link a transaction to the next occurrence directly.
+        database.transactionDao().insert(
+            TransactionEntity(
+                id = "linked_feb_tx",
+                type = TransactionType.EXPENSE,
+                amountCentavos = 10_000L,
+                walletId = StarterDataSeeder.WALLET_GCASH_ID,
+                categoryId = StarterDataSeeder.CAT_EXPENSE_BILLS_ID,
+                transferGroupId = null,
+                billOccurrenceId = febOcc.occurrence.id,
+                debtPaymentId = null,
+                note = "Partial advance",
+                occurredAtMillis = dec14Millis,
+                createdAtMillis = dec14Millis,
+            ),
+        )
+
+        val result = transactionRepository.deleteTransactionWithUndo(janTxId)
+        assertTrue(result.keptNextBillCycle)
+        assertNotNull(database.billDao().getOccurrenceById(febOcc.occurrence.id))
+    }
+
+    @Test
+    fun undoingDeletedBillPayment_restoresPaidStatusAndAutoGeneratedNextOccurrence() = runTest {
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_GCASH_ID, 500_000L)
+        val jan15 = LocalDate.of(2026, 1, 15)
+        billRepository.createBill(
+            title = "Internet",
+            amountCentavos = 150_000L,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_BILLS_ID,
+            defaultWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+            recurrence = BillRecurrence.MONTHLY,
+            dueEpochDay = jan15.toEpochDay(),
+        )
+        val janOcc = billRepository.observeBillOccurrences().first().single()
+        val paidAt = jan15.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val txId = billRepository.payBillOccurrence(
+            occurrenceId = janOcc.occurrence.id,
+            actualAmountCentavos = 155_000L,
+            walletId = StarterDataSeeder.WALLET_GCASH_ID,
+            paidAtMillis = paidAt,
+        )
+
+        val deleteResult = transactionRepository.deleteTransactionWithUndo(txId)
+        val snapshotId = requireNotNull(deleteResult.undoSnapshotId)
+        assertEquals(1, billRepository.observeBillOccurrences().first().size)
+
+        transactionRepository.restoreDeletedEntry(snapshotId)
+
+        val restoredAll = billRepository.observeBillOccurrences().first()
+        assertEquals(2, restoredAll.size)
+        val restoredJan = restoredAll.first { it.occurrence.id == janOcc.occurrence.id }.occurrence
+        assertEquals(BillOccurrenceStatus.PAID, restoredJan.status)
+        assertEquals(155_000L, restoredJan.paidAmountCentavos)
+        assertEquals(paidAt, restoredJan.paidAtMillis)
+        assertTrue(
+            restoredAll.any {
+                it.occurrence.status == BillOccurrenceStatus.UNPAID &&
+                    it.occurrence.dueEpochDay == LocalDate.of(2026, 2, 15).toEpochDay()
+            },
+        )
+        assertNotNull(database.transactionDao().getById(txId))
     }
 }

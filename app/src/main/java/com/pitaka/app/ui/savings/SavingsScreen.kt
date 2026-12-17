@@ -1,9 +1,15 @@
 package com.pitaka.app.ui.savings
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,51 +28,58 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pitaka.app.domain.model.GoalAllocationDirection
@@ -79,40 +92,36 @@ import com.pitaka.app.domain.model.SavingsWalletBreakdown
 import com.pitaka.app.domain.model.WalletWithBalance
 import com.pitaka.app.ui.components.EmptyState
 import com.pitaka.app.ui.components.LabelValueRow
-import com.pitaka.app.ui.components.PitakaChip
 import com.pitaka.app.ui.components.PitakaDivider
 import com.pitaka.app.ui.components.PitakaListRow
-import com.pitaka.app.ui.components.PitakaModalSheet
+import com.pitaka.app.ui.components.PitakaLoadingState
 import com.pitaka.app.ui.components.PitakaMotion
-import com.pitaka.app.ui.components.PitakaSlidingSegmentBar
 import com.pitaka.app.ui.components.PrimaryButton
 import com.pitaka.app.ui.components.RollingPesoText
-import com.pitaka.app.ui.components.ScreenPadding
 import com.pitaka.app.ui.components.ScreenTitle
 import com.pitaka.app.ui.components.SecondaryButton
 import com.pitaka.app.ui.components.SectionHeader
 import com.pitaka.app.ui.components.WalletIcon
+import com.pitaka.app.ui.components.pitakaScreenContentPadding
 import com.pitaka.app.ui.components.rememberReducedMotionEnabled
+import com.pitaka.app.ui.components.walletMaterialCraft
 import com.pitaka.app.ui.theme.PitakaAmountStyles
 import com.pitaka.app.ui.theme.PitakaThemeDefaults
-import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private sealed interface SavingsSheetState {
-    data class CreateGoal(val preselectedWalletId: String?) : SavingsSheetState
-    data class EditGoal(val wallet: SavingsWalletBreakdown, val goal: SavingsGoalProgress) : SavingsSheetState
-    data class AllocateGoal(val wallet: SavingsWalletBreakdown, val goal: SavingsGoalProgress) : SavingsSheetState
-    data class TransferMoney(
-        val wallet: SavingsWalletBreakdown,
-        val goal: SavingsGoalProgress?,
-        val isDeposit: Boolean,
-        val allowPickSavingsWallet: Boolean = false,
-    ) : SavingsSheetState
+private val GoalDeadlineFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
+
+private enum class SavingsSheetKind {
+    CREATE_GOAL,
+    EDIT_GOAL,
+    ALLOCATE_GOAL,
+    TRANSFER_MONEY,
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -136,27 +145,99 @@ fun SavingsScreen(
         targetGoalId: String?,
         sourceGoalId: String?,
     ) -> Result<Unit>,
+    isLoading: Boolean = false,
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier,
 ) {
     val extended = PitakaThemeDefaults.colors
     val reducedMotion = rememberReducedMotionEnabled()
     val largeFont = LocalDensity.current.fontScale >= 1.35f
-    val monthLabel = currentMonth.month.getDisplayName(TextStyle.FULL, Locale.US)
-    var activeSheet by remember { mutableStateOf<SavingsSheetState?>(null) }
+    val context = LocalContext.current
+    val monthLabel = remember(currentMonth) {
+        currentMonth.month.getDisplayName(TextStyle.FULL, Locale.US)
+    }
+    var sheetKindName by rememberSaveable { mutableStateOf<String?>(null) }
+    var sheetWalletId by rememberSaveable { mutableStateOf<String?>(null) }
+    var sheetGoalId by rememberSaveable { mutableStateOf<String?>(null) }
+    var sheetIsDeposit by rememberSaveable { mutableStateOf(true) }
+    var sheetAllowPickSavingsWallet by rememberSaveable { mutableStateOf(false) }
+
+    fun closeSheet() {
+        sheetKindName = null
+        sheetWalletId = null
+        sheetGoalId = null
+        sheetAllowPickSavingsWallet = false
+    }
+
+    fun openCreateGoal(walletId: String?) {
+        sheetKindName = SavingsSheetKind.CREATE_GOAL.name
+        sheetWalletId = walletId
+        sheetGoalId = null
+    }
+
+    fun openEditGoal(walletId: String, goalId: String) {
+        sheetKindName = SavingsSheetKind.EDIT_GOAL.name
+        sheetWalletId = walletId
+        sheetGoalId = goalId
+    }
+
+    fun openAllocateGoal(walletId: String, goalId: String) {
+        sheetKindName = SavingsSheetKind.ALLOCATE_GOAL.name
+        sheetWalletId = walletId
+        sheetGoalId = goalId
+    }
+
+    fun openTransfer(walletId: String, goalId: String?, isDeposit: Boolean, allowPickSavingsWallet: Boolean = false) {
+        sheetKindName = SavingsSheetKind.TRANSFER_MONEY.name
+        sheetWalletId = walletId
+        sheetGoalId = goalId
+        sheetIsDeposit = isDeposit
+        sheetAllowPickSavingsWallet = allowPickSavingsWallet
+    }
+
+    var promptedNotificationPermission by rememberSaveable { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { /* non-blocking one-time request */ }
+
+    fun requestNotificationPermissionIfNeeded() {
+        if (
+            !promptedNotificationPermission &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            promptedNotificationPermission = true
+            runCatching {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    val screenPadding = pitakaScreenContentPadding(
+        basePadding = contentPadding,
+        topExtra = 8.dp,
+        bottomExtra = 16.dp,
+    )
 
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(
-            top = contentPadding.calculateTopPadding() + 8.dp,
-            bottom = contentPadding.calculateBottomPadding() + 16.dp,
-            start = ScreenPadding,
-            end = ScreenPadding,
-        ),
+        contentPadding = screenPadding,
     ) {
         item(key = "savings_header", contentType = "header") {
             ScreenTitle(title = "Savings")
+        }
+
+        if (isLoading) {
+            item(key = "savings_loading", contentType = "loading") {
+                PitakaLoadingState("Loading savings…")
+            }
+            return@LazyColumn
         }
 
         if (savingsOverview.walletBreakdowns.isEmpty()) {
@@ -176,170 +257,323 @@ fun SavingsScreen(
             item(key = "total_savings_hero", contentType = "hero") {
                 val flow = savingsOverview.thisMonthFlow
                 val firstWallet = savingsOverview.walletBreakdowns.first()
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp, bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                val hero = extended.alkansyaHero
+                val mintOnVault = hero.positiveAccent
+                val subtleRule = hero.onSurface.copy(alpha = 0.16f)
+                val allocRatio = if (savingsOverview.totalSavingsCentavos > 0L) {
+                    (savingsOverview.totalAllocatedCentavos.toFloat() / savingsOverview.totalSavingsCentavos.toFloat()).coerceIn(0f, 1f)
+                } else 0f
+                val allocPercent = (allocRatio * 100f).roundToInt()
+                val animatedAlloc by animateFloatAsState(
+                    targetValue = allocRatio,
+                    animationSpec = if (reducedMotion) snap() else PitakaMotion.LiquidSettleSpring,
+                    label = "savingsAllocBar",
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = hero.surface,
+                    border = BorderStroke(1.dp, hero.border),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Total savings",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Column(modifier = Modifier.fillMaxWidth().walletMaterialCraft(WalletKind.SAVINGS)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            val hasFlowBadge = flow.addedCentavos > 0L || flow.withdrawnCentavos > 0L
+                            val netFlow = flow.addedCentavos - flow.withdrawnCentavos
+                            val badgeText = when {
+                                flow.addedCentavos == 0L -> "$monthLabel: ${Money.formatPhp(-flow.withdrawnCentavos)}"
+                                flow.withdrawnCentavos == 0L -> "$monthLabel: +${Money.formatPhp(flow.addedCentavos)}"
+                                else -> "$monthLabel: ${Money.formatPhp(netFlow, showSign = true)}"
+                            }
+                            val badgeColor = if (netFlow < 0L) hero.warningAccent else mintOnVault
+
+                            if (largeFont) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "Total savings",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = hero.onSurfaceMuted,
+                                    )
+                                    if (hasFlowBadge) {
+                                        Text(
+                                            text = badgeText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = badgeColor,
+                                            modifier = Modifier
+                                                .clip(MaterialTheme.shapes.extraSmall)
+                                                .background(hero.chipSurface)
+                                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "Total savings",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = hero.onSurfaceMuted,
+                                    )
+                                    if (hasFlowBadge) {
+                                        Text(
+                                            text = badgeText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = badgeColor,
+                                            modifier = Modifier
+                                                .clip(MaterialTheme.shapes.extraSmall)
+                                                .background(hero.chipSurface)
+                                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            RollingPesoText(
+                                text = Money.formatPhp(savingsOverview.totalSavingsCentavos),
+                                style = PitakaAmountStyles.hero,
+                                color = hero.onSurface,
+                                reducedMotion = reducedMotion,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(CircleShape)
+                                    .background(hero.track)
+                                    .semantics {
+                                        progressBarRangeInfo = ProgressBarRangeInfo(allocRatio, 0f..1f)
+                                        contentDescription = "$allocPercent percent allocated to savings goals"
+                                    }
+                                    .drawBehind {
+                                        val fillWidth = size.width * animatedAlloc
+                                        if (fillWidth > 0.5f) {
+                                            val radius = CornerRadius(size.height / 2f, size.height / 2f)
+                                            drawRoundRect(
+                                                color = mintOnVault,
+                                                topLeft = Offset.Zero,
+                                                size = Size(fillWidth, size.height),
+                                                cornerRadius = radius,
+                                            )
+                                        }
+                                    },
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(subtleRule),
                         )
-                        RollingPesoText(
-                            text = Money.formatPhp(savingsOverview.totalSavingsCentavos),
-                            style = PitakaAmountStyles.hero,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            reducedMotion = reducedMotion,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+
+                        if (largeFont) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(hero.footerSurface)
+                                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                LabelValueRow(
+                                    label = "In goals",
+                                    value = Money.formatPhp(savingsOverview.totalAllocatedCentavos),
+                                    labelColor = hero.onSurfaceMuted,
+                                    valueColor = mintOnVault,
+                                )
+                                LabelValueRow(
+                                    label = "Unallocated",
+                                    value = Money.formatPhp(savingsOverview.totalUnallocatedCentavos),
+                                    labelColor = hero.onSurfaceMuted,
+                                    valueColor = hero.onSurface,
+                                )
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min)
+                                    .background(hero.footerSurface),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = "In goals",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = hero.onSurfaceMuted,
+                                    )
+                                    Text(
+                                        text = Money.formatPhp(savingsOverview.totalAllocatedCentavos),
+                                        style = PitakaAmountStyles.row,
+                                        color = mintOnVault,
+                                        maxLines = 1,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .fillMaxHeight()
+                                        .background(subtleRule),
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = "Unallocated",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = hero.onSurfaceMuted,
+                                    )
+                                    Text(
+                                        text = Money.formatPhp(savingsOverview.totalUnallocatedCentavos),
+                                        style = PitakaAmountStyles.row,
+                                        color = hero.onSurface,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
                     }
+                }
 
-                    LabelValueRow(
-                        label = "In goals",
-                        value = Money.formatPhp(savingsOverview.totalAllocatedCentavos),
-                        valueColor = extended.positive,
-                    )
-                    PitakaDivider()
-                    LabelValueRow(
-                        label = "Unallocated",
-                        value = Money.formatPhp(savingsOverview.totalUnallocatedCentavos),
-                    )
-                    if (flow.addedCentavos > 0L || flow.withdrawnCentavos > 0L) {
-                        PitakaDivider()
-                        LabelValueRow(
-                            label = monthLabel,
-                            value = "+${Money.formatPhp(flow.addedCentavos)} / -${Money.formatPhp(flow.withdrawnCentavos)}",
-                            valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            valueStyle = PitakaAmountStyles.compact,
-                        )
-                    }
+                Spacer(modifier = Modifier.height(12.dp))
 
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    if (largeFont) {
+                if (largeFont) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PrimaryButton(
                             text = "Add goal",
-                            onClick = {
-                                activeSheet = SavingsSheetState.CreateGoal(firstWallet.wallet.id)
-                            },
+                            onClick = { openCreateGoal(firstWallet.wallet.id) },
                         )
                         SecondaryButton(
                             text = "Deposit",
                             onClick = {
-                                activeSheet = SavingsSheetState.TransferMoney(
-                                    wallet = firstWallet,
-                                    goal = null,
+                                openTransfer(
+                                    walletId = firstWallet.wallet.id,
+                                    goalId = null,
                                     isDeposit = true,
                                     allowPickSavingsWallet = savingsOverview.walletBreakdowns.size > 1,
                                 )
                             },
                         )
-                    } else {
-                        Row(
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        PrimaryButton(
+                            text = "Add goal",
+                            onClick = { openCreateGoal(firstWallet.wallet.id) },
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(IntrinsicSize.Min),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            PrimaryButton(
-                                text = "Add goal",
-                                onClick = {
-                                    activeSheet = SavingsSheetState.CreateGoal(firstWallet.wallet.id)
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight(),
-                            )
-                            SecondaryButton(
-                                text = "Deposit",
-                                onClick = {
-                                    activeSheet = SavingsSheetState.TransferMoney(
-                                        wallet = firstWallet,
-                                        goal = null,
-                                        isDeposit = true,
-                                        allowPickSavingsWallet = savingsOverview.walletBreakdowns.size > 1,
-                                    )
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight(),
-                            )
-                        }
+                                .weight(1f)
+                                .fillMaxHeight(),
+                        )
+                        SecondaryButton(
+                            text = "Deposit",
+                            onClick = {
+                                openTransfer(
+                                    walletId = firstWallet.wallet.id,
+                                    goalId = null,
+                                    isDeposit = true,
+                                    allowPickSavingsWallet = savingsOverview.walletBreakdowns.size > 1,
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                        )
                     }
                 }
-                PitakaDivider()
             }
 
             savingsOverview.walletBreakdowns.forEach { breakdown ->
                 item(key = "wallet_header_${breakdown.wallet.id}", contentType = "wallet_header") {
                     Spacer(modifier = Modifier.height(16.dp))
-                    PitakaListRow(
-                        title = breakdown.wallet.name,
-                        leading = { WalletIcon(WalletKind.SAVINGS) },
-                        trailing = {
-                            Text(
-                                text = Money.formatPhp(breakdown.walletBalanceCentavos),
-                                style = PitakaAmountStyles.section,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                            )
-                        },
-                        contentPadding = PaddingValues(vertical = 6.dp),
-                    )
-                    FlowRow(
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = extended.fill,
+                        border = BorderStroke(1.dp, extended.divider),
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        TextButton(
-                            onClick = {
-                                activeSheet = SavingsSheetState.TransferMoney(
-                                    wallet = breakdown,
-                                    goal = null,
-                                    isDeposit = true,
-                                )
-                            },
-                            modifier = Modifier.heightIn(min = 48.dp),
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text("Deposit", color = MaterialTheme.colorScheme.primary)
-                        }
-                        TextButton(
-                            onClick = {
-                                activeSheet = SavingsSheetState.TransferMoney(
-                                    wallet = breakdown,
-                                    goal = null,
-                                    isDeposit = false,
-                                )
-                            },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) {
-                            Text("Withdraw", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        TextButton(
-                            onClick = {
-                                activeSheet = SavingsSheetState.CreateGoal(breakdown.wallet.id)
-                            },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) {
-                            Text("New goal", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            PitakaListRow(
+                                title = breakdown.wallet.name,
+                                leading = { WalletIcon(WalletKind.SAVINGS) },
+                                trailing = {
+                                    Text(
+                                        text = Money.formatPhp(breakdown.walletBalanceCentavos),
+                                        style = PitakaAmountStyles.section,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                contentPadding = PaddingValues(vertical = 4.dp),
+                            )
+                            LabelValueRow(
+                                label = "Unallocated savings",
+                                value = Money.formatPhp(breakdown.unallocatedCentavos),
+                                modifier = Modifier.padding(vertical = 2.dp),
+                            )
+                            PitakaDivider()
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (savingsOverview.walletBreakdowns.size > 1) {
+                                    TextButton(
+                                        onClick = { openTransfer(breakdown.wallet.id, null, isDeposit = true) },
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                    ) {
+                                        Text("Deposit", color = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                                TextButton(
+                                    onClick = { openTransfer(breakdown.wallet.id, null, isDeposit = false) },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) {
+                                    Text("Withdraw", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (savingsOverview.walletBreakdowns.size > 1) {
+                                    TextButton(
+                                        onClick = { openCreateGoal(breakdown.wallet.id) },
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                    ) {
+                                        Text("New goal", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
                         }
                     }
-                    LabelValueRow(
-                        label = "Unallocated savings",
-                        value = Money.formatPhp(breakdown.unallocatedCentavos),
-                        modifier = Modifier.padding(vertical = 8.dp),
-                    )
-                    PitakaDivider()
+                    Spacer(modifier = Modifier.height(6.dp))
                 }
 
                 if (breakdown.goals.isEmpty()) {
                     item(key = "wallet_empty_goals_${breakdown.wallet.id}", contentType = "wallet_empty") {
                         TextButton(
-                            onClick = {
-                                activeSheet = SavingsSheetState.CreateGoal(breakdown.wallet.id)
-                            },
+                            onClick = { openCreateGoal(breakdown.wallet.id) },
                             contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp),
                             modifier = Modifier.heightIn(min = 48.dp),
                         ) {
@@ -356,26 +590,10 @@ fun SavingsScreen(
                             goalProgress = goalProgress,
                             parentWalletBalanceCentavos = breakdown.walletBalanceCentavos,
                             reducedMotion = reducedMotion,
-                            onAllocate = {
-                                activeSheet = SavingsSheetState.AllocateGoal(breakdown, goalProgress)
-                            },
-                            onAddMoney = {
-                                activeSheet = SavingsSheetState.TransferMoney(
-                                    wallet = breakdown,
-                                    goal = goalProgress,
-                                    isDeposit = true,
-                                )
-                            },
-                            onWithdraw = {
-                                activeSheet = SavingsSheetState.TransferMoney(
-                                    wallet = breakdown,
-                                    goal = goalProgress,
-                                    isDeposit = false,
-                                )
-                            },
-                            onEdit = {
-                                activeSheet = SavingsSheetState.EditGoal(breakdown, goalProgress)
-                            },
+                            onAllocate = { openAllocateGoal(breakdown.wallet.id, goalProgress.goal.id) },
+                            onAddMoney = { openTransfer(breakdown.wallet.id, goalProgress.goal.id, isDeposit = true) },
+                            onWithdraw = { openTransfer(breakdown.wallet.id, goalProgress.goal.id, isDeposit = false) },
+                            onEdit = { openEditGoal(breakdown.wallet.id, goalProgress.goal.id) },
                         )
                         if (index < breakdown.goals.lastIndex) {
                             PitakaDivider()
@@ -386,9 +604,9 @@ fun SavingsScreen(
 
             if (savingsOverview.growthHistory.isNotEmpty()) {
                 item(key = "savings_growth_chart", contentType = "chart") {
-                    Spacer(modifier = Modifier.height(24.dp))
+                    Spacer(modifier = Modifier.height(20.dp))
                     PitakaDivider()
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
                     SavingsGrowthChart(
                         points = savingsOverview.growthHistory,
                         reducedMotion = reducedMotion,
@@ -398,50 +616,76 @@ fun SavingsScreen(
         }
     }
 
-    when (val sheet = activeSheet) {
-        is SavingsSheetState.CreateGoal -> {
+    val activeKind = sheetKindName?.let { runCatching { SavingsSheetKind.valueOf(it) }.getOrNull() }
+    val activeWallet = sheetWalletId?.let { id ->
+        savingsOverview.walletBreakdowns.firstOrNull { it.wallet.id == id }
+    }
+    val activeGoal = if (activeWallet != null && sheetGoalId != null) {
+        activeWallet.goals.firstOrNull { it.goal.id == sheetGoalId }
+    } else null
+
+    when (activeKind) {
+        SavingsSheetKind.CREATE_GOAL -> {
             GoalEditorSheet(
                 savingsWallets = savingsOverview.walletBreakdowns,
-                initialWalletId = sheet.preselectedWalletId,
+                initialWalletId = sheetWalletId,
                 existingGoal = null,
-                onDismiss = { activeSheet = null },
-                onCreate = onCreateGoal,
+                onDismiss = ::closeSheet,
+                onCreate = { walletId, name, targetCentavos, deadlineEpochDay ->
+                    val result = onCreateGoal(walletId, name, targetCentavos, deadlineEpochDay)
+                    if (result.isSuccess && deadlineEpochDay != null) {
+                        requestNotificationPermissionIfNeeded()
+                    }
+                    result
+                },
                 onUpdate = onUpdateGoal,
                 onDelete = onDeleteGoal,
             )
         }
 
-        is SavingsSheetState.EditGoal -> {
-            GoalEditorSheet(
-                savingsWallets = savingsOverview.walletBreakdowns,
-                initialWalletId = sheet.wallet.wallet.id,
-                existingGoal = sheet.goal,
-                onDismiss = { activeSheet = null },
-                onCreate = onCreateGoal,
-                onUpdate = onUpdateGoal,
-                onDelete = onDeleteGoal,
-            )
+        SavingsSheetKind.EDIT_GOAL -> {
+            if (activeWallet != null && activeGoal != null) {
+                GoalEditorSheet(
+                    savingsWallets = savingsOverview.walletBreakdowns,
+                    initialWalletId = activeWallet.wallet.id,
+                    existingGoal = activeGoal,
+                    onDismiss = ::closeSheet,
+                    onCreate = onCreateGoal,
+                    onUpdate = { goalId, name, targetCentavos, deadlineEpochDay ->
+                        val result = onUpdateGoal(goalId, name, targetCentavos, deadlineEpochDay)
+                        if (result.isSuccess && deadlineEpochDay != null) {
+                            requestNotificationPermissionIfNeeded()
+                        }
+                        result
+                    },
+                    onDelete = onDeleteGoal,
+                )
+            }
         }
 
-        is SavingsSheetState.AllocateGoal -> {
-            AllocateWithinSavingsSheet(
-                wallet = sheet.wallet,
-                goal = sheet.goal,
-                onDismiss = { activeSheet = null },
-                onSave = onAllocateWithinSavings,
-            )
+        SavingsSheetKind.ALLOCATE_GOAL -> {
+            if (activeWallet != null && activeGoal != null) {
+                AllocateWithinSavingsSheet(
+                    wallet = activeWallet,
+                    goal = activeGoal,
+                    onDismiss = ::closeSheet,
+                    onSave = onAllocateWithinSavings,
+                )
+            }
         }
 
-        is SavingsSheetState.TransferMoney -> {
-            SavingsTransferSheet(
-                savingsWallet = sheet.wallet,
-                allSavingsWallets = if (sheet.allowPickSavingsWallet) savingsOverview.walletBreakdowns else listOf(sheet.wallet),
-                goal = sheet.goal,
-                isDeposit = sheet.isDeposit,
-                everydayWallets = everydayWallets,
-                onDismiss = { activeSheet = null },
-                onSaveTransfer = onTransferForSavings,
-            )
+        SavingsSheetKind.TRANSFER_MONEY -> {
+            if (activeWallet != null) {
+                SavingsTransferSheet(
+                    savingsWallet = activeWallet,
+                    allSavingsWallets = if (sheetAllowPickSavingsWallet) savingsOverview.walletBreakdowns else listOf(activeWallet),
+                    goal = activeGoal,
+                    isDeposit = sheetIsDeposit,
+                    everydayWallets = everydayWallets,
+                    onDismiss = ::closeSheet,
+                    onSaveTransfer = onTransferForSavings,
+                )
+            }
         }
 
         null -> Unit
@@ -457,6 +701,11 @@ private fun SavingsGrowthChart(
     val haptics = LocalHapticFeedback.current
     val maxVal = points.maxOfOrNull { it.balanceCentavos.coerceAtLeast(0L) } ?: 0L
     var selectedIdx by remember(points.size) { mutableIntStateOf(points.lastIndex.coerceAtLeast(0)) }
+    val scrollState = rememberScrollState()
+
+    LaunchedEffect(points.size) {
+        scrollState.scrollTo(scrollState.maxValue)
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -470,13 +719,15 @@ private fun SavingsGrowthChart(
             LabelValueRow(
                 label = "$activeMonth ${activePoint.yearMonth.year}",
                 value = Money.formatPhp(activePoint.balanceCentavos),
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+                .horizontalScroll(scrollState)
+                .selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
@@ -523,19 +774,22 @@ private fun SavingsGrowthChart(
                         color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                     )
+                    val barRadiusPx = with(LocalDensity.current) { 6.dp.toPx() }
                     Box(
                         modifier = Modifier
-                            .size(width = 28.dp, height = 64.dp),
-                        contentAlignment = Alignment.BottomCenter,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .fillMaxHeight(animatedHeight)
-                                .clip(MaterialTheme.shapes.extraSmall)
-                                .background(barColor),
-                        )
-                    }
+                            .size(width = 28.dp, height = 64.dp)
+                            .drawBehind {
+                                val barHeight = size.height * animatedHeight
+                                if (barHeight > 0.5f) {
+                                    drawRoundRect(
+                                        color = barColor,
+                                        topLeft = Offset(0f, size.height - barHeight),
+                                        size = Size(size.width, barHeight),
+                                        cornerRadius = CornerRadius(barRadiusPx, barRadiusPx),
+                                    )
+                                }
+                            },
+                    )
                     Text(
                         text = monthShort,
                         style = MaterialTheme.typography.labelSmall,
@@ -562,8 +816,10 @@ private fun GoalItemRow(
     val extended = PitakaThemeDefaults.colors
     val goal = goalProgress.goal
     val target = goal.targetCentavos
-    val deadlineText = goal.deadlineEpochDay?.let { epochDay ->
-        LocalDate.ofEpochDay(epochDay).format(DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US))
+    val deadlineText = remember(goal.deadlineEpochDay) {
+        goal.deadlineEpochDay?.let { epochDay ->
+            LocalDate.ofEpochDay(epochDay).format(GoalDeadlineFormatter)
+        }
     }
 
     val hasTarget = target != null && target > 0L
@@ -584,74 +840,99 @@ private fun GoalItemRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 12.dp),
+            .padding(vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.small)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = "Edit ${goal.name}",
+                    onClick = onEdit,
+                )
+                .semantics(mergeDescendants = true) {}
+                .padding(vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = goal.name,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp),
-            )
-            Text(
-                text = Money.formatPhp(goalProgress.allocatedCentavos),
-                style = PitakaAmountStyles.row,
-                color = if (isReached) extended.positive else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-            )
-        }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AlkansyaVessel(
+                    fillFraction = fillTargetFraction,
+                    hasTarget = hasTarget,
+                    isReached = isReached,
+                    reducedMotion = reducedMotion,
+                    includeSemantics = false,
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = goal.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = Money.formatPhp(goalProgress.allocatedCentavos),
+                        style = PitakaAmountStyles.section,
+                        color = if (isReached) extended.positive else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
 
-        if (hasTarget) {
-            val rawPercent = ((goalProgress.allocatedCentavos.toDouble() / target!!.toDouble()) * 100.0).roundToInt()
-            LinearProgressIndicator(
-                progress = { animatedBar },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(7.dp),
-                color = if (isReached) extended.positive else MaterialTheme.colorScheme.primary,
-                trackColor = extended.control,
-                strokeCap = StrokeCap.Round,
-                gapSize = 0.dp,
-                drawStopIndicator = {},
-            )
-            val statusText = if (isReached) {
-                "Goal reached ($rawPercent%) · ${Money.formatPhp(goalProgress.allocatedCentavos)} of ${Money.formatPhp(target)}"
+            if (hasTarget) {
+                val rawPercent = ((goalProgress.allocatedCentavos.toDouble() / target!!.toDouble()) * 100.0).roundToInt()
+                LinearProgressIndicator(
+                    progress = { animatedBar },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(7.dp)
+                        .clearAndSetSemantics {},
+                    color = if (isReached) extended.positive else MaterialTheme.colorScheme.primary,
+                    trackColor = extended.control,
+                    strokeCap = StrokeCap.Round,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                )
+                val statusText = if (isReached) {
+                    "Goal reached ($rawPercent%) · ${Money.formatPhp(goalProgress.allocatedCentavos)} of ${Money.formatPhp(target)}"
+                } else {
+                    "${Money.formatPhp(goalProgress.allocatedCentavos)} of ${Money.formatPhp(target)} ($rawPercent%)"
+                }
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isReached) extended.positive else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (deadlineText != null) {
+                    Text(
+                        text = "Target date: $deadlineText",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             } else {
-                "${Money.formatPhp(goalProgress.allocatedCentavos)} of ${Money.formatPhp(target)} ($rawPercent%)"
-            }
-            Text(
-                text = statusText,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (isReached) extended.positive else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (deadlineText != null) {
                 Text(
-                    text = "Target date: $deadlineText",
+                    text = "No target set",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            }
-        } else {
-            Text(
-                text = "No target set",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (deadlineText != null) {
-                Text(
-                    text = "Target date: $deadlineText",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (deadlineText != null) {
+                    Text(
+                        text = "Target date: $deadlineText",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
 
@@ -688,7 +969,9 @@ private fun GoalItemRow(
 }
 
 /**
- * Minimal solid ring progress indicator for a savings goal, preserving TalkBack semantics.
+ * Sculpted fillable Alkansya coin-bank vessel with spring-animated liquid level,
+ * gentle meniscus curve, coin slot on top, and milestone ticks.
+ * Collapses smoothly under reduced motion and preserves TalkBack semantics.
  */
 @Composable
 internal fun AlkansyaVessel(
@@ -697,16 +980,13 @@ internal fun AlkansyaVessel(
     isReached: Boolean,
     reducedMotion: Boolean,
     modifier: Modifier = Modifier,
+    includeSemantics: Boolean = true,
 ) {
     val extended = PitakaThemeDefaults.colors
     val primaryColor = MaterialTheme.colorScheme.primary
     val animatedFill by animateFloatAsState(
         targetValue = fillFraction.coerceIn(0f, 1f),
-        animationSpec = if (reducedMotion) {
-            snap()
-        } else {
-            tween(durationMillis = 360, easing = PitakaMotion.EaseOutExpo)
-        },
+        animationSpec = if (reducedMotion) snap() else PitakaMotion.LiquidSettleSpring,
         label = "alkansyaFill",
     )
 
@@ -717,67 +997,146 @@ internal fun AlkansyaVessel(
         fillFraction > 0f -> "Open-ended alkansya with savings"
         else -> "Empty alkansya"
     }
-    val ringColor = if (isReached) extended.positive else primaryColor
-    val trackColor = extended.control
+    val liquidColor = if (isReached) extended.positive else primaryColor
+    val vesselBg = extended.control
+    val shellBorder = if (isReached) extended.positive else extended.alkansyaClay.copy(alpha = 0.55f)
+    val slotColor = extended.alkansyaClay
+    val vesselPath = remember { Path() }
+    val liquidPath = remember { Path() }
+    val meniscusPath = remember { Path() }
+    val checkPath = remember { Path() }
 
     Canvas(
         modifier = modifier
-            .size(44.dp)
-            .semantics { contentDescription = a11yLabel },
+            .size(width = 48.dp, height = 52.dp)
+            .then(
+                if (includeSemantics) {
+                    Modifier.semantics { contentDescription = a11yLabel }
+                } else {
+                    Modifier.clearAndSetSemantics {}
+                },
+            ),
     ) {
-        val strokePx = 4.dp.toPx()
-        val inset = strokePx / 2f
-        val arcSize = Size(size.width - strokePx, size.height - strokePx)
-        val topLeft = Offset(inset, inset)
+        val strokeW = 2.dp.toPx()
+        val capH = 5.dp.toPx()
+        val bodyTop = capH + 2.dp.toPx()
+        val bodyBottom = size.height - strokeW
+        val bodyLeft = strokeW
+        val bodyRight = size.width - strokeW
+        val bodyW = bodyRight - bodyLeft
+        val bodyH = (bodyBottom - bodyTop).coerceAtLeast(1f)
+        val bodyCorner = CornerRadius(14.dp.toPx(), 14.dp.toPx())
 
-        drawArc(
-            color = trackColor,
-            startAngle = 0f,
-            sweepAngle = 360f,
-            useCenter = false,
-            topLeft = topLeft,
-            size = arcSize,
-            style = Stroke(width = strokePx),
+        // Top brass/clay coin slot lid
+        val lidW = bodyW * 0.54f
+        val lidLeft = (size.width - lidW) * 0.5f
+        drawRoundRect(
+            color = slotColor.copy(alpha = 0.25f),
+            topLeft = Offset(lidLeft, 1.dp.toPx()),
+            size = Size(lidW, capH),
+            cornerRadius = CornerRadius(capH / 2f, capH / 2f),
+        )
+        drawLine(
+            color = slotColor,
+            start = Offset(lidLeft + lidW * 0.24f, capH * 0.55f),
+            end = Offset(lidLeft + lidW * 0.76f, capH * 0.55f),
+            strokeWidth = 1.6.dp.toPx(),
+            cap = StrokeCap.Round,
         )
 
-        val sweep = if (isReached) 360f else (animatedFill * 360f).coerceIn(0f, 360f)
-        if (sweep > 0f) {
-            drawArc(
-                color = ringColor,
-                startAngle = -90f,
-                sweepAngle = sweep,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(width = strokePx, cap = StrokeCap.Round),
+        vesselPath.rewind()
+        vesselPath.addRoundRect(
+            RoundRect(
+                rect = Rect(bodyLeft, bodyTop, bodyRight, bodyBottom),
+                cornerRadius = bodyCorner,
+            ),
+        )
+
+        // Vessel interior
+        drawPath(path = vesselPath, color = vesselBg)
+
+        // Fillable liquid with meniscus curve
+        val clampedFill = if (isReached) 1f else animatedFill.coerceIn(0f, 1f)
+        if (clampedFill > 0.01f) {
+            clipPath(vesselPath) {
+                val fillTop = bodyBottom - bodyH * clampedFill
+                val waveAmp = if (clampedFill in 0.06f..0.94f) 2.5.dp.toPx() else 0f
+                liquidPath.rewind()
+                liquidPath.moveTo(bodyLeft, bodyBottom)
+                liquidPath.lineTo(bodyLeft, fillTop)
+                liquidPath.quadraticTo(
+                    bodyLeft + bodyW * 0.25f,
+                    fillTop - waveAmp,
+                    bodyLeft + bodyW * 0.5f,
+                    fillTop,
+                )
+                liquidPath.quadraticTo(
+                    bodyLeft + bodyW * 0.75f,
+                    fillTop + waveAmp,
+                    bodyRight,
+                    fillTop,
+                )
+                liquidPath.lineTo(bodyRight, bodyBottom)
+                liquidPath.close()
+                drawPath(path = liquidPath, color = liquidColor.copy(alpha = 0.24f))
+                if (waveAmp > 0f) {
+                    meniscusPath.rewind()
+                    meniscusPath.moveTo(bodyLeft, fillTop)
+                    meniscusPath.quadraticTo(bodyLeft + bodyW * 0.25f, fillTop - waveAmp, bodyLeft + bodyW * 0.5f, fillTop)
+                    meniscusPath.quadraticTo(bodyLeft + bodyW * 0.75f, fillTop + waveAmp, bodyRight, fillTop)
+                    drawPath(
+                        path = meniscusPath,
+                        color = liquidColor,
+                        style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round),
+                    )
+                }
+            }
+        }
+
+        // Subtle bamboo measurement notches along the right wall
+        for (i in 1..3) {
+            val y = bodyBottom - bodyH * (i * 0.25f)
+            drawLine(
+                color = shellBorder.copy(alpha = 0.45f),
+                start = Offset(bodyRight - 6.dp.toPx(), y),
+                end = Offset(bodyRight - 2.dp.toPx(), y),
+                strokeWidth = 1.dp.toPx(),
+                cap = StrokeCap.Round,
             )
         }
 
+        // Vessel outer shell outline
+        drawPath(
+            path = vesselPath,
+            color = shellBorder,
+            style = Stroke(width = strokeW),
+        )
+
         if (isReached) {
-            val check = Path().apply {
-                moveTo(size.width * 0.30f, size.height * 0.52f)
-                lineTo(size.width * 0.44f, size.height * 0.66f)
-                lineTo(size.width * 0.72f, size.height * 0.36f)
-            }
+            checkPath.rewind()
+            checkPath.moveTo(bodyLeft + bodyW * 0.28f, bodyTop + bodyH * 0.54f)
+            checkPath.lineTo(bodyLeft + bodyW * 0.44f, bodyTop + bodyH * 0.69f)
+            checkPath.lineTo(bodyLeft + bodyW * 0.73f, bodyTop + bodyH * 0.36f)
             drawPath(
-                path = check,
-                color = ringColor,
-                style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                path = checkPath,
+                color = liquidColor,
+                style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
             )
         }
     }
 }
 
 
-private fun formatCompactPesos(centavos: Long): String {
-    val pesos = centavos / 100.0
+internal fun formatCompactPesos(centavos: Long): String {
+    val sign = if (centavos < 0L) "-" else ""
+    val pesos = abs(centavos) / 100.0
     return when {
-        pesos >= 1_000_000.0 -> String.format(Locale.US, "₱%.1fM", pesos / 1_000_000.0)
+        pesos >= 1_000_000.0 -> String.format(Locale.US, "%s₱%.1fM", sign, pesos / 1_000_000.0)
         pesos >= 1_000.0 -> {
             val k = pesos / 1_000.0
-            if (k % 1.0 == 0.0) String.format(Locale.US, "₱%.0fk", k)
-            else String.format(Locale.US, "₱%.1fk", k)
+            if (k % 1.0 == 0.0) String.format(Locale.US, "%s₱%.0fk", sign, k)
+            else String.format(Locale.US, "%s₱%.1fk", sign, k)
         }
-        else -> String.format(Locale.US, "₱%.0f", pesos)
+        else -> String.format(Locale.US, "%s₱%.0f", sign, pesos)
     }
 }

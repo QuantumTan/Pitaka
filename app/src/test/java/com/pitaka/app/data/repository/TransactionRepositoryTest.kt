@@ -455,6 +455,170 @@ class TransactionRepositoryTest {
         assertEquals(80_000L, breakdown.goals.single().allocatedCentavos)
     }
 
+    @Test
+    fun deleteWithUndo_andRestore_restoresExpenseTransferAndGoalAllocationsExactly() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_GCASH_ID, 200_000L)
+        database.savingsGoalDao().insert(
+            SavingsGoalEntity(
+                id = "goal_laptop",
+                walletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+                name = "New Laptop",
+                targetCentavos = 2_000_000L,
+                deadlineEpochDay = null,
+                isArchived = false,
+                sortOrder = 0,
+            ),
+        )
+
+        val expenseId = transactionRepository.recordExpense(
+            walletId = StarterDataSeeder.WALLET_GCASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 12_500L,
+            note = "Lunch",
+            occurredAtMillis = dec14Millis,
+        )
+        val transferGroupId = transactionRepository.recordTransfer(
+            fromWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+            toWalletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+            amountCentavos = 100_000L,
+            feeCentavos = 1_500L,
+            note = "Laptop deposit",
+            occurredAtMillis = dec14Millis,
+            targetGoalId = "goal_laptop",
+        )
+
+        val expenseDeleteResult = transactionRepository.deleteTransactionWithUndo(expenseId)
+        val expenseSnapshotId = requireNotNull(expenseDeleteResult.undoSnapshotId)
+        assertEquals(null, database.transactionDao().getById(expenseId))
+
+        transactionRepository.restoreDeletedEntry(expenseSnapshotId)
+        val restoredExpense = requireNotNull(database.transactionDao().getById(expenseId))
+        assertEquals(12_500L, restoredExpense.amountCentavos)
+        assertEquals("Lunch", restoredExpense.note)
+
+        val groupTxnsBefore = database.transactionDao().getByTransferGroup(transferGroupId)
+        assertEquals(3, groupTxnsBefore.size)
+        val transferDeleteResult = transactionRepository.deleteTransactionWithUndo(groupTxnsBefore.first().id)
+        val transferSnapshotId = requireNotNull(transferDeleteResult.undoSnapshotId)
+        assertEquals(0, database.transactionDao().getByTransferGroup(transferGroupId).size)
+        assertEquals(0L, savingsRepository.observeSavingsBreakdown().first().single().goals.single().allocatedCentavos)
+
+        transactionRepository.restoreDeletedEntry(transferSnapshotId)
+
+        assertEquals(3, database.transactionDao().getByTransferGroup(transferGroupId).size)
+        val restoredBreakdown = savingsRepository.observeSavingsBreakdown().first().single()
+        assertEquals(100_000L, restoredBreakdown.walletBalanceCentavos)
+        assertEquals(100_000L, restoredBreakdown.goals.single().allocatedCentavos)
+        val wallets = walletRepository.observeWalletBalances().first().associateBy { it.wallet.id }
+        assertEquals(86_000L, wallets.getValue(StarterDataSeeder.WALLET_GCASH_ID).balanceCentavos)
+        assertEquals(14_000L, transactionRepository.observeMonthlySummary(dec2026).first().expenseCentavos)
+    }
+
+    @Test
+    fun updateTransferGroup_syncsGoalDepositAllocation() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_GCASH_ID, 300_000L)
+        database.savingsGoalDao().insert(
+            SavingsGoalEntity(
+                id = "goal_laptop",
+                walletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+                name = "New Laptop",
+                targetCentavos = 2_000_000L,
+                deadlineEpochDay = null,
+                isArchived = false,
+                sortOrder = 0,
+            ),
+        )
+
+        val groupId = transactionRepository.recordTransfer(
+            fromWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+            toWalletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+            amountCentavos = 100_000L,
+            feeCentavos = 0L,
+            note = "Initial deposit",
+            occurredAtMillis = dec14Millis,
+            targetGoalId = "goal_laptop",
+        )
+
+        val editedMillis = utcMillis(2026, 12, 15)
+        transactionRepository.updateTransferGroup(
+            transferGroupId = groupId,
+            amountCentavos = 150_000L,
+            feeCentavos = 0L,
+            note = "Adjusted deposit",
+            occurredAtMillis = editedMillis,
+        )
+
+        val breakdown = savingsRepository.observeSavingsBreakdown().first().single()
+        assertEquals(150_000L, breakdown.walletBalanceCentavos)
+        assertEquals(150_000L, breakdown.goals.single().allocatedCentavos)
+        assertEquals(0L, breakdown.unallocatedCentavos)
+        val alloc = database.savingsGoalDao().getAllocationsByTransferGroup(groupId).single()
+        assertEquals("Adjusted deposit", alloc.note)
+        assertEquals(editedMillis, alloc.occurredAtMillis)
+    }
+
+    @Test
+    fun updateTransferGroup_syncsGoalWithdrawalAllocation() = runTest {
+        seedSavingsWithAllocatedGoal(openingCentavos = 200_000L, allocatedCentavos = 150_000L)
+
+        val groupId = transactionRepository.recordTransfer(
+            fromWalletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+            toWalletId = StarterDataSeeder.WALLET_CASH_ID,
+            amountCentavos = 50_000L,
+            feeCentavos = 0L,
+            note = "Withdraw from goal",
+            occurredAtMillis = dec14Millis,
+            sourceGoalId = "goal_laptop",
+        )
+
+        transactionRepository.updateTransferGroup(
+            transferGroupId = groupId,
+            amountCentavos = 80_000L,
+            feeCentavos = 0L,
+            note = "Increased withdrawal",
+            occurredAtMillis = dec14Millis,
+        )
+
+        val breakdown = savingsRepository.observeSavingsBreakdown().first().single()
+        assertEquals(120_000L, breakdown.walletBalanceCentavos)
+        assertEquals(70_000L, breakdown.goals.single().allocatedCentavos)
+        assertEquals(50_000L, breakdown.unallocatedCentavos)
+    }
+
+    @Test
+    fun updateTransferGroup_rejectsNegativeGoalBalanceOrOverAllocation_withoutCorruptingData() = runTest {
+        seedSavingsWithAllocatedGoal(openingCentavos = 100_000L, allocatedCentavos = 80_000L)
+
+        val withdrawGroupId = transactionRepository.recordTransfer(
+            fromWalletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+            toWalletId = StarterDataSeeder.WALLET_CASH_ID,
+            amountCentavos = 20_000L,
+            feeCentavos = 0L,
+            note = "Small withdraw",
+            occurredAtMillis = dec14Millis,
+            sourceGoalId = "goal_laptop",
+        )
+
+        // Increasing withdrawal to 90_000 exceeds the goal's 80_000 total allocated -> negative goal balance.
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                transactionRepository.updateTransferGroup(
+                    transferGroupId = withdrawGroupId,
+                    amountCentavos = 90_000L,
+                    feeCentavos = 0L,
+                    note = "Too big",
+                    occurredAtMillis = dec14Millis,
+                )
+            }
+        }
+
+        val breakdownAfter = savingsRepository.observeSavingsBreakdown().first().single()
+        assertEquals(80_000L, breakdownAfter.walletBalanceCentavos)
+        assertEquals(60_000L, breakdownAfter.goals.single().allocatedCentavos)
+    }
+
     private suspend fun seedSavingsWithAllocatedGoal(
         openingCentavos: Long,
         allocatedCentavos: Long,

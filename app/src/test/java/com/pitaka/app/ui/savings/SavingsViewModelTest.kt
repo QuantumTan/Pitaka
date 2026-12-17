@@ -11,11 +11,22 @@ import com.pitaka.app.data.repository.TransactionRepository
 import com.pitaka.app.data.repository.WalletRepository
 import com.pitaka.app.domain.model.GoalAllocationDirection
 import com.pitaka.app.domain.usecase.ObserveSavingsOverviewUseCase
+import com.pitaka.app.ui.app.FeedbackEvent
 import com.pitaka.app.ui.app.UiFeedbackBus
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -26,6 +37,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneOffset
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class SavingsViewModelTest {
@@ -34,6 +46,7 @@ class SavingsViewModelTest {
     private lateinit var walletRepository: WalletRepository
     private lateinit var savingsRepository: SavingsRepository
     private lateinit var observeSavingsOverview: ObserveSavingsOverviewUseCase
+    private lateinit var feedbackBus: UiFeedbackBus
     private lateinit var viewModel: SavingsViewModel
 
     private val dec2026 = YearMonth.of(2026, 12)
@@ -44,6 +57,7 @@ class SavingsViewModelTest {
 
     @Before
     fun setUp() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
         val context = ApplicationProvider.getApplicationContext<Context>()
         database = Room.inMemoryDatabaseBuilder(context, PitakaDatabase::class.java)
             .allowMainThreadQueries()
@@ -55,12 +69,13 @@ class SavingsViewModelTest {
             savingsRepository = savingsRepository,
             transactionRepository = transactionRepository,
         )
+        feedbackBus = UiFeedbackBus()
         viewModel = SavingsViewModel(
             observeSavingsOverview = observeSavingsOverview,
             savingsRepository = savingsRepository,
             walletRepository = walletRepository,
             transactionRepository = transactionRepository,
-            feedbackBus = UiFeedbackBus(),
+            feedbackBus = feedbackBus,
             currentMonth = dec2026,
             zoneId = ZoneOffset.UTC,
         )
@@ -69,6 +84,7 @@ class SavingsViewModelTest {
     @After
     fun tearDown() {
         database.close()
+        Dispatchers.resetMain()
     }
 
     @Test
@@ -115,5 +131,106 @@ class SavingsViewModelTest {
         assertEquals(600_000L, savingsOverview.totalUnallocatedCentavos)
         assertEquals(0L, savingsOverview.totalAllocatedCentavos)
         assertTrue(savingsOverview.walletBreakdowns.single().goals.isEmpty())
+    }
+
+    @Test
+    fun withdrawUnallocatedSavings_emitsWithdrawalMessageAndNegativeReceiptSlip() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_SAVINGS_ID, 200_000L)
+
+        val eventDeferred = async(start = CoroutineStart.UNDISPATCHED) {
+            feedbackBus.events.first()
+        }
+
+        assertTrue(
+            viewModel.transferForSavingsGoal(
+                fromWalletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+                toWalletId = StarterDataSeeder.WALLET_CASH_ID,
+                amountCentavos = 50_000L,
+                feeCentavos = 0L,
+                note = "Emergency cash",
+                targetGoalId = null,
+                sourceGoalId = null,
+                occurredAtMillis = dec14Millis,
+            ).isSuccess,
+        )
+
+        val event = eventDeferred.await() as FeedbackEvent.ShowMessage
+        assertTrue(event.message.startsWith("Withdrew "))
+        val slip = event.receiptSlip
+        assertNotNull(slip)
+        assertEquals("Savings withdrawal", slip!!.title)
+        assertFalse(slip.isPositive)
+    }
+
+    @Test
+    fun depositToUnallocatedSavings_emitsDepositMessageAndPositiveReceiptSlip() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_GCASH_ID, 200_000L)
+
+        val eventDeferred = async(start = CoroutineStart.UNDISPATCHED) {
+            feedbackBus.events.first()
+        }
+
+        assertTrue(
+            viewModel.transferForSavingsGoal(
+                fromWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+                toWalletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+                amountCentavos = 50_000L,
+                feeCentavos = 0L,
+                note = "Monthly ipon",
+                targetGoalId = null,
+                sourceGoalId = null,
+                occurredAtMillis = dec14Millis,
+            ).isSuccess,
+        )
+
+        val event = eventDeferred.await() as FeedbackEvent.ShowMessage
+        assertTrue(event.message.startsWith("Added "))
+        val slip = event.receiptSlip
+        assertNotNull(slip)
+        assertEquals("Savings deposit", slip!!.title)
+        assertTrue(slip.isPositive)
+    }
+
+    @Test
+    fun refreshMonth_acrossMonthBoundary_updatesCurrentMonthAndMonthlyFlow() = runBlocking {
+        StarterDataSeeder.seedIfNeeded(database)
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_GCASH_ID, 500_000L)
+
+        viewModel.transferForSavingsGoal(
+            fromWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+            toWalletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+            amountCentavos = 100_000L,
+            feeCentavos = 0L,
+            note = "Dec ipon",
+            occurredAtMillis = dec14Millis,
+        )
+        val jan5Millis = LocalDate.of(2027, 1, 5)
+            .atStartOfDay(ZoneOffset.UTC)
+            .toInstant()
+            .toEpochMilli()
+        viewModel.transferForSavingsGoal(
+            fromWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+            toWalletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+            amountCentavos = 35_000L,
+            feeCentavos = 0L,
+            note = "Jan ipon",
+            occurredAtMillis = jan5Millis,
+        )
+
+        val decState = viewModel.uiState.first {
+            it.currentMonth == dec2026 && it.savingsOverview.thisMonthFlow.addedCentavos == 100_000L
+        }
+        assertEquals(100_000L, decState.savingsOverview.thisMonthFlow.addedCentavos)
+
+        val jan2027 = YearMonth.of(2027, 1)
+        viewModel.refreshMonth(jan2027)
+
+        val janState = viewModel.uiState.first {
+            it.currentMonth == jan2027 && it.savingsOverview.thisMonthFlow.addedCentavos == 35_000L
+        }
+        assertEquals(jan2027, janState.currentMonth)
+        assertEquals(35_000L, janState.savingsOverview.thisMonthFlow.addedCentavos)
     }
 }

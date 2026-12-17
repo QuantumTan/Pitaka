@@ -5,6 +5,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.pitaka.app.domain.model.BillRecurrence
+import com.pitaka.app.domain.model.PlannedFlowDirection
 
 @Entity(
     tableName = "bill_rules",
@@ -38,4 +39,5 @@ data class BillRuleEntity(
     val secondDayOfMonth: Int?,
     val remindDaysBefore: Int = 2,
     val isActive: Boolean = true,
+    val direction: PlannedFlowDirection = PlannedFlowDirection.EXPENSE,
 )

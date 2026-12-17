@@ -11,6 +11,7 @@ data class BillRule(
     val secondDayOfMonth: Int?,
     val remindDaysBefore: Int = 2,
     val isActive: Boolean = true,
+    val direction: PlannedFlowDirection = PlannedFlowDirection.EXPENSE,
 )
 
 data class BillOccurrence(
@@ -87,4 +88,5 @@ data class UpcomingDueItem(
     val amountCentavos: Long,
     val dueEpochDay: Long,
     val isBill: Boolean,
+    val isIncome: Boolean = false,
 )

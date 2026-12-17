@@ -29,6 +29,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneOffset
 
@@ -38,6 +39,7 @@ import java.time.ZoneOffset
 class HistoryViewModelTest {
 
     private lateinit var database: PitakaDatabase
+    private lateinit var transactionRepository: TransactionRepository
     private lateinit var viewModelStore: ViewModelStore
     private lateinit var viewModel: HistoryViewModel
 
@@ -51,7 +53,7 @@ class HistoryViewModelTest {
             .allowMainThreadQueries()
             .build()
         StarterDataSeeder.seedIfNeeded(database)
-        val transactionRepository = TransactionRepository(database)
+        transactionRepository = TransactionRepository(database)
         viewModelStore = ViewModelStore()
         viewModel = ViewModelProvider(
             viewModelStore,
@@ -106,5 +108,47 @@ class HistoryViewModelTest {
         assertEquals(HistoryTypeFilter.ALL, cleared.filter.type)
         assertNull(cleared.filter.walletId)
         assertNull(cleared.filter.categoryId)
+    }
+
+    @Test
+    fun searchAllMonths_returnsMatchingTransactionsAcrossMultipleMonths() = runBlocking {
+        val novMillis = LocalDate.of(2026, 11, 10).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val decMillis = LocalDate.of(2026, 12, 12).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+
+        transactionRepository.recordExpense(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 15_000L,
+            note = "Jollibee Nov",
+            occurredAtMillis = novMillis,
+        )
+        transactionRepository.recordExpense(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 18_000L,
+            note = "Jollibee Dec",
+            occurredAtMillis = decMillis,
+        )
+
+        viewModel.setQuery("Jollibee")
+        val singleMonth = viewModel.uiState.first { it.filter.query == "Jollibee" && it.entries.size == 1 }
+        assertEquals(1, singleMonth.entries.size)
+
+        viewModel.setSearchAllMonths(true)
+        val allMonths = viewModel.uiState.first { it.filter.searchAllMonths && it.entries.size == 2 }
+        assertEquals(2, allMonths.entries.size)
+    }
+
+    @Test
+    fun selectMonthAndCategory_setsBothMonthAndCategoryFilter() = runBlocking {
+        val nov2026 = YearMonth.of(2026, 11)
+        viewModel.selectMonthAndCategory(nov2026, StarterDataSeeder.CAT_EXPENSE_FARE_ID)
+
+        val state = viewModel.uiState.first {
+            it.selectedMonth == nov2026 && it.filter.categoryId == StarterDataSeeder.CAT_EXPENSE_FARE_ID
+        }
+        assertEquals(nov2026, state.selectedMonth)
+        assertEquals(StarterDataSeeder.CAT_EXPENSE_FARE_ID, state.filter.categoryId)
+        assertEquals(false, state.filter.searchAllMonths)
     }
 }

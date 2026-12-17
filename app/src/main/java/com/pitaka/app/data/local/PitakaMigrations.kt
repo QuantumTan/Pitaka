@@ -1,6 +1,7 @@
 package com.pitaka.app.data.local
 
 import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
  * Registry of explicit Room schema migrations.
@@ -9,5 +10,145 @@ import androidx.room.migration.Migration
  * relying on destructive migration so user financial records are never lost.
  */
 object PitakaMigrations {
-    val ALL: Array<Migration> = emptyArray()
+    val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `sync_outbox` (
+                    `tableName` TEXT NOT NULL,
+                    `recordId` TEXT NOT NULL,
+                    `operation` TEXT NOT NULL,
+                    `updatedAtMillis` INTEGER NOT NULL,
+                    PRIMARY KEY(`tableName`, `recordId`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `sync_state` (
+                    `collectionName` TEXT NOT NULL,
+                    `lastPulledAtMillis` INTEGER NOT NULL,
+                    PRIMARY KEY(`collectionName`)
+                )
+                """.trimIndent(),
+            )
+        }
+    }
+
+    val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("DROP TABLE IF EXISTS `sync_outbox`")
+            db.execSQL("DROP TABLE IF EXISTS `sync_state`")
+        }
+    }
+
+    val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `entry_templates` (
+                    `id` TEXT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `direction` TEXT NOT NULL,
+                    `amountCentavos` INTEGER NOT NULL,
+                    `walletId` TEXT,
+                    `categoryId` TEXT NOT NULL,
+                    `note` TEXT NOT NULL,
+                    `sortOrder` INTEGER NOT NULL,
+                    `useCount` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`),
+                    FOREIGN KEY(`walletId`) REFERENCES `wallets`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL,
+                    FOREIGN KEY(`categoryId`) REFERENCES `categories`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_entry_templates_walletId` ON `entry_templates` (`walletId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_entry_templates_categoryId` ON `entry_templates` (`categoryId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_entry_templates_direction` ON `entry_templates` (`direction`)")
+        }
+    }
+
+    val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `category_budgets` (
+                    `categoryId` TEXT NOT NULL,
+                    `monthlyLimitCentavos` INTEGER NOT NULL,
+                    `updatedAtMillis` INTEGER NOT NULL,
+                    PRIMARY KEY(`categoryId`),
+                    FOREIGN KEY(`categoryId`) REFERENCES `categories`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "ALTER TABLE `bill_rules` ADD COLUMN `direction` TEXT NOT NULL DEFAULT 'EXPENSE'",
+            )
+        }
+    }
+
+    val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `transactions` ADD COLUMN `receiptFileName` TEXT DEFAULT NULL")
+        }
+    }
+
+    val MIGRATION_6_7: Migration = object : Migration(6, 7) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `routine_rules` (
+                    `id` TEXT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `direction` TEXT NOT NULL,
+                    `defaultAmountCentavos` INTEGER NOT NULL,
+                    `categoryId` TEXT NOT NULL,
+                    `defaultWalletId` TEXT,
+                    `note` TEXT NOT NULL,
+                    `daysOfWeekMask` INTEGER NOT NULL,
+                    `triggerMinuteOfDay` INTEGER NOT NULL,
+                    `isActive` INTEGER NOT NULL,
+                    `startEpochDay` INTEGER NOT NULL,
+                    `createdAtMillis` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`),
+                    FOREIGN KEY(`categoryId`) REFERENCES `categories`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT,
+                    FOREIGN KEY(`defaultWalletId`) REFERENCES `wallets`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_routine_rules_categoryId` ON `routine_rules` (`categoryId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_routine_rules_defaultWalletId` ON `routine_rules` (`defaultWalletId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_routine_rules_isActive` ON `routine_rules` (`isActive`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `routine_occurrences` (
+                    `id` TEXT NOT NULL,
+                    `routineRuleId` TEXT NOT NULL,
+                    `scheduledEpochDay` INTEGER NOT NULL,
+                    `triggerMinuteOfDay` INTEGER NOT NULL,
+                    `expectedAmountCentavos` INTEGER NOT NULL,
+                    `status` TEXT NOT NULL,
+                    `confirmedAmountCentavos` INTEGER,
+                    `confirmedAtMillis` INTEGER,
+                    `transactionId` TEXT,
+                    PRIMARY KEY(`id`),
+                    FOREIGN KEY(`routineRuleId`) REFERENCES `routine_rules`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_routine_occurrences_routineRuleId_scheduledEpochDay` ON `routine_occurrences` (`routineRuleId`, `scheduledEpochDay`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_routine_occurrences_status_scheduledEpochDay` ON `routine_occurrences` (`status`, `scheduledEpochDay`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_routine_occurrences_transactionId` ON `routine_occurrences` (`transactionId`)")
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(
+        MIGRATION_1_2,
+        MIGRATION_2_3,
+        MIGRATION_3_4,
+        MIGRATION_4_5,
+        MIGRATION_5_6,
+        MIGRATION_6_7,
+    )
 }

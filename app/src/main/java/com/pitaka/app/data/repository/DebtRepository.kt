@@ -46,6 +46,20 @@ class DebtRepository(
             rows.map { it.toDomain() }
         }
 
+    suspend fun getDueForReminder(
+        todayEpochDay: Long,
+        remindDaysBefore: Int = 2,
+    ): List<DebtWithBalance> {
+        val maxEpochDay = todayEpochDay + remindDaysBefore.coerceAtLeast(0)
+        return debtDao.getOpenDebtsWithBalancesDueBy(maxEpochDay).map { row ->
+            DebtWithBalance(
+                debt = row.debt.toDomain(),
+                personName = row.personName,
+                paidCentavos = row.paidCentavos,
+            )
+        }
+    }
+
     suspend fun recordDebt(
         personName: String,
         direction: DebtDirection,
@@ -67,11 +81,14 @@ class DebtRepository(
         val debtId = newId()
         database.withTransaction {
             val normalizedName = cleanedName.lowercase(Locale.US)
-            val person = debtDao.getPersonByNormalizedName(normalizedName) ?: PersonEntity(
+            val existingPerson = debtDao.getPersonByNormalizedName(normalizedName)
+            val person = existingPerson ?: PersonEntity(
                 id = newId(),
                 name = cleanedName,
                 normalizedName = normalizedName,
-            ).also { debtDao.insertPerson(it) }
+            ).also {
+                debtDao.insertPerson(it)
+            }
 
             val originTxnId = if (updateWalletBalance && walletId != null) {
                 val txnId = newId()
@@ -149,9 +166,10 @@ class DebtRepository(
                 DebtDirection.I_OWE -> TransactionType.DEBT_REPAYMENT_OUT
                 DebtDirection.OWED_TO_ME -> TransactionType.DEBT_REPAYMENT_IN
             }
+            val repaymentTxnId = newId()
             transactionDao.insert(
                 TransactionEntity(
-                    id = newId(),
+                    id = repaymentTxnId,
                     type = txnType,
                     amountCentavos = amountCentavos,
                     walletId = walletId,
@@ -175,7 +193,9 @@ class DebtRepository(
 
     suspend fun deleteDebtPayment(paymentId: String) {
         database.withTransaction {
-            val affectedWallets = transactionDao.getByDebtPaymentId(paymentId)
+            val payment = debtDao.getPaymentById(paymentId)
+            val linkedTxns = transactionDao.getByDebtPaymentId(paymentId)
+            val affectedWallets = linkedTxns
                 .map { it.walletId }
                 .distinct()
             deleteDebtPaymentInTransaction(debtDao, paymentId)
@@ -191,18 +211,22 @@ class DebtRepository(
     }
 
     suspend fun deleteDebt(debtId: String) {
+        var deleted = false
         database.withTransaction {
             val debt = debtDao.getDebtById(debtId) ?: return@withTransaction
             val payments = debtDao.getPaymentsForDebt(debtId)
             val paymentIds = payments.map { it.id }
+            val repaymentTxns = if (paymentIds.isNotEmpty()) {
+                transactionDao.getByDebtPaymentIds(paymentIds)
+            } else {
+                emptyList()
+            }
 
             val affectedWallets = buildList {
                 debt.originTransactionId?.let { originId ->
                     transactionDao.getById(originId)?.walletId?.let { add(it) }
                 }
-                if (paymentIds.isNotEmpty()) {
-                    transactionDao.getByDebtPaymentIds(paymentIds).forEach { add(it.walletId) }
-                }
+                repaymentTxns.forEach { add(it.walletId) }
             }.distinct()
 
             // Deleting debt cascades to debt_payments -> linked repayment transactions.
@@ -211,6 +235,10 @@ class DebtRepository(
             debt.originTransactionId?.let { transactionDao.deleteById(it) }
 
             affectedWallets.forEach { savingsGuard.assertWithinBalance(it) }
+
+            deleted = true
+        }
+        if (deleted) {
         }
     }
 

@@ -5,6 +5,7 @@ import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Upsert
 import com.pitaka.app.data.local.entity.SavingsGoalAllocationEntity
 import com.pitaka.app.data.local.entity.SavingsGoalEntity
 import kotlinx.coroutines.flow.Flow
@@ -27,6 +28,21 @@ interface SavingsGoalDao {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertAllocations(allocations: List<SavingsGoalAllocationEntity>)
+
+    @Upsert
+    suspend fun upsertGoal(goal: SavingsGoalEntity)
+
+    @Upsert
+    suspend fun upsertAllocation(allocation: SavingsGoalAllocationEntity)
+
+    @Query("SELECT * FROM savings_goal_allocations WHERE id = :id")
+    suspend fun getAllocationById(id: String): SavingsGoalAllocationEntity?
+
+    @Query("SELECT id FROM savings_goal_allocations WHERE goalId = :goalId")
+    suspend fun getAllocationIdsForGoal(goalId: String): List<String>
+
+    @Query("DELETE FROM savings_goal_allocations WHERE id = :id")
+    suspend fun deleteAllocationById(id: String)
 
     @Query("SELECT * FROM savings_goals ORDER BY sortOrder ASC, name ASC")
     suspend fun getAllGoals(): List<SavingsGoalEntity>
@@ -66,6 +82,25 @@ interface SavingsGoalDao {
     @Query("SELECT * FROM savings_goal_allocations WHERE goalId = :goalId ORDER BY occurredAtMillis DESC")
     fun observeAllocationsForGoal(goalId: String): Flow<List<SavingsGoalAllocationEntity>>
 
+    @Query("SELECT * FROM savings_goal_allocations WHERE linkedTransferGroupId = :transferGroupId")
+    suspend fun getAllocationsByTransferGroup(transferGroupId: String): List<SavingsGoalAllocationEntity>
+
+    @Query(
+        """
+        UPDATE savings_goal_allocations
+        SET amountCentavos = :amountCentavos,
+            note = :note,
+            occurredAtMillis = :occurredAtMillis
+        WHERE linkedTransferGroupId = :transferGroupId
+        """,
+    )
+    suspend fun updateAllocationsByTransferGroup(
+        transferGroupId: String,
+        amountCentavos: Long,
+        note: String,
+        occurredAtMillis: Long,
+    )
+
     @Query("DELETE FROM savings_goal_allocations WHERE linkedTransferGroupId = :transferGroupId")
     suspend fun deleteAllocationsByTransferGroup(transferGroupId: String)
 
@@ -87,6 +122,27 @@ interface SavingsGoalDao {
         """,
     )
     fun observeActiveGoalsWithBalance(): Flow<List<SavingsGoalBalanceRow>>
+
+    @Query(
+        """
+        SELECT g.*,
+            COALESCE(SUM(
+                CASE
+                    WHEN a.direction = 'ALLOCATE' THEN a.amountCentavos
+                    WHEN a.direction = 'RELEASE' THEN -a.amountCentavos
+                    ELSE 0
+                END
+            ), 0) AS allocatedCentavos
+        FROM savings_goals g
+        LEFT JOIN savings_goal_allocations a ON a.goalId = g.id
+        WHERE g.isArchived = 0
+          AND g.deadlineEpochDay IS NOT NULL
+          AND g.deadlineEpochDay <= :maxEpochDay
+        GROUP BY g.id
+        ORDER BY g.deadlineEpochDay ASC, g.sortOrder ASC
+        """,
+    )
+    suspend fun getActiveGoalsWithDeadlineBy(maxEpochDay: Long): List<SavingsGoalBalanceRow>
 
     @Query(
         """

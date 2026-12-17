@@ -12,6 +12,8 @@ import com.pitaka.app.data.repository.DebtRepository
 import com.pitaka.app.data.repository.SettingsRepository
 import com.pitaka.app.data.repository.TransactionRepository
 import com.pitaka.app.data.repository.WalletRepository
+import com.pitaka.app.domain.model.CategoryDirection
+import com.pitaka.app.domain.model.DebtDirection
 import com.pitaka.app.domain.usecase.ObserveHomeOverviewUseCase
 import com.pitaka.app.domain.usecase.PerformUndoUseCase
 import com.pitaka.app.ui.app.AppViewModel
@@ -38,6 +40,7 @@ class QuickAddViewModelTest {
     private lateinit var database: PitakaDatabase
     private lateinit var walletRepository: WalletRepository
     private lateinit var transactionRepository: TransactionRepository
+    private lateinit var debtRepository: DebtRepository
     private lateinit var settingsRepository: SettingsRepository
     private lateinit var observeHomeOverview: ObserveHomeOverviewUseCase
     private lateinit var feedbackBus: UiFeedbackBus
@@ -59,12 +62,13 @@ class QuickAddViewModelTest {
             .build()
         walletRepository = WalletRepository(database)
         transactionRepository = TransactionRepository(database)
+        debtRepository = DebtRepository(database)
         settingsRepository = SettingsRepository(PitakaPreferences(context))
         observeHomeOverview = ObserveHomeOverviewUseCase(
             walletRepository = walletRepository,
             transactionRepository = transactionRepository,
             billRepository = BillRepository(database),
-            debtRepository = DebtRepository(database),
+            debtRepository = debtRepository,
             settingsRepository = settingsRepository,
         )
         feedbackBus = UiFeedbackBus()
@@ -78,6 +82,7 @@ class QuickAddViewModelTest {
             transactionRepository = transactionRepository,
             settingsRepository = settingsRepository,
             feedbackBus = feedbackBus,
+            debtRepository = debtRepository,
         )
     }
 
@@ -132,5 +137,46 @@ class QuickAddViewModelTest {
         appViewModel.performUndo(event.undoAction!!)
         assertEquals(0L, transactionRepository.observeMonthlySummary(dec2026, ZoneOffset.UTC).first().expenseCentavos)
         assertEquals(200_000L, observeHomeOverview.observeLedgerOverview(dec2026, ZoneOffset.UTC).first().totalMoneyCentavos)
+    }
+
+    @Test
+    fun saveExpenseWithKkbSplit_recordsExpenseAndOwedToMeDebtWithoutDoubleDebitingWallet() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_GCASH_ID, 100_000L)
+
+        val result = quickAddViewModel.saveExpenseWithKkbSplit(
+            walletId = StarterDataSeeder.WALLET_GCASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 60_000L,
+            note = "Samgyup",
+            occurredAtMillis = dec14Millis,
+            splitPersonName = "Marco",
+            splitShareCentavos = 30_000L,
+        )
+        assertTrue(result.isSuccess)
+
+        // Wallet debited ONCE for the full ₱600 paid at the counter (1000 - 600 = 400)
+        val gcashBalance = walletRepository.observeWalletBalances().first()
+            .first { it.wallet.id == StarterDataSeeder.WALLET_GCASH_ID }.balanceCentavos
+        assertEquals(40_000L, gcashBalance)
+
+        // OWED_TO_ME debt recorded for Marco's ₱300 share
+        val debts = debtRepository.observeDebtsWithBalances().first()
+        assertEquals(1, debts.size)
+        assertEquals("Marco", debts.single().personName)
+        assertEquals(DebtDirection.OWED_TO_ME, debts.single().debt.direction)
+        assertEquals(30_000L, debts.single().remainingCentavos)
+    }
+
+    @Test
+    fun createCategory_fromQuickAddPersistsCustomCategory() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+
+        val res = quickAddViewModel.createCategory("Grab", CategoryDirection.EXPENSE, "fare")
+        assertTrue(res.isSuccess)
+        val createdId = res.getOrThrow()
+        val created = walletRepository.observeCategories(CategoryDirection.EXPENSE).first()
+            .first { it.id == createdId }
+        assertEquals("Grab", created.name)
     }
 }

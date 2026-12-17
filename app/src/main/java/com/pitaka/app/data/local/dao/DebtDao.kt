@@ -5,6 +5,7 @@ import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Upsert
 import com.pitaka.app.data.local.entity.DebtEntity
 import com.pitaka.app.data.local.entity.DebtPaymentEntity
 import com.pitaka.app.data.local.entity.PersonEntity
@@ -24,6 +25,27 @@ interface DebtDao {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertPeople(people: List<PersonEntity>)
+
+    @Upsert
+    suspend fun upsertPerson(person: PersonEntity)
+
+    @Upsert
+    suspend fun upsertDebt(debt: DebtEntity)
+
+    @Upsert
+    suspend fun upsertPayment(payment: DebtPaymentEntity)
+
+    @Query("SELECT * FROM people WHERE id = :id")
+    suspend fun getPersonById(id: String): PersonEntity?
+
+    @Query("DELETE FROM people WHERE id = :id")
+    suspend fun deletePersonById(id: String)
+
+    @Query("UPDATE debts SET personId = :newPersonId WHERE personId = :oldPersonId")
+    suspend fun remapDebtPersonId(oldPersonId: String, newPersonId: String)
+
+    @Query("SELECT id FROM debts WHERE personId = :personId")
+    suspend fun getDebtIdsByPersonId(personId: String): List<String>
 
     @Query("SELECT * FROM people ORDER BY name ASC")
     fun observeAllPeople(): Flow<List<PersonEntity>>
@@ -51,6 +73,12 @@ interface DebtDao {
 
     @Query("UPDATE debts SET dueEpochDay = :dueEpochDay WHERE id = :debtId")
     suspend fun updateDebtDueDate(debtId: String, dueEpochDay: Long?)
+
+    @Query("SELECT id FROM debts WHERE originTransactionId = :transactionId")
+    suspend fun getDebtIdsByOriginTransactionId(transactionId: String): List<String>
+
+    @Query("UPDATE debts SET originTransactionId = :originTransactionId WHERE id = :debtId")
+    suspend fun updateOriginTransactionId(debtId: String, originTransactionId: String?)
 
     @Query("DELETE FROM debts WHERE id = :debtId")
     suspend fun deleteDebtById(debtId: String)
@@ -101,4 +129,22 @@ interface DebtDao {
         """,
     )
     fun observeDebtsWithBalances(): Flow<List<DebtWithBalanceRow>>
+
+    @Query(
+        """
+        SELECT d.*,
+            p.name AS personName,
+            COALESCE(SUM(dp.amountCentavos), 0) AS paidCentavos
+        FROM debts d
+        INNER JOIN people p ON p.id = d.personId
+        LEFT JOIN debt_payments dp ON dp.debtId = d.id
+        WHERE d.status = 'OPEN'
+          AND d.dueEpochDay IS NOT NULL
+          AND d.dueEpochDay <= :maxEpochDay
+        GROUP BY d.id
+        HAVING (d.principalCentavos - COALESCE(SUM(dp.amountCentavos), 0)) > 0
+        ORDER BY d.dueEpochDay ASC, d.createdAtMillis ASC
+        """,
+    )
+    suspend fun getOpenDebtsWithBalancesDueBy(maxEpochDay: Long): List<DebtWithBalanceRow>
 }

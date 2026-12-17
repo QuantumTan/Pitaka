@@ -5,6 +5,7 @@ import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Upsert
 import com.pitaka.app.data.local.entity.BillOccurrenceEntity
 import com.pitaka.app.data.local.entity.BillRuleEntity
 import com.pitaka.app.domain.model.BillOccurrenceStatus
@@ -30,6 +31,18 @@ interface BillDao {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertOccurrences(occurrences: List<BillOccurrenceEntity>)
+
+    @Upsert
+    suspend fun upsertRule(rule: BillRuleEntity)
+
+    @Upsert
+    suspend fun upsertOccurrence(occurrence: BillOccurrenceEntity)
+
+    @Query("SELECT id FROM bill_occurrences WHERE billRuleId = :ruleId")
+    suspend fun getOccurrenceIdsForRule(ruleId: String): List<String>
+
+    @Query("SELECT id FROM bill_occurrences WHERE billRuleId = :ruleId AND status = 'UNPAID'")
+    suspend fun getUnpaidOccurrenceIdsForRule(ruleId: String): List<String>
 
     @Query("SELECT * FROM bill_rules ORDER BY title ASC")
     suspend fun getAllRules(): List<BillRuleEntity>
@@ -87,6 +100,9 @@ interface BillDao {
     @Query("DELETE FROM bill_rules WHERE id = :ruleId")
     suspend fun deleteRuleById(ruleId: String)
 
+    @Query("SELECT COUNT(*) FROM bill_rules WHERE categoryId = :categoryId")
+    suspend fun countRulesByCategoryId(categoryId: String): Int
+
     @Query(
         """
         UPDATE bill_occurrences
@@ -103,6 +119,41 @@ interface BillDao {
 
     @Query("UPDATE bill_occurrences SET status = :status WHERE id = :occurrenceId")
     suspend fun updateOccurrenceStatus(occurrenceId: String, status: BillOccurrenceStatus)
+
+    @Query(
+        """
+        UPDATE bill_occurrences
+        SET status = 'UNPAID', paidAmountCentavos = NULL, paidAtMillis = NULL
+        WHERE id = :occurrenceId
+        """,
+    )
+    suspend fun markOccurrenceUnpaid(occurrenceId: String)
+
+    @Query(
+        """
+        UPDATE bill_occurrences
+        SET status = :status, paidAmountCentavos = :paidAmountCentavos, paidAtMillis = :paidAtMillis
+        WHERE id = :occurrenceId
+        """,
+    )
+    suspend fun updateOccurrenceStatusAndPayment(
+        occurrenceId: String,
+        status: BillOccurrenceStatus,
+        paidAmountCentavos: Long?,
+        paidAtMillis: Long?,
+    )
+
+    @Query(
+        """
+        SELECT * FROM bill_occurrences
+        WHERE billRuleId = :ruleId AND dueEpochDay = :dueEpochDay
+        LIMIT 1
+        """,
+    )
+    suspend fun getOccurrenceByRuleAndDate(ruleId: String, dueEpochDay: Long): BillOccurrenceEntity?
+
+    @Query("DELETE FROM bill_occurrences WHERE id = :occurrenceId")
+    suspend fun deleteOccurrenceById(occurrenceId: String)
 
     @Query(
         """
@@ -132,6 +183,7 @@ interface BillDao {
             r.secondDayOfMonth AS rule_secondDayOfMonth,
             r.remindDaysBefore AS rule_remindDaysBefore,
             r.isActive AS rule_isActive,
+            r.direction AS rule_direction,
             c.name AS categoryName
         FROM bill_occurrences o
         INNER JOIN bill_rules r ON r.id = o.billRuleId
@@ -163,6 +215,7 @@ interface BillDao {
             r.secondDayOfMonth AS rule_secondDayOfMonth,
             r.remindDaysBefore AS rule_remindDaysBefore,
             r.isActive AS rule_isActive,
+            r.direction AS rule_direction,
             c.name AS categoryName
         FROM bill_occurrences o
         INNER JOIN bill_rules r ON r.id = o.billRuleId

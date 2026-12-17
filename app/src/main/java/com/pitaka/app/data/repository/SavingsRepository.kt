@@ -48,6 +48,24 @@ class SavingsRepository(
         }
     }
 
+    suspend fun getDeadlinesDueForReminder(
+        todayEpochDay: Long,
+        remindDaysBefore: Int = 7,
+    ): List<SavingsGoalProgress> {
+        val maxEpochDay = todayEpochDay + remindDaysBefore.coerceAtLeast(0)
+        return savingsGoalDao.getActiveGoalsWithDeadlineBy(maxEpochDay)
+            .map { row ->
+                SavingsGoalProgress(
+                    goal = row.goal.toDomain(),
+                    allocatedCentavos = row.allocatedCentavos,
+                )
+            }
+            .filter { progress ->
+                val target = progress.goal.targetCentavos
+                target == null || progress.allocatedCentavos < target
+            }
+    }
+
     suspend fun createSavingsGoal(
         walletId: String,
         name: String,
@@ -108,6 +126,7 @@ class SavingsRepository(
     suspend fun deleteSavingsGoal(goalId: String) {
         database.withTransaction {
             requireNotNull(savingsGoalDao.getGoalById(goalId)) { "Savings goal not found" }
+            val allocationIds = savingsGoalDao.getAllocationIdsForGoal(goalId)
             savingsGoalDao.deleteGoalById(goalId)
         }
     }

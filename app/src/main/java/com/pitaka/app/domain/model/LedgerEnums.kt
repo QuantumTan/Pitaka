@@ -33,6 +33,11 @@ enum class BillRecurrence {
     YEARLY,
 }
 
+enum class PlannedFlowDirection {
+    EXPENSE,
+    INCOME,
+}
+
 enum class BillOccurrenceStatus {
     UNPAID,
     PAID,
@@ -52,4 +57,11 @@ enum class DebtStatus {
 enum class GoalAllocationDirection {
     ALLOCATE,
     RELEASE,
+}
+
+enum class RoutineOccurrenceStatus {
+    PENDING,
+    CONFIRMED,
+    SKIPPED,
+    EXPIRED,
 }

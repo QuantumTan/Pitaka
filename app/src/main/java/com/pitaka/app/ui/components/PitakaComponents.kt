@@ -1,19 +1,27 @@
 package com.pitaka.app.ui.components
 
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,14 +29,33 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerSize
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.CompareArrows
@@ -39,14 +66,18 @@ import androidx.compose.material.icons.rounded.AttachMoney
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checkroom
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.ElectricBolt
+import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.Handshake
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocalCafe
 import androidx.compose.material.icons.rounded.LocalGroceryStore
 import androidx.compose.material.icons.rounded.MedicalServices
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Pets
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.School
@@ -58,69 +89,365 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.SheetState
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.pitaka.app.domain.model.ThemeMode
 import com.pitaka.app.domain.model.TransactionType
 import com.pitaka.app.domain.model.WalletKind
-import com.pitaka.app.domain.model.ThemeMode
 import com.pitaka.app.ui.app.PrintedReceiptSlip
 import com.pitaka.app.ui.theme.CategoryTone
 import com.pitaka.app.ui.theme.PitakaAmountStyles
 import com.pitaka.app.ui.theme.PitakaThemeDefaults
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
-/** Horizontal padding every screen uses, so lists and headers line up. */
+/** Horizontal padding every screen uses so lists and headers align. */
 val ScreenPadding: Dp = 20.dp
 
+/** Max comfortable reading/ledger width on tablets and landscape screens. */
+val AdaptiveMaxContentWidth: Dp = 680.dp
+
+/**
+ * Computes consistent edge-to-edge LazyColumn contentPadding that combines parent/system bars,
+ * horizontal display cutouts, and adaptive centering on wide viewports (tablets / foldables).
+ */
 @Composable
-fun rememberReducedMotionEnabled(): Boolean {
-    val context = LocalContext.current
-    return remember(context) {
-        runCatching {
-            Settings.Global.getFloat(
-                context.contentResolver,
-                Settings.Global.ANIMATOR_DURATION_SCALE,
-                1f,
-            ) == 0f
-        }.getOrDefault(false)
+fun pitakaScreenContentPadding(
+    basePadding: PaddingValues = PaddingValues(0.dp),
+    topExtra: Dp = 12.dp,
+    bottomExtra: Dp = 28.dp,
+    includeSystemBars: Boolean = false,
+): PaddingValues {
+    val layoutDirection = LocalLayoutDirection.current
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
+    val adaptiveSide = ((screenWidthDp - AdaptiveMaxContentWidth) / 2f).coerceAtLeast(0.dp)
+    val horizontalInsets = WindowInsets.displayCutout
+        .union(WindowInsets.systemBars)
+        .only(WindowInsetsSides.Horizontal)
+        .asPaddingValues()
+    val systemBarsPadding = if (includeSystemBars) {
+        WindowInsets.systemBars.asPaddingValues()
+    } else {
+        PaddingValues(0.dp)
+    }
+
+    val start = maxOf(
+        basePadding.calculateStartPadding(layoutDirection),
+        horizontalInsets.calculateStartPadding(layoutDirection),
+    ) + ScreenPadding + adaptiveSide
+    val end = maxOf(
+        basePadding.calculateEndPadding(layoutDirection),
+        horizontalInsets.calculateEndPadding(layoutDirection),
+    ) + ScreenPadding + adaptiveSide
+    val top = maxOf(
+        basePadding.calculateTopPadding(),
+        systemBarsPadding.calculateTopPadding(),
+    ) + topExtra
+    val bottom = maxOf(
+        basePadding.calculateBottomPadding(),
+        systemBarsPadding.calculateBottomPadding(),
+    ) + bottomExtra
+
+    return PaddingValues(start = start, top = top, end = end, bottom = bottom)
+}
+
+/**
+ * Translucent vertical gradient scrim behind transparent status bar icons so scrolling
+ * hero cards and typography never compromise system-bar legibility.
+ */
+@Composable
+fun PitakaStatusBarProtection(
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.background,
+) {
+    val density = LocalDensity.current
+    val topPx = WindowInsets.statusBars.getTop(density)
+    if (topPx <= 0) return
+    val protectionHeight = with(density) { (topPx * 1.18f).toDp() }
+    val brush = remember(color) {
+        Brush.verticalGradient(
+            colors = listOf(
+                color.copy(alpha = 0.96f),
+                color.copy(alpha = 0.72f),
+                Color.Transparent,
+            ),
+        )
+    }
+    Spacer(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(protectionHeight)
+            .background(brush),
+    )
+}
+
+/** Calm, honest cold-start loading state that prevents empty-state flashes before Room emits. */
+@Composable
+fun PitakaLoadingState(
+    label: String = "Loading ledger…",
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 48.dp)
+            .semantics(mergeDescendants = true) {
+                liveRegion = LiveRegionMode.Polite
+                contentDescription = label
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(26.dp),
+            strokeWidth = 2.5.dp,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
-// -----------------------------------------------------------------------------
-// Structure
-// -----------------------------------------------------------------------------
+private val EwalletArcRadiiDp = listOf(7.dp, 12.dp, 17.dp)
+
+/**
+ * Tactile physical wallet craft marks anchored to real money objects:
+ * Cash = peso banknote corner registration notches,
+ * Bank = EMV card chip geometry,
+ * E-wallet = contactless NFC arcs,
+ * Savings = Alkansya coin slot silhouette.
+ * Optional [topOffset] lets compact cards keep craft marks clear of top-right badges.
+ */
+fun Modifier.walletMaterialCraft(
+    kind: WalletKind,
+    inkColor: Color = Color.White.copy(alpha = 0.14f),
+    topOffset: Dp = 0.dp,
+): Modifier = drawWithCache {
+    val stroke = Stroke(width = 1.25.dp.toPx(), cap = StrokeCap.Round)
+    val yShift = topOffset.toPx()
+    val inset = 12.dp.toPx()
+    val len = 14.dp.toPx()
+    val chipW = 24.dp.toPx()
+    val chipH = 18.dp.toPx()
+    val chipInset = 16.dp.toPx()
+    val chipCorner = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+    val arcRadii = EwalletArcRadiiDp.map { it.toPx() }
+    val slotW = 26.dp.toPx()
+    val slotH = 5.dp.toPx()
+    val slotInset = 18.dp.toPx()
+
+    onDrawBehind {
+        val isRtl = layoutDirection == LayoutDirection.Rtl
+        when (kind) {
+            WalletKind.CASH -> {
+                val top = inset + yShift
+                if (isRtl) {
+                    drawLine(inkColor, Offset(inset, top), Offset(inset + len, top), stroke.width, StrokeCap.Round)
+                    drawLine(inkColor, Offset(inset, top), Offset(inset, top + len), stroke.width, StrokeCap.Round)
+                    drawLine(inkColor, Offset(inset + 5.dp.toPx(), top + 5.dp.toPx()), Offset(inset + len * 0.65f, top + 5.dp.toPx()), stroke.width * 0.8f, StrokeCap.Round)
+                } else {
+                    drawLine(inkColor, Offset(size.width - inset - len, top), Offset(size.width - inset, top), stroke.width, StrokeCap.Round)
+                    drawLine(inkColor, Offset(size.width - inset, top), Offset(size.width - inset, top + len), stroke.width, StrokeCap.Round)
+                    drawLine(inkColor, Offset(size.width - inset - len * 0.65f, top + 5.dp.toPx()), Offset(size.width - inset - 5.dp.toPx(), top + 5.dp.toPx()), stroke.width * 0.8f, StrokeCap.Round)
+                }
+            }
+
+            WalletKind.BANK -> {
+                val left = if (isRtl) chipInset else size.width - chipW - chipInset
+                val top = chipInset + yShift
+                drawRoundRect(
+                    color = inkColor,
+                    topLeft = Offset(left, top),
+                    size = Size(chipW, chipH),
+                    cornerRadius = chipCorner,
+                    style = stroke,
+                )
+                drawLine(inkColor, Offset(left + chipW * 0.35f, top), Offset(left + chipW * 0.35f, top + chipH), stroke.width * 0.85f)
+                drawLine(inkColor, Offset(left + chipW * 0.65f, top), Offset(left + chipW * 0.65f, top + chipH), stroke.width * 0.85f)
+                drawLine(inkColor, Offset(left, top + chipH * 0.5f), Offset(left + chipW, top + chipH * 0.5f), stroke.width * 0.85f)
+            }
+
+            WalletKind.EWALLET -> {
+                val originX = if (isRtl) 28.dp.toPx() else size.width - 28.dp.toPx()
+                val origin = Offset(originX, 26.dp.toPx() + yShift)
+                val startAngle = if (isRtl) 138f else -42f
+                arcRadii.forEach { radius ->
+                    drawArc(
+                        color = inkColor,
+                        startAngle = startAngle,
+                        sweepAngle = 84f,
+                        useCenter = false,
+                        topLeft = Offset(origin.x - radius, origin.y - radius),
+                        size = Size(radius * 2f, radius * 2f),
+                        style = stroke,
+                    )
+                }
+            }
+
+            WalletKind.SAVINGS -> {
+                val left = if (isRtl) slotInset else size.width - slotW - slotInset
+                val top = slotInset + yShift
+                drawRoundRect(
+                    color = inkColor.copy(alpha = (inkColor.alpha * 1.4f).coerceAtMost(0.32f)),
+                    topLeft = Offset(left, top),
+                    size = Size(slotW, slotH),
+                    cornerRadius = CornerRadius(slotH / 2f, slotH / 2f),
+                )
+                drawArc(
+                    color = inkColor,
+                    startAngle = 200f,
+                    sweepAngle = 140f,
+                    useCenter = false,
+                    topLeft = Offset(left + 4.dp.toPx(), top - 9.dp.toPx()),
+                    size = Size(slotW - 8.dp.toPx(), 16.dp.toPx()),
+                    style = stroke,
+                )
+            }
+        }
+    }
+}
+
+/** Stitched vertical spine seam for the Home Passbook hero object. */
+fun Modifier.passbookSpineCraft(
+    stitchColor: Color = Color.White.copy(alpha = 0.16f),
+): Modifier = drawWithCache {
+    val spineInset = 9.dp.toPx()
+    val verticalInset = 16.dp.toPx()
+    val strokeW = 1.25.dp.toPx()
+    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx()))
+    onDrawBehind {
+        val spineX = if (layoutDirection == LayoutDirection.Rtl) size.width - spineInset else spineInset
+        drawLine(
+            color = stitchColor,
+            start = Offset(spineX, verticalInset),
+            end = Offset(spineX, (size.height - verticalInset).coerceAtLeast(verticalInset)),
+            strokeWidth = strokeW,
+            pathEffect = dashEffect,
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+val LocalReducedMotion = staticCompositionLocalOf<Boolean?> { null }
+
+internal fun readReducedMotionSetting(context: android.content.Context): Boolean = runCatching {
+    Settings.Global.getFloat(
+        context.contentResolver,
+        Settings.Global.ANIMATOR_DURATION_SCALE,
+        1f,
+    ) == 0f
+}.getOrDefault(false)
+
+/** Observes live changes to Android's "Remove animations" accessibility setting. */
+@Composable
+internal fun observeReducedMotionSetting(): Boolean {
+    val context = LocalContext.current
+    var reduced by remember(context) { mutableStateOf(readReducedMotionSetting(context)) }
+    DisposableEffect(context) {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                reduced = readReducedMotionSetting(context)
+            }
+        }
+        val registered = runCatching {
+            val uri = Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE)
+            if (uri != null) {
+                context.contentResolver.registerContentObserver(uri, false, observer)
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+        onDispose {
+            if (registered) {
+                runCatching { context.contentResolver.unregisterContentObserver(observer) }
+            }
+        }
+    }
+    return reduced
+}
+
+@Composable
+fun rememberReducedMotionEnabled(): Boolean {
+    LocalReducedMotion.current?.let { return it }
+    return observeReducedMotionSetting()
+}
 
 /** Thin 1dp divider between rows and sections. */
 @Composable
@@ -135,9 +462,7 @@ fun PitakaDivider(
     )
 }
 
-/**
- * Large bold screen title. Pass [onBack] for pushed screens (Wallets, Settings).
- */
+/** Large bold screen title. Pass [onBack] for pushed screens (Wallets, Settings, Insights). */
 @Composable
 fun ScreenTitle(
     title: String,
@@ -209,7 +534,7 @@ fun SectionHeader(
     }
 }
 
-/** Label on the left, amount on the right. */
+/** Label on the left, amount on the right. Stacks cleanly at large font scales. */
 @Composable
 fun LabelValueRow(
     label: String,
@@ -220,42 +545,63 @@ fun LabelValueRow(
     valueStyle: TextStyle = PitakaAmountStyles.row,
     onClick: (() -> Unit)? = null,
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(
-                if (onClick != null) {
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .clickable(role = Role.Button, onClick = onClick)
-                } else {
-                    Modifier
-                },
+    val largeFont = LocalDensity.current.fontScale >= 1.35f
+    val rowModifier = modifier
+        .fillMaxWidth()
+        .then(
+            if (onClick != null) {
+                Modifier
+                    .clip(MaterialTheme.shapes.small)
+                    .heightIn(min = 48.dp)
+                    .clickable(role = Role.Button, onClick = onClick)
+            } else {
+                Modifier
+            },
+        )
+        .semantics(mergeDescendants = true) {}
+
+    if (largeFont) {
+        Column(
+            modifier = rowModifier.padding(vertical = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = labelColor,
             )
-            .semantics(mergeDescendants = true) {},
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = labelColor,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = value,
-            style = valueStyle,
-            color = valueColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+            Text(
+                text = value,
+                style = valueStyle,
+                color = valueColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    } else {
+        Row(
+            modifier = rowModifier,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = labelColor,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = value,
+                style = valueStyle,
+                color = valueColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
-/**
- * Standard list row: optional leading icon, title + subtitle, optional trailing content.
- * At least 64dp tall, grows with font size.
- */
+/** Standard list row: optional leading icon, title + subtitle, optional trailing content. */
 @Composable
 fun PitakaListRow(
     title: String,
@@ -268,6 +614,8 @@ fun PitakaListRow(
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
     subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     contentPadding: PaddingValues = PaddingValues(vertical = 10.dp),
+    subtitleMaxLines: Int = 2,
+    onClickLabel: String? = null,
 ) {
     val resolvedTitleColor = if (enabled) titleColor else titleColor.copy(alpha = 0.38f)
     val resolvedSubtitleColor = if (enabled) subtitleColor else subtitleColor.copy(alpha = 0.38f)
@@ -276,9 +624,14 @@ fun PitakaListRow(
             .fillMaxWidth()
             .then(
                 if (onClick != null) {
-                    Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                    Modifier.clickable(
+                        enabled = enabled,
+                        onClickLabel = onClickLabel,
+                        role = Role.Button,
+                        onClick = onClick,
+                    )
                 } else {
-                    Modifier
+                    Modifier.semantics(mergeDescendants = true) {}
                 },
             )
             .heightIn(min = 64.dp)
@@ -303,7 +656,7 @@ fun PitakaListRow(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = resolvedSubtitleColor,
-                    maxLines = 2,
+                    maxLines = subtitleMaxLines,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -318,7 +671,7 @@ fun PitakaListRow(
     }
 }
 
-/** Empty screen or section: says what is missing and offers the next step. */
+/** Honest empty state naming what is missing and offering the next step. */
 @Composable
 fun EmptyState(
     title: String,
@@ -327,59 +680,110 @@ fun EmptyState(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+    val extended = PitakaThemeDefaults.colors
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = extended.fill,
+        border = BorderStroke(1.dp, extended.divider),
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        if (!body.isNullOrBlank()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             Text(
-                text = body,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
             )
-        }
-        if (actionLabel != null && onAction != null) {
-            TextButton(
-                onClick = onAction,
-                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp),
-            ) {
-                Text(actionLabel, style = MaterialTheme.typography.labelLarge)
+            if (!body.isNullOrBlank()) {
+                Text(
+                    text = body,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (actionLabel != null && onAction != null) {
+                TextButton(
+                    onClick = onAction,
+                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp),
+                ) {
+                    Text(actionLabel, style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
     }
 }
 
-// -----------------------------------------------------------------------------
-// Buttons
-// -----------------------------------------------------------------------------
-
-/** The one main action on a screen or sheet. Full width, 52dp, electric blue. */
+/** Primary full-width action with tactile press compression and accessible loading morph. */
 @Composable
 fun PrimaryButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    isLoading: Boolean = false,
     colors: ButtonColors = ButtonDefaults.buttonColors(),
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val reducedMotion = rememberReducedMotionEnabled()
+    val haptics = LocalHapticFeedback.current
+    val isInteractive = enabled && !isLoading
     Button(
-        onClick = onClick,
+        onClick = {
+            if (isInteractive) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+        },
         enabled = enabled,
+        interactionSource = interactionSource,
         colors = colors,
         shape = MaterialTheme.shapes.medium,
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp),
+            .heightIn(min = 52.dp)
+            .tactilePress(
+                interactionSource = interactionSource,
+                pressedScale = 0.975f,
+                reducedMotion = reducedMotion || isLoading,
+            )
+            .semantics {
+                if (isLoading) {
+                    contentDescription = "Loading, $text"
+                    stateDescription = "Loading"
+                    liveRegion = LiveRegionMode.Polite
+                }
+            },
     ) {
-        Text(text = text, style = MaterialTheme.typography.labelLarge)
+        AnimatedContent(
+            targetState = isLoading,
+            transitionSpec = {
+                if (reducedMotion) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    fadeIn(tween(140)) togetherWith fadeOut(tween(100))
+                }
+            },
+            label = "primaryButtonContent",
+        ) { loading ->
+            if (loading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.2.dp,
+                    color = LocalContentColor.current,
+                )
+            } else {
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelLarge,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
     }
 }
 
@@ -390,9 +794,16 @@ fun SecondaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val reducedMotion = rememberReducedMotionEnabled()
+    val haptics = LocalHapticFeedback.current
     OutlinedButton(
-        onClick = onClick,
+        onClick = {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        },
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = MaterialTheme.shapes.medium,
         border = BorderStroke(
             width = 1.dp,
@@ -405,52 +816,67 @@ fun SecondaryButton(
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp),
+            .heightIn(min = 52.dp)
+            .tactilePress(
+                interactionSource = interactionSource,
+                pressedScale = 0.975f,
+                reducedMotion = reducedMotion,
+            ),
     ) {
-        Text(text = text, style = MaterialTheme.typography.labelLarge)
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
-// -----------------------------------------------------------------------------
-// Sheets
-// -----------------------------------------------------------------------------
-
-/**
- * Bottom sheet with Pitaka colours: one step lighter than the screen in dark mode,
- * and system bar icons that follow the in-app theme instead of the system one.
- */
+/** Bottom sheet with Pitaka surface hierarchy, unified IME/cutout insets, and synced system bar icons. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PitakaModalSheet(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
-    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    dismissOnBackPress: Boolean = true,
+    sheetState: SheetState? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val lightBars = !PitakaThemeDefaults.colors.isDark
+    val currentDismissAllowed by rememberUpdatedState(dismissOnBackPress)
+    val resolvedSheetState = sheetState ?: rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { target -> target != SheetValue.Hidden || currentDismissAllowed },
+    )
+    val horizontalSafeInsets = WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
     ModalBottomSheet(
-        onDismissRequest = onDismissRequest,
+        onDismissRequest = {
+            if (currentDismissAllowed) onDismissRequest()
+        },
         modifier = modifier,
-        sheetState = sheetState,
+        sheetState = resolvedSheetState,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         contentColor = MaterialTheme.colorScheme.onSurface,
+        contentWindowInsets = { WindowInsets.navigationBars.union(WindowInsets.ime) },
         shape = MaterialTheme.shapes.extraLarge.copy(
             bottomStart = CornerSize(0.dp),
             bottomEnd = CornerSize(0.dp),
         ),
         properties = ModalBottomSheetProperties(
+            shouldDismissOnBackPress = dismissOnBackPress,
             isAppearanceLightStatusBars = lightBars,
             isAppearanceLightNavigationBars = lightBars,
         ),
-        content = content,
-    )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(horizontalSafeInsets),
+            content = content,
+        )
+    }
 }
 
-// -----------------------------------------------------------------------------
-// Category and wallet icons
-// -----------------------------------------------------------------------------
-
-/** Coloured icon on a soft circle. */
+/** Coloured icon inside a rounded squircle with a tinted border. */
 @Composable
 fun ToneIcon(
     icon: ImageVector,
@@ -459,19 +885,21 @@ fun ToneIcon(
     size: Dp = 40.dp,
     contentDescription: String? = null,
 ) {
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(tone.container),
-        contentAlignment = Alignment.Center,
+    val shape = remember(size) { RoundedCornerShape((size.value * 0.32f).dp) }
+    Surface(
+        modifier = modifier.size(size),
+        shape = shape,
+        color = tone.container,
+        border = BorderStroke(1.dp, tone.content.copy(alpha = 0.16f)),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = tone.content,
-            modifier = Modifier.size(size * 0.5f),
-        )
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tone.content,
+                modifier = Modifier.size(size * 0.5f),
+            )
+        }
     }
 }
 
@@ -536,6 +964,33 @@ fun WalletKind.displayLabel(): String = when (this) {
 
 fun billIcon(): ImageVector = Icons.AutoMirrored.Rounded.ReceiptLong
 
+data class CategoryIconOption(
+    val key: String,
+    val label: String,
+    val icon: ImageVector,
+)
+
+val CATEGORY_ICON_OPTIONS: List<CategoryIconOption> = listOf(
+    CategoryIconOption("restaurant", "Food", Icons.Rounded.Restaurant),
+    CategoryIconOption("coffee", "Coffee", Icons.Rounded.LocalCafe),
+    CategoryIconOption("bus", "Commute", Icons.Rounded.DirectionsBus),
+    CategoryIconOption("grocery", "Grocery", Icons.Rounded.LocalGroceryStore),
+    CategoryIconOption("smart", "Load & Data", Icons.Rounded.Smartphone),
+    CategoryIconOption("bill", "Utilities", Icons.Rounded.ElectricBolt),
+    CategoryIconOption("home", "Home", Icons.Rounded.Home),
+    CategoryIconOption("shopping", "Shopping", Icons.Rounded.ShoppingBag),
+    CategoryIconOption("clothes", "Clothing", Icons.Rounded.Checkroom),
+    CategoryIconOption("health", "Health", Icons.Rounded.MedicalServices),
+    CategoryIconOption("school", "Education", Icons.Rounded.School),
+    CategoryIconOption("pets", "Pets", Icons.Rounded.Pets),
+    CategoryIconOption("fitness", "Fitness", Icons.Rounded.FitnessCenter),
+    CategoryIconOption("movie", "Leisure", Icons.Rounded.Movie),
+    CategoryIconOption("salary", "Work", Icons.Rounded.Work),
+    CategoryIconOption("allowance", "Allowance", Icons.Rounded.AccountBalanceWallet),
+    CategoryIconOption("gift", "Bonus / Gift", Icons.Rounded.CardGiftcard),
+    CategoryIconOption("save", "Alkansya", Icons.Rounded.Savings),
+)
+
 fun categoryVectorFor(iconHint: String?, name: String): ImageVector {
     val key = "${iconHint.orEmpty()} $name".lowercase()
     return when {
@@ -550,6 +1005,9 @@ fun categoryVectorFor(iconHint: String?, name: String): ImageVector {
         "cloth" in key || "apparel" in key -> Icons.Rounded.Checkroom
         "health" in key || "med" in key || "drug" in key -> Icons.Rounded.MedicalServices
         "school" in key || "tuition" in key || "book" in key || "educ" in key -> Icons.Rounded.School
+        "pet" in key || "dog" in key || "cat" in key -> Icons.Rounded.Pets
+        "fit" in key || "gym" in key || "sport" in key -> Icons.Rounded.FitnessCenter
+        "movie" in key || "cinema" in key || "leisure" in key || "game" in key -> Icons.Rounded.Movie
         "salary" in key || "payroll" in key || "work" in key -> Icons.Rounded.Work
         "allowance" in key || "baon" in key || "wallet" in key -> Icons.Rounded.AccountBalanceWallet
         "gift" in key || "bonus" in key || "raket" in key -> Icons.Rounded.CardGiftcard
@@ -558,27 +1016,20 @@ fun categoryVectorFor(iconHint: String?, name: String): ImageVector {
     }
 }
 
-// -----------------------------------------------------------------------------
-// Utang
-// -----------------------------------------------------------------------------
-
-/** Small "Paid" marker for settled utang. */
+/** Compact "BAYAD" stamp marker for settled utang and paid bills. */
 @Composable
-fun PaidLabel(modifier: Modifier = Modifier) {
-    val extended = PitakaThemeDefaults.colors
-    Text(
-        text = "Paid",
-        style = MaterialTheme.typography.labelMedium,
-        color = extended.positive,
-        modifier = modifier
-            .clip(MaterialTheme.shapes.extraSmall)
-            .background(extended.positiveContainer)
-            .padding(horizontal = 8.dp, vertical = 3.dp)
-            .semantics { contentDescription = "Paid in full" },
+fun PaidLabel(
+    modifier: Modifier = Modifier,
+    animateSlam: Boolean = false,
+) {
+    BayadStamp(
+        modifier = modifier,
+        compact = true,
+        animateSlam = animateSlam,
     )
 }
 
-/** One person in the utang list: initial, name, status line, and open balance or "Paid". */
+/** One person in the utang list: initial, name, status line, and open balance or BAYAD stamp. */
 @Composable
 fun DebtPersonRow(
     leftTitle: String,
@@ -601,9 +1052,10 @@ fun DebtPersonRow(
             Box(
                 modifier = Modifier
                     .sizeIn(minWidth = 40.dp, minHeight = 40.dp)
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(13.dp))
                     .background(extended.control)
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .clearAndSetSemantics {},
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -623,19 +1075,16 @@ fun DebtPersonRow(
                     style = PitakaAmountStyles.row,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         },
     )
 }
 
-// -----------------------------------------------------------------------------
-// Save confirmation
-// -----------------------------------------------------------------------------
-
 /**
- * Confirmation shown after saving an entry, with Undo. Sits in the thumb zone above the
- * bottom bar. Swipe down to dismiss.
+ * Printed Resibo confirmation slip shown after saving an entry, with Undo.
+ * Prints upward with spring settle; swipe down to tear/dismiss or use accessible Dismiss action.
  */
 @Composable
 fun SavedEntryBar(
@@ -646,88 +1095,156 @@ fun SavedEntryBar(
     modifier: Modifier = Modifier,
     onDismiss: () -> Unit = {},
 ) {
+    val extended = PitakaThemeDefaults.colors
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
     val dismissThresholdPx = with(density) { 48.dp.toPx() }
     val fadeRangePx = with(density) { 160.dp.toPx() }
     val largeFont = density.fontScale >= 1.3f
-    val dragOffsetY = remember(slip?.id) { Animatable(0f) }
+
+    // Retain last non-null slip so AnimatedVisibility exit transition plays smoothly.
+    var lastSlip by remember { mutableStateOf(slip) }
+    if (slip != null) {
+        lastSlip = slip
+    }
+    val dragOffsetY = remember(lastSlip?.id) { Animatable(0f) }
 
     AnimatedVisibility(
         visible = slip != null,
         enter = if (reducedMotion) {
             EnterTransition.None
         } else {
-            slideInVertically(tween(PitakaMotion.EnterMs, easing = PitakaMotion.EaseOutExpo)) { it / 2 } +
-                fadeIn(tween(160))
+            slideInVertically(
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                initialOffsetY = { (it * 0.75f).toInt() },
+            ) + fadeIn(tween(140))
         },
         exit = if (reducedMotion) {
             ExitTransition.None
         } else {
             fadeOut(tween(PitakaMotion.ExitMs)) +
-                slideOutVertically(tween(PitakaMotion.ExitMs)) { it / 3 }
+                slideOutVertically(tween(PitakaMotion.ExitMs)) { it / 2 }
         },
         modifier = modifier,
     ) {
-        if (slip == null) return@AnimatedVisibility
-        Surface(
+        val displayed = lastSlip ?: return@AnimatedVisibility
+        val paperColor = extended.resiboPaper
+        val inkColor = extended.resiboInk
+        val borderColor = extended.resiboBorder
+        val amountColor = if (displayed.isPositive) extended.positive else inkColor
+
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer {
-                    translationY = dragOffsetY.value
-                    alpha = 1f - (dragOffsetY.value / fadeRangePx).coerceIn(0f, 0.7f)
+                    val drag = dragOffsetY.value
+                    translationY = drag
+                    rotationZ = if (reducedMotion) 0f else (drag / fadeRangePx).coerceIn(0f, 1f) * 2.5f
+                    alpha = 1f - (drag / fadeRangePx).coerceIn(0f, 0.72f)
                 }
-                .pointerInput(slip.id, dismissThresholdPx) {
+                .pointerInput(displayed.id, dismissThresholdPx, reducedMotion) {
+                    var crossedThreshold = false
                     detectVerticalDragGestures(
+                        onDragStart = { crossedThreshold = false },
                         onDragEnd = {
                             scope.launch {
                                 if (dragOffsetY.value > dismissThresholdPx) {
-                                    onDismiss()
+                                    currentOnDismiss()
+                                } else if (reducedMotion) {
+                                    dragOffsetY.snapTo(0f)
                                 } else {
-                                    dragOffsetY.animateTo(0f)
+                                    dragOffsetY.animateTo(0f, PitakaMotion.TactileSpring)
                                 }
                             }
                         },
-                        onDragCancel = { scope.launch { dragOffsetY.animateTo(0f) } },
-                        onVerticalDrag = { _, dragAmount ->
+                        onDragCancel = {
                             scope.launch {
-                                dragOffsetY.snapTo((dragOffsetY.value + dragAmount).coerceAtLeast(0f))
+                                if (reducedMotion) {
+                                    dragOffsetY.snapTo(0f)
+                                } else {
+                                    dragOffsetY.animateTo(0f, PitakaMotion.TactileSpring)
+                                }
                             }
                         },
+                        onVerticalDrag = { _, dragAmount ->
+                            val next = (dragOffsetY.value + dragAmount).coerceAtLeast(0f)
+                            if (!crossedThreshold && next > dismissThresholdPx) {
+                                crossedThreshold = true
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            scope.launch { dragOffsetY.snapTo(next) }
+                        },
                     )
-                },
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.inverseSurface,
-            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                }
+                .drawWithCache {
+                    val toothW = 10.dp.toPx()
+                    val toothH = 5.dp.toPx()
+                    val corner = 14.dp.toPx()
+                    val stroke = Stroke(width = 1.dp.toPx())
+                    val path = Path().apply {
+                        moveTo(0f, toothH)
+                        var x = 0f
+                        while (x < size.width) {
+                            val mid = (x + toothW * 0.5f).coerceAtMost(size.width)
+                            val next = (x + toothW).coerceAtMost(size.width)
+                            lineTo(mid, 0f)
+                            lineTo(next, toothH)
+                            x += toothW
+                        }
+                        lineTo(size.width, size.height - corner)
+                        quadraticTo(size.width, size.height, size.width - corner, size.height)
+                        lineTo(corner, size.height)
+                        quadraticTo(0f, size.height, 0f, size.height - corner)
+                        close()
+                    }
+                    onDrawBehind {
+                        drawPath(path = path, color = paperColor)
+                        drawPath(path = path, color = borderColor, style = stroke)
+                    }
+                }
+                .semantics {
+                    liveRegion = LiveRegionMode.Polite
+                    customActions = listOf(
+                        CustomAccessibilityAction("Dismiss receipt") {
+                            currentOnDismiss()
+                            true
+                        },
+                    )
+                }
+                .padding(top = 6.dp),
         ) {
             if (largeFont) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+                        .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Row(
+                        modifier = Modifier.semantics(mergeDescendants = true) {},
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.CheckCircle,
                             contentDescription = "Saved",
-                            tint = MaterialTheme.colorScheme.inversePrimary,
+                            tint = extended.positive,
                             modifier = Modifier.size(20.dp),
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = slip.title,
+                                text = displayed.title,
                                 style = MaterialTheme.typography.titleSmall,
+                                color = inkColor,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = slip.subtitle,
+                                text = displayed.subtitle,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.8f),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -739,17 +1256,31 @@ fun SavedEntryBar(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = slip.amountText,
+                            text = displayed.amountText,
                             style = PitakaAmountStyles.row,
+                            color = amountColor,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
-                        if (hasUndo) {
-                            TextButton(onClick = onUndo) {
-                                Text(
-                                    text = "Undo",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.inversePrimary,
-                                )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (hasUndo) {
+                                TextButton(onClick = onUndo) {
+                                    Text(
+                                        text = "Undo",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            } else {
+                                IconButton(onClick = currentOnDismiss) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Dismiss receipt",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -758,47 +1289,65 @@ fun SavedEntryBar(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        .heightIn(min = 58.dp)
+                        .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = "Saved",
-                        tint = MaterialTheme.colorScheme.inversePrimary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = slip.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics(mergeDescendants = true) {},
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Saved",
+                            tint = extended.positive,
+                            modifier = Modifier.size(20.dp),
                         )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = displayed.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = inkColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = displayed.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         Text(
-                            text = slip.subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.8f),
+                            text = displayed.amountText,
+                            style = PitakaAmountStyles.row,
+                            color = amountColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Text(
-                        text = slip.amountText,
-                        style = PitakaAmountStyles.row,
-                        maxLines = 1,
-                    )
                     if (hasUndo) {
                         TextButton(onClick = onUndo) {
                             Text(
                                 text = "Undo",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.inversePrimary,
+                                color = MaterialTheme.colorScheme.primary,
                             )
                         }
                     } else {
-                        Box(Modifier.size(12.dp))
+                        IconButton(onClick = currentOnDismiss) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Dismiss receipt",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -806,26 +1355,29 @@ fun SavedEntryBar(
     }
 }
 
-// -----------------------------------------------------------------------------
-// Appearance
-// -----------------------------------------------------------------------------
-
 @Composable
 fun ThemeModeDialog(
     currentMode: ThemeMode,
     onSelect: (ThemeMode) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val options = listOf(
-        ThemeMode.SYSTEM to "System default",
-        ThemeMode.LIGHT to "Light",
-        ThemeMode.DARK to "Dark",
-    )
+    val options = remember {
+        listOf(
+            ThemeMode.SYSTEM to "System default",
+            ThemeMode.LIGHT to "Light",
+            ThemeMode.DARK to "Dark",
+        )
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.large,
         title = { Text("Appearance", style = MaterialTheme.typography.titleLarge) },
         text = {
-            Column {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .selectableGroup(),
+            ) {
                 options.forEach { (mode, label) ->
                     Row(
                         modifier = Modifier
@@ -858,4 +1410,94 @@ fun ThemeModeDialog(
             TextButton(onClick = onDismiss) { Text("Close") }
         },
     )
+}
+
+private val SameYearDateFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.US)
+private val OtherYearDateFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
+
+/** Compact, human-readable label for a transaction date chip (Today, Yesterday, Dec 12, Dec 12, 2025). */
+fun formatTransactionDateChipLabel(
+    date: LocalDate,
+    today: LocalDate = LocalDate.now(),
+): String = when (date) {
+    today -> "Today"
+    today.minusDays(1) -> "Yesterday"
+    else -> if (date.year == today.year) {
+        date.format(SameYearDateFormatter)
+    } else {
+        date.format(OtherYearDateFormatter)
+    }
+}
+
+/** Converts a chosen calendar date into a timestamp: exact [nowMillis] for today, local noon for other dates. */
+fun dateToOccurredAtMillis(
+    date: LocalDate,
+    today: LocalDate = LocalDate.now(),
+    nowMillis: Long = System.currentTimeMillis(),
+    zoneId: ZoneId = ZoneId.systemDefault(),
+): Long = if (date == today) {
+    nowMillis
+} else {
+    date.atTime(12, 0).atZone(zoneId).toInstant().toEpochMilli()
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PitakaDatePickerDialog(
+    initialSelectedMillis: Long,
+    onConfirmDate: (LocalDate) -> Unit,
+    onDismiss: () -> Unit,
+    maxEpochDay: Long? = null,
+) {
+    val selectableDates = remember(maxEpochDay) {
+        if (maxEpochDay == null) {
+            DatePickerDefaults.AllDates
+        } else {
+            val maxYear = LocalDate.ofEpochDay(maxEpochDay).year
+            object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean {
+                    val day = Instant.ofEpochMilli(utcTimeMillis).atZone(ZoneOffset.UTC).toLocalDate().toEpochDay()
+                    return day <= maxEpochDay
+                }
+
+                override fun isSelectableYear(year: Int): Boolean = year <= maxYear
+            }
+        }
+    }
+    val datePickerState = rememberDatePickerState(
+        initialSelectedDateMillis = initialSelectedMillis,
+        selectableDates = selectableDates,
+    )
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.large,
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val millis = datePickerState.selectedDateMillis
+                    if (millis != null) {
+                        val picked = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+                        onConfirmDate(picked)
+                    } else {
+                        onDismiss()
+                    }
+                },
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text("Select")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text("Cancel")
+            }
+        },
+    ) {
+        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            DatePicker(state = datePickerState)
+        }
+    }
 }

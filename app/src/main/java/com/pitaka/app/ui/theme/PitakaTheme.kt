@@ -7,24 +7,32 @@ import androidx.compose.material3.Shapes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.unit.dp
+import com.pitaka.app.domain.model.ThemePalette
+import com.pitaka.app.ui.components.LocalReducedMotion
+import com.pitaka.app.ui.components.observeReducedMotionSetting
 
 val PitakaShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),   // chips, keypad keys, fields
-    medium = RoundedCornerShape(14.dp),  // buttons, tiles
-    large = RoundedCornerShape(20.dp),   // dialogs
+    extraSmall = RoundedCornerShape(6.dp),  // stamps, inline tags
+    small = RoundedCornerShape(12.dp),      // chips, keypad keys, fields, sliding thumb
+    medium = RoundedCornerShape(16.dp),     // buttons, search bars, tiles
+    large = RoundedCornerShape(22.dp),      // hero physical objects, dialogs
     extraLarge = RoundedCornerShape(28.dp), // bottom sheets
 )
 
 @Composable
 fun PitakaTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    palette: ThemePalette = ThemePalette.COBALT,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = if (darkTheme) PitakaDarkColorScheme else PitakaLightColorScheme
-    val extendedColors = if (darkTheme) DarkPitakaExtendedColors else LightPitakaExtendedColors
+    val reducedMotion = observeReducedMotionSetting()
+    val colorScheme = pitakaColorScheme(palette = palette, darkTheme = darkTheme)
+    val extendedColors = pitakaExtendedColors(palette = palette, darkTheme = darkTheme)
 
-    CompositionLocalProvider(LocalPitakaColors provides extendedColors) {
+    CompositionLocalProvider(
+        LocalPitakaColors provides extendedColors,
+        LocalReducedMotion provides reducedMotion,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = PitakaTypography,

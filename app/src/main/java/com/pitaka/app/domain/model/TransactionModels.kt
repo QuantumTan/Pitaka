@@ -26,6 +26,7 @@ data class TransactionRecord(
     val note: String,
     val occurredAtMillis: Long,
     val createdAtMillis: Long,
+    val receiptFileName: String? = null,
 )
 
 data class WalletCashFlowPoint(
@@ -38,6 +39,13 @@ data class CategorySpend(
     val categoryId: String,
     val categoryName: String,
     val totalCentavos: Long,
+)
+
+data class TodaySummary(
+    val epochDay: Long,
+    val expenseCentavos: Long = 0L,
+    val incomeCentavos: Long = 0L,
+    val entryCount: Int = 0,
 )
 
 data class MonthlySummary(
@@ -69,9 +77,16 @@ data class HistoryFilter(
     val type: HistoryTypeFilter = HistoryTypeFilter.ALL,
     val walletId: String? = null,
     val categoryId: String? = null,
+    val selectedEpochDay: Long? = null,
+    val searchAllMonths: Boolean = false,
 ) {
     val isActive: Boolean
-        get() = query.isNotBlank() || type != HistoryTypeFilter.ALL || walletId != null || categoryId != null
+        get() = query.isNotBlank() ||
+            type != HistoryTypeFilter.ALL ||
+            walletId != null ||
+            categoryId != null ||
+            selectedEpochDay != null ||
+            searchAllMonths
 }
 
 sealed interface HistoryEntry {
@@ -91,6 +106,7 @@ sealed interface HistoryEntry {
         val billOccurrenceId: String?,
         val debtPaymentId: String?,
         val transferGroupId: String?,
+        val receiptFileName: String? = null,
     ) : HistoryEntry {
         override val stableKey: String = "single_$id"
     }

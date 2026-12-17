@@ -5,6 +5,7 @@ import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Upsert
 import com.pitaka.app.data.local.entity.WalletEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -24,6 +25,12 @@ interface WalletDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertAll(wallets: List<WalletEntity>)
 
+    @Upsert
+    suspend fun upsert(wallet: WalletEntity)
+
+    @Query("DELETE FROM wallets WHERE id = :id")
+    suspend fun deleteById(id: String)
+
     @Query("SELECT * FROM wallets ORDER BY sortOrder ASC, name ASC")
     suspend fun getAll(): List<WalletEntity>
 
@@ -32,6 +39,15 @@ interface WalletDao {
 
     @Query("UPDATE wallets SET openingBalanceCentavos = :openingBalanceCentavos WHERE id = :walletId")
     suspend fun updateOpeningBalance(walletId: String, openingBalanceCentavos: Long)
+
+    @Query("UPDATE wallets SET name = :name, kind = :kind WHERE id = :walletId")
+    suspend fun updateDetails(walletId: String, name: String, kind: com.pitaka.app.domain.model.WalletKind)
+
+    @Query("UPDATE wallets SET isArchived = :isArchived WHERE id = :walletId")
+    suspend fun setArchived(walletId: String, isArchived: Boolean)
+
+    @Query("SELECT COUNT(*) FROM wallets WHERE isArchived = 0")
+    suspend fun countActive(): Int
 
     @Query("SELECT * FROM wallets WHERE id = :walletId")
     suspend fun getById(walletId: String): WalletEntity?
@@ -62,6 +78,27 @@ interface WalletDao {
         """,
     )
     fun observeActiveWalletsWithBalance(): Flow<List<WalletBalanceRow>>
+
+    @Query(
+        """
+        SELECT w.*,
+            w.openingBalanceCentavos + COALESCE(SUM(
+                CASE
+                    WHEN t.type IN ('INCOME', 'TRANSFER_IN', 'DEBT_BORROWED', 'DEBT_REPAYMENT_IN', 'ADJUSTMENT_IN')
+                        THEN t.amountCentavos
+                    WHEN t.type IN ('EXPENSE', 'TRANSFER_OUT', 'DEBT_LENT', 'DEBT_REPAYMENT_OUT', 'ADJUSTMENT_OUT')
+                        THEN -t.amountCentavos
+                    ELSE 0
+                END
+            ), 0) AS balanceCentavos
+        FROM wallets w
+        LEFT JOIN transactions t ON t.walletId = w.id
+        WHERE w.isArchived = 1
+        GROUP BY w.id
+        ORDER BY w.sortOrder ASC, w.name ASC
+        """,
+    )
+    fun observeArchivedWalletsWithBalance(): Flow<List<WalletBalanceRow>>
 
     @Query(
         """

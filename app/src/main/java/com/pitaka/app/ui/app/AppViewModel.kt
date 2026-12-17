@@ -2,18 +2,24 @@ package com.pitaka.app.ui.app
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.pitaka.app.data.repository.AppUpdateRepository
 import com.pitaka.app.data.repository.SettingsRepository
+import com.pitaka.app.domain.model.AppUpdateState
 import com.pitaka.app.domain.model.ThemeMode
+import com.pitaka.app.domain.model.ThemePalette
 import com.pitaka.app.domain.usecase.PerformUndoUseCase
 import com.pitaka.app.domain.usecase.UndoAction
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 data class AppUiState(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val themePalette: ThemePalette = ThemePalette.COBALT,
     val appLockEnabled: Boolean = false,
     val hideInRecents: Boolean = false,
 )
@@ -22,15 +28,18 @@ class AppViewModel(
     private val settingsRepository: SettingsRepository,
     private val performUndoUseCase: PerformUndoUseCase,
     private val feedbackBus: UiFeedbackBus,
+    private val appUpdateRepository: AppUpdateRepository? = null,
 ) : ViewModel() {
 
     val uiState: StateFlow<AppUiState> = combine(
         settingsRepository.themeMode,
+        settingsRepository.themePalette,
         settingsRepository.appLockEnabled,
         settingsRepository.hideInRecents,
-    ) { themeMode, appLockEnabled, hideInRecents ->
+    ) { themeMode, themePalette, appLockEnabled, hideInRecents ->
         AppUiState(
             themeMode = themeMode,
+            themePalette = themePalette,
             appLockEnabled = appLockEnabled,
             hideInRecents = hideInRecents,
         )
@@ -39,6 +48,7 @@ class AppViewModel(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = AppUiState(
             themeMode = settingsRepository.themeMode.value,
+            themePalette = settingsRepository.themePalette.value,
             appLockEnabled = settingsRepository.appLockEnabled.value,
             hideInRecents = settingsRepository.hideInRecents.value,
         ),
@@ -46,11 +56,18 @@ class AppViewModel(
 
     val feedbackEvents: Flow<FeedbackEvent> = feedbackBus.events
 
+    val updateState: StateFlow<AppUpdateState> =
+        appUpdateRepository?.state ?: MutableStateFlow(AppUpdateState.Idle)
+
     val isAppLockEnabledNow: Boolean
         get() = settingsRepository.appLockEnabled.value
 
     fun setThemeMode(mode: ThemeMode) {
         settingsRepository.setThemeMode(mode)
+    }
+
+    fun setThemePalette(palette: ThemePalette) {
+        settingsRepository.setThemePalette(palette)
     }
 
     fun setAppLockEnabled(enabled: Boolean) {
@@ -60,5 +77,51 @@ class AppViewModel(
     suspend fun performUndo(action: UndoAction): Result<Unit> = runCatching {
         performUndoUseCase(action)
         feedbackBus.emit("Undone")
+    }
+
+    fun checkForUpdatesIfDue() {
+        val repo = appUpdateRepository ?: return
+        viewModelScope.launch {
+            repo.checkForUpdates(manual = false)
+        }
+    }
+
+    fun checkForUpdatesManually() {
+        val repo = appUpdateRepository ?: return
+        viewModelScope.launch {
+            repo.checkForUpdates(manual = true)
+            if (repo.state.value is AppUpdateState.UpToDate) {
+                feedbackBus.emit("Pitaka v${repo.currentVersionName} is up to date")
+            }
+        }
+    }
+
+    fun startUpdateDownload(canInstallPackages: () -> Boolean) {
+        appUpdateRepository?.startDownload(
+            scope = viewModelScope,
+            canInstallPackages = canInstallPackages,
+        )
+    }
+
+    fun cancelUpdateDownload() {
+        appUpdateRepository?.cancelDownload()
+    }
+
+    fun dismissUpdatePrompt(versionName: String) {
+        appUpdateRepository?.dismissPromptForVersion(versionName)
+    }
+
+    fun onInstallPermissionGranted() {
+        appUpdateRepository?.markPermissionGrantedAndReady()
+    }
+
+    fun dismissUpdateError() {
+        appUpdateRepository?.clearTransientError()
+    }
+
+    fun postMessage(message: String) {
+        viewModelScope.launch {
+            feedbackBus.emit(message)
+        }
     }
 }

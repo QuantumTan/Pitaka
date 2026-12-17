@@ -1,5 +1,10 @@
 package com.pitaka.app.ui.dues
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -9,8 +14,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -18,34 +21,39 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,23 +67,27 @@ import com.pitaka.app.domain.model.BillOccurrenceItem
 import com.pitaka.app.domain.model.DebtWithBalance
 import com.pitaka.app.domain.calculator.Money
 import com.pitaka.app.domain.model.PersonUtangGroup
+import com.pitaka.app.domain.model.PlannedFlowDirection
 import com.pitaka.app.domain.model.WalletWithBalance
 import com.pitaka.app.ui.components.LabelValueRow
 import com.pitaka.app.ui.components.PaidLabel
 import com.pitaka.app.ui.components.PitakaChip
+import com.pitaka.app.ui.components.PitakaDatePickerDialog
 import com.pitaka.app.ui.components.PitakaDivider
 import com.pitaka.app.ui.components.PitakaModalSheet
 import com.pitaka.app.ui.components.PitakaSlidingSegmentBar
 import com.pitaka.app.ui.components.PrimaryButton
 import com.pitaka.app.ui.components.ScreenPadding
-import com.pitaka.app.ui.components.SecondaryButton
 import com.pitaka.app.ui.components.rememberReducedMotionEnabled
 import com.pitaka.app.ui.theme.PitakaAmountStyles
 import com.pitaka.app.ui.theme.PitakaThemeDefaults
 import kotlinx.coroutines.launch
-import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val ReadableDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -85,6 +97,7 @@ internal fun BillEditorSheet(
     expenseCategories: List<Category>,
     defaultWalletId: String?,
     todayEpochDay: Long,
+    isPlannedIncome: Boolean = false,
     onDismiss: () -> Unit,
     onSaveNew: suspend (
         title: String,
@@ -110,45 +123,59 @@ internal fun BillEditorSheet(
     val scope = rememberCoroutineScope()
     val reducedMotion = rememberReducedMotionEnabled()
 
-    val defaultBillsCatId = expenseCategories.firstOrNull {
-        it.id == StarterIds.CAT_EXPENSE_BILLS_ID
-    }?.id ?: expenseCategories.firstOrNull()?.id.orEmpty()
+    val defaultBillsCatId = if (isPlannedIncome) {
+        expenseCategories.firstOrNull { it.id == StarterIds.CAT_INCOME_SALARY_ID }?.id
+            ?: expenseCategories.firstOrNull()?.id.orEmpty()
+    } else {
+        expenseCategories.firstOrNull {
+            it.id == StarterIds.CAT_EXPENSE_BILLS_ID
+        }?.id ?: expenseCategories.firstOrNull()?.id.orEmpty()
+    }
 
-    var title by remember { mutableStateOf(existing?.rule?.title.orEmpty()) }
-    var amountInput by remember {
+    val formKey = existing?.rule?.id ?: if (isPlannedIncome) "new_income" else "new_bill"
+    var title by rememberSaveable(formKey) { mutableStateOf(existing?.rule?.title.orEmpty()) }
+    var amountInput by rememberSaveable(formKey) {
         mutableStateOf(
             existing?.rule?.defaultAmountCentavos?.let { centavosToPlainInput(it) }.orEmpty(),
         )
     }
-    var categoryId by remember { mutableStateOf(existing?.rule?.categoryId ?: defaultBillsCatId) }
-    var walletId by remember { mutableStateOf(existing?.rule?.defaultWalletId ?: defaultWalletId) }
-    var recurrence by remember { mutableStateOf(existing?.rule?.recurrence ?: BillRecurrence.MONTHLY) }
-    var dueDateInput by remember {
-        mutableStateOf(
-            LocalDate.ofEpochDay(existing?.occurrence?.dueEpochDay ?: (todayEpochDay + 7L)).toString(),
-        )
+    var categoryId by rememberSaveable(formKey) { mutableStateOf(existing?.rule?.categoryId ?: defaultBillsCatId) }
+    var walletId by rememberSaveable(formKey) { mutableStateOf(existing?.rule?.defaultWalletId ?: defaultWalletId) }
+    var recurrence by rememberSaveable(formKey) { mutableStateOf(existing?.rule?.recurrence ?: BillRecurrence.MONTHLY) }
+    var dueEpochDay by rememberSaveable(formKey) {
+        mutableStateOf(existing?.occurrence?.dueEpochDay ?: (todayEpochDay + 7L))
     }
-    var remindDays by remember { mutableIntStateOf(existing?.rule?.remindDaysBefore ?: 2) }
+    var remindDays by rememberSaveable(formKey) { mutableIntStateOf(existing?.rule?.remindDaysBefore ?: 2) }
     var titleError by remember { mutableStateOf<String?>(null) }
     var amountError by remember { mutableStateOf<String?>(null) }
-    var dueDateError by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
 
-    PitakaModalSheet(onDismissRequest = { if (!isSaving) onDismiss() }) {
+    val extended = PitakaThemeDefaults.colors
+    val dueDateLabel = remember(dueEpochDay) {
+        LocalDate.ofEpochDay(dueEpochDay).format(ReadableDateFormatter)
+    }
+
+    PitakaModalSheet(
+        onDismissRequest = { if (!isSaving) onDismiss() },
+        dismissOnBackPress = !isSaving,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = ScreenPadding, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = if (existing == null) "New bill" else "Edit bill",
+                text = when {
+                    existing != null && isPlannedIncome -> "Edit planned income"
+                    existing != null -> "Edit bill"
+                    isPlannedIncome -> "New planned income"
+                    else -> "New bill"
+                },
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.semantics { heading() },
             )
@@ -160,12 +187,16 @@ internal fun BillEditorSheet(
                     titleError = null
                     errorMessage = null
                 },
-                label = { Text("Bill name") },
-                placeholder = { Text("Meralco, Internet, Rent") },
+                label = { Text(if (isPlannedIncome) "Income name" else "Bill name") },
+                placeholder = { Text(if (isPlannedIncome) "Sweldo, Allowance, Freelance" else "Meralco, Internet, Rent") },
                 isError = titleError != null,
                 supportingText = titleError?.let { err -> { Text(err) } },
                 singleLine = true,
                 shape = MaterialTheme.shapes.small,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Next,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -182,7 +213,10 @@ internal fun BillEditorSheet(
                 supportingText = amountError?.let { err -> { Text(err) } },
                 singleLine = true,
                 shape = MaterialTheme.shapes.small,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Done,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -205,45 +239,56 @@ internal fun BillEditorSheet(
                 }
             }
 
-            if (existing == null) {
-                OutlinedTextField(
-                    value = dueDateInput,
-                    onValueChange = {
-                        dueDateInput = it
-                        dueDateError = null
-                        errorMessage = null
-                    },
-                    label = { Text("Due date (YYYY-MM-DD)") },
-                    trailingIcon = {
-                        IconButton(onClick = { showDatePicker = true }) {
-                            Icon(
-                                imageVector = Icons.Rounded.CalendarToday,
-                                contentDescription = "Pick due date",
-                            )
-                        }
-                    },
-                    isError = dueDateError != null,
-                    supportingText = dueDateError?.let { err -> { Text(err) } },
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+            Text(
+                text = if (isPlannedIncome) "Expected date" else "Due date",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = extended.fill,
+                border = BorderStroke(1.dp, extended.divider),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "Pick due date",
+                        onClick = { showDatePicker = true },
+                    ),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    listOf(0L to "Today", 7L to "+7d", 15L to "+15d", 30L to "+30d").forEach { (offset, lbl) ->
-                        val target = LocalDate.ofEpochDay(todayEpochDay + offset).toString()
-                        PitakaChip(
-                            label = lbl,
-                            selected = dueDateInput == target,
-                            onClick = {
-                                dueDateInput = target
-                                dueDateError = null
-                            },
-                            reducedMotion = reducedMotion,
-                        )
-                    }
+                    Text(
+                        text = dueDateLabel,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.CalendarToday,
+                        contentDescription = "Pick due date",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(0L to "Today", 7L to "+7d", 15L to "+15d", 30L to "+30d").forEach { (offset, lbl) ->
+                    val target = todayEpochDay + offset
+                    PitakaChip(
+                        label = lbl,
+                        selected = dueEpochDay == target,
+                        onClick = { dueEpochDay = target },
+                        reducedMotion = reducedMotion,
+                    )
                 }
             }
 
@@ -319,16 +364,23 @@ internal fun BillEditorSheet(
             }
 
             PrimaryButton(
-                text = if (existing == null) "Save bill" else "Save changes",
+                text = when {
+                    existing != null -> "Save changes"
+                    isPlannedIncome -> "Save income"
+                    else -> "Save bill"
+                },
                 enabled = !isSaving,
+                isLoading = isSaving,
                 onClick = {
                     val centavos = Money.parsePesosToCentavos(amountInput)
-                    val parsedDate = runCatching { LocalDate.parse(dueDateInput.trim()) }.getOrNull()
                     when {
-                        title.trim().isEmpty() -> titleError = "Enter a bill name"
+                        title.trim().isEmpty() -> titleError = if (isPlannedIncome) {
+                            "Enter an income name"
+                        } else {
+                            "Enter a bill name"
+                        }
                         centavos == null || centavos <= 0L -> amountError = "Enter an amount above ₱0"
                         categoryId.isBlank() -> errorMessage = "Pick a category"
-                        existing == null && parsedDate == null -> dueDateError = "Use YYYY-MM-DD for due date"
                         else -> {
                             scope.launch {
                                 isSaving = true
@@ -339,7 +391,7 @@ internal fun BillEditorSheet(
                                         categoryId,
                                         walletId,
                                         recurrence,
-                                        parsedDate!!.toEpochDay(),
+                                        dueEpochDay,
                                         remindDays,
                                     )
                                 } else {
@@ -351,11 +403,15 @@ internal fun BillEditorSheet(
                                         walletId,
                                         recurrence,
                                         remindDays,
-                                        existing.occurrence.dueEpochDay,
+                                        dueEpochDay,
                                     )
                                 }
                                 isSaving = false
-                                if (res.isSuccess) onDismiss() else errorMessage = res.exceptionOrNull()?.message
+                                if (res.isSuccess) {
+                                    onDismiss()
+                                } else {
+                                    errorMessage = res.exceptionOrNull()?.message ?: "Could not save schedule."
+                                }
                             }
                         }
                     }
@@ -370,7 +426,10 @@ internal fun BillEditorSheet(
                         .fillMaxWidth()
                         .heightIn(min = 48.dp),
                 ) {
-                    Text("Delete bill", color = MaterialTheme.colorScheme.error)
+                    Text(
+                        text = if (isPlannedIncome) "Delete income" else "Delete bill",
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
             }
 
@@ -379,16 +438,14 @@ internal fun BillEditorSheet(
     }
 
     if (showDatePicker) {
-        val initialMillis = runCatching { LocalDate.parse(dueDateInput.trim()) }
-            .getOrElse { LocalDate.ofEpochDay(todayEpochDay + 7L) }
+        val initialMillis = LocalDate.ofEpochDay(dueEpochDay)
             .atStartOfDay(ZoneOffset.UTC)
             .toInstant()
             .toEpochMilli()
         PitakaDatePickerDialog(
             initialSelectedMillis = initialMillis,
             onConfirmDate = { selectedDate ->
-                dueDateInput = selectedDate.toString()
-                dueDateError = null
+                dueEpochDay = selectedDate.toEpochDay()
                 showDatePicker = false
             },
             onDismiss = { showDatePicker = false },
@@ -398,8 +455,20 @@ internal fun BillEditorSheet(
     if (showDeleteConfirm && existing != null && onDelete != null) {
         AlertDialog(
             onDismissRequest = { if (!isSaving) showDeleteConfirm = false },
+            shape = MaterialTheme.shapes.large,
             title = { Text("Delete ${existing.rule.title}?", style = MaterialTheme.typography.titleLarge) },
-            text = { Text("Removes this bill schedule. Already paid transactions stay in History.", style = MaterialTheme.typography.bodyMedium) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        text = if (isPlannedIncome) {
+                            "Removes this planned income schedule. Already logged transactions stay in History."
+                        } else {
+                            "Removes this bill schedule. Already paid transactions stay in History."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            },
             dismissButton = {
                 TextButton(
                     enabled = !isSaving,
@@ -418,7 +487,11 @@ internal fun BillEditorSheet(
                             isSaving = true
                             val res = onDelete(existing.rule.id)
                             isSaving = false
-                            if (res.isSuccess) onDismiss() else errorMessage = res.exceptionOrNull()?.message
+                            if (res.isSuccess) {
+                                onDismiss()
+                            } else {
+                                errorMessage = res.exceptionOrNull()?.message ?: "Could not delete schedule."
+                            }
                         }
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
@@ -442,8 +515,10 @@ internal fun PayBillSheet(
     val scope = rememberCoroutineScope()
     val reducedMotion = rememberReducedMotionEnabled()
 
-    var amountInput by remember { mutableStateOf(centavosToPlainInput(item.occurrence.expectedAmountCentavos)) }
-    var selectedWalletId by remember {
+    var amountInput by rememberSaveable(item.occurrence.id) {
+        mutableStateOf(centavosToPlainInput(item.occurrence.expectedAmountCentavos))
+    }
+    var selectedWalletId by rememberSaveable(item.occurrence.id) {
         mutableStateOf(
             item.rule.defaultWalletId?.takeIf { id -> wallets.any { it.wallet.id == id } }
                 ?: fallbackWalletId
@@ -455,19 +530,21 @@ internal fun PayBillSheet(
     var isSaving by remember { mutableStateOf(false) }
 
     val selectedWallet = wallets.firstOrNull { it.wallet.id == selectedWalletId }
+    val isIncome = item.rule.direction == PlannedFlowDirection.INCOME
 
-    PitakaModalSheet(onDismissRequest = { if (!isSaving) onDismiss() }) {
+    PitakaModalSheet(
+        onDismissRequest = { if (!isSaving) onDismiss() },
+        dismissOnBackPress = !isSaving,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = ScreenPadding, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Pay ${item.rule.title}",
+                text = if (isIncome) "Receive ${item.rule.title}" else "Pay ${item.rule.title}",
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.semantics { heading() },
             )
@@ -485,12 +562,15 @@ internal fun PayBillSheet(
                 supportingText = amountError?.let { err -> { Text(err) } },
                 singleLine = true,
                 shape = MaterialTheme.shapes.small,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Done,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
 
             Text(
-                text = "Pay from",
+                text = if (isIncome) "Deposit to" else "Pay from",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -528,8 +608,9 @@ internal fun PayBillSheet(
             }
 
             PrimaryButton(
-                text = "Mark paid",
+                text = if (isIncome) "Mark received" else "Mark paid",
                 enabled = !isSaving,
+                isLoading = isSaving,
                 onClick = {
                     val centavos = Money.parsePesosToCentavos(amountInput)
                     when {
@@ -540,7 +621,11 @@ internal fun PayBillSheet(
                                 isSaving = true
                                 val res = onConfirmPay(centavos, selectedWalletId)
                                 isSaving = false
-                                if (res.isSuccess) onDismiss() else errorMessage = res.exceptionOrNull()?.message
+                                if (res.isSuccess) {
+                                    onDismiss()
+                                } else {
+                                    errorMessage = res.exceptionOrNull()?.message ?: "Could not save payment."
+                                }
                             }
                         }
                     }
@@ -572,30 +657,39 @@ internal fun AddUtangSheet(
     ) -> Result<Unit>,
 ) {
     val scope = rememberCoroutineScope()
+    val extended = PitakaThemeDefaults.colors
     val reducedMotion = rememberReducedMotionEnabled()
 
-    var direction by remember { mutableStateOf(initialDirection) }
-    var personName by remember { mutableStateOf(initialPersonName) }
-    var amountInput by remember { mutableStateOf("") }
-    var dueDateInput by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
-    var updateWallet by remember { mutableStateOf(false) }
-    var selectedWalletId by remember {
+    var direction by rememberSaveable { mutableStateOf(initialDirection) }
+    var personName by rememberSaveable { mutableStateOf(initialPersonName) }
+    var amountInput by rememberSaveable { mutableStateOf("") }
+    var dueEpochDay by rememberSaveable { mutableStateOf<Long?>(null) }
+    var note by rememberSaveable { mutableStateOf("") }
+    var updateWallet by rememberSaveable { mutableStateOf(false) }
+    var selectedWalletId by rememberSaveable {
         mutableStateOf(defaultWalletId ?: wallets.firstOrNull()?.wallet?.id.orEmpty())
     }
     var personError by remember { mutableStateOf<String?>(null) }
     var amountError by remember { mutableStateOf<String?>(null) }
-    var dueDateError by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
 
-    PitakaModalSheet(onDismissRequest = { if (!isSaving) onDismiss() }) {
+    val matchingPeople = remember(people, personName) {
+        val query = personName.trim()
+        if (query.isEmpty()) people else people.filter { it.name.contains(query, ignoreCase = true) }
+    }
+    val dueDateLabel = remember(dueEpochDay) {
+        dueEpochDay?.let { LocalDate.ofEpochDay(it).format(ReadableDateFormatter) } ?: "No due date"
+    }
+
+    PitakaModalSheet(
+        onDismissRequest = { if (!isSaving) onDismiss() },
+        dismissOnBackPress = !isSaving,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = ScreenPadding, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -626,15 +720,19 @@ internal fun AddUtangSheet(
                 supportingText = personError?.let { err -> { Text(err) } },
                 singleLine = true,
                 shape = MaterialTheme.shapes.small,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Words,
+                    imeAction = ImeAction.Next,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            if (people.isNotEmpty()) {
+            if (matchingPeople.isNotEmpty()) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    people.take(8).forEach { person ->
+                    matchingPeople.take(8).forEach { person ->
                         PitakaChip(
                             label = person.name,
                             selected = personName.equals(person.name, ignoreCase = true),
@@ -645,6 +743,13 @@ internal fun AddUtangSheet(
                             reducedMotion = reducedMotion,
                         )
                     }
+                }
+                if (matchingPeople.size > 8) {
+                    Text(
+                        text = "Showing 8 of ${matchingPeople.size} people — type to filter",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
 
@@ -661,54 +766,71 @@ internal fun AddUtangSheet(
                 supportingText = amountError?.let { err -> { Text(err) } },
                 singleLine = true,
                 shape = MaterialTheme.shapes.small,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Next,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            OutlinedTextField(
-                value = dueDateInput,
-                onValueChange = {
-                    dueDateInput = it
-                    dueDateError = null
-                    errorMessage = null
-                },
-                label = { Text("Due date (optional, YYYY-MM-DD)") },
-                trailingIcon = {
-                    IconButton(onClick = { showDatePicker = true }) {
-                        Icon(
-                            imageVector = Icons.Rounded.CalendarToday,
-                            contentDescription = "Pick due date",
-                        )
-                    }
-                },
-                isError = dueDateError != null,
-                supportingText = dueDateError?.let { err -> { Text(err) } },
-                singleLine = true,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth(),
+            Text(
+                text = "Due date (optional)",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = extended.fill,
+                border = BorderStroke(1.dp, extended.divider),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "Pick due date",
+                        onClick = { showDatePicker = true },
+                    ),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = dueDateLabel,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (dueEpochDay != null) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.CalendarToday,
+                        contentDescription = "Pick due date",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 PitakaChip(
                     label = "No date",
-                    selected = dueDateInput.isBlank(),
-                    onClick = {
-                        dueDateInput = ""
-                        dueDateError = null
-                    },
+                    selected = dueEpochDay == null,
+                    onClick = { dueEpochDay = null },
                     reducedMotion = reducedMotion,
                 )
                 listOf(7L to "+7d", 15L to "+15d", 30L to "+30d").forEach { (offset, lbl) ->
-                    val target = LocalDate.ofEpochDay(todayEpochDay + offset).toString()
+                    val target = todayEpochDay + offset
                     PitakaChip(
                         label = lbl,
-                        selected = dueDateInput == target,
-                        onClick = {
-                            dueDateInput = target
-                            dueDateError = null
-                        },
+                        selected = dueEpochDay == target,
+                        onClick = { dueEpochDay = target },
                         reducedMotion = reducedMotion,
                     )
                 }
@@ -720,6 +842,10 @@ internal fun AddUtangSheet(
                 label = { Text("Note (optional)") },
                 singleLine = true,
                 shape = MaterialTheme.shapes.small,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Done,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -785,17 +911,12 @@ internal fun AddUtangSheet(
             PrimaryButton(
                 text = "Save utang",
                 enabled = !isSaving,
+                isLoading = isSaving,
                 onClick = {
                     val centavos = Money.parsePesosToCentavos(amountInput)
-                    val dueDay = if (dueDateInput.isBlank()) {
-                        null
-                    } else {
-                        runCatching { LocalDate.parse(dueDateInput.trim()).toEpochDay() }.getOrNull()
-                    }
                     when {
                         personName.trim().isEmpty() -> personError = "Enter a person's name"
                         centavos == null || centavos <= 0L -> amountError = "Enter an amount above ₱0"
-                        dueDateInput.isNotBlank() && dueDay == null -> dueDateError = "Use YYYY-MM-DD for due date"
                         updateWallet && selectedWalletId.isBlank() -> errorMessage = "Pick a wallet"
                         else -> {
                             scope.launch {
@@ -804,13 +925,17 @@ internal fun AddUtangSheet(
                                     personName,
                                     direction,
                                     centavos,
-                                    dueDay,
+                                    dueEpochDay,
                                     note,
                                     updateWallet,
                                     if (updateWallet) selectedWalletId else null,
                                 )
                                 isSaving = false
-                                if (res.isSuccess) onDismiss() else errorMessage = res.exceptionOrNull()?.message
+                                if (res.isSuccess) {
+                                    onDismiss()
+                                } else {
+                                    errorMessage = res.exceptionOrNull()?.message ?: "Could not save utang."
+                                }
                             }
                         }
                     }
@@ -821,16 +946,14 @@ internal fun AddUtangSheet(
     }
 
     if (showDatePicker) {
-        val initialMillis = runCatching { LocalDate.parse(dueDateInput.trim()) }
-            .getOrElse { LocalDate.ofEpochDay(todayEpochDay + 7L) }
+        val initialMillis = LocalDate.ofEpochDay(dueEpochDay ?: (todayEpochDay + 7L))
             .atStartOfDay(ZoneOffset.UTC)
             .toInstant()
             .toEpochMilli()
         PitakaDatePickerDialog(
             initialSelectedMillis = initialMillis,
             onConfirmDate = { selectedDate ->
-                dueDateInput = selectedDate.toString()
-                dueDateError = null
+                dueEpochDay = selectedDate.toEpochDay()
                 showDatePicker = false
             },
             onDismiss = { showDatePicker = false },
@@ -844,36 +967,46 @@ internal fun PersonUtangSheet(
     group: PersonUtangGroup,
     todayEpochDay: Long,
     paymentsByDebtId: Map<String, List<DebtPayment>>,
+    justSettledDebtIds: Set<String> = emptySet(),
+    defaultWalletId: String? = null,
+    defaultWalletName: String? = null,
     onDismiss: () -> Unit,
     onAddAnotherForPerson: () -> Unit,
     onStartPayment: (DebtWithBalance) -> Unit,
+    onQuickSettleFull: (suspend (DebtWithBalance, String) -> Result<Unit>)? = null,
     onUpdateDueDate: suspend (debtId: String, dueEpochDay: Long?) -> Result<Unit>,
     onDeletePayment: suspend (paymentId: String) -> Result<Unit>,
     onDeleteDebt: suspend (debtId: String) -> Result<Unit>,
+    onNotify: (String) -> Unit = {},
 ) {
     val extended = PitakaThemeDefaults.colors
+    val context = LocalContext.current
+    val largeFont = LocalDensity.current.fontScale >= 1.35f
     val scope = rememberCoroutineScope()
+    val reducedMotion = rememberReducedMotionEnabled()
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var datePickerDebt by remember { mutableStateOf<DebtWithBalance?>(null) }
+    var confirmQuickSettleDebt by remember { mutableStateOf<DebtWithBalance?>(null) }
     var confirmDeleteDebt by remember { mutableStateOf<DebtWithBalance?>(null) }
     var confirmDeletePayment by remember { mutableStateOf<DebtPayment?>(null) }
+    var isSettlingId by remember { mutableStateOf<String?>(null) }
 
-    PitakaModalSheet(onDismissRequest = onDismiss) {
+    PitakaModalSheet(
+        onDismissRequest = { if (isSettlingId == null) onDismiss() },
+        dismissOnBackPress = isSettlingId == null,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = ScreenPadding, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (largeFont) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Text(
                         text = group.personName,
                         style = MaterialTheme.typography.titleLarge,
@@ -884,23 +1017,71 @@ internal fun PersonUtangSheet(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (group.allSettled) {
+                        PaidLabel(animateSlam = group.debts.any { it.debt.id in justSettledDebtIds })
+                    } else {
+                        Text(
+                            text = Money.formatPhp(group.totalRemainingCentavos),
+                            style = PitakaAmountStyles.section,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                        )
+                    }
                 }
-                if (group.allSettled) {
-                    PaidLabel()
-                } else {
-                    Text(
-                        text = Money.formatPhp(group.totalRemainingCentavos),
-                        style = PitakaAmountStyles.section,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                    )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = group.personName,
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        Text(
+                            text = if (group.direction == DebtDirection.I_OWE) "I owe" else "Owed to me",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (group.allSettled) {
+                        PaidLabel(animateSlam = group.debts.any { it.debt.id in justSettledDebtIds })
+                    } else {
+                        Text(
+                            text = Money.formatPhp(group.totalRemainingCentavos),
+                            style = PitakaAmountStyles.section,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
 
-            SecondaryButton(
-                text = "Add entry for ${group.personName}",
-                onClick = onAddAnotherForPerson,
-            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PitakaChip(
+                    label = "Add entry for ${group.personName}",
+                    selected = false,
+                    onClick = onAddAnotherForPerson,
+                    reducedMotion = reducedMotion,
+                )
+                PitakaChip(
+                    label = "Copy summary",
+                    selected = false,
+                    leadingIcon = Icons.Outlined.ContentCopy,
+                    onClick = {
+                        val summary = formatUtangSummaryForClipboard(group = group, todayEpochDay = todayEpochDay)
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        clipboard?.setPrimaryClip(ClipData.newPlainText("Pitaka utang summary", summary))
+                        onNotify("Copied summary for ${group.personName}")
+                    },
+                    reducedMotion = reducedMotion,
+                )
+            }
 
             errorMessage?.let { err ->
                 Text(
@@ -954,7 +1135,7 @@ internal fun PersonUtangSheet(
                             )
                         }
                         if (isSettled) {
-                            PaidLabel()
+                            PaidLabel(animateSlam = debt.debt.id in justSettledDebtIds)
                         } else {
                             Text(
                                 text = Money.formatPhp(debt.remainingCentavos),
@@ -981,6 +1162,18 @@ internal fun PersonUtangSheet(
                                     color = MaterialTheme.colorScheme.primary,
                                 )
                             }
+                            if (onQuickSettleFull != null && defaultWalletId != null) {
+                                TextButton(
+                                    enabled = isSettlingId == null,
+                                    onClick = { confirmQuickSettleDebt = debt },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) {
+                                    Text(
+                                        text = if (isSettlingId == debt.debt.id) "Settling…" else "Mark BAYAD",
+                                        color = extended.positive,
+                                    )
+                                }
+                            }
                             TextButton(
                                 onClick = { datePickerDebt = debt },
                                 modifier = Modifier.heightIn(min = 48.dp),
@@ -995,7 +1188,9 @@ internal fun PersonUtangSheet(
                                     onClick = {
                                         scope.launch {
                                             val res = onUpdateDueDate(debt.debt.id, null)
-                                            if (res.isFailure) errorMessage = res.exceptionOrNull()?.message
+                                            if (res.isFailure) {
+                                                errorMessage = res.exceptionOrNull()?.message ?: "Could not clear due date."
+                                            }
                                         }
                                     },
                                     modifier = Modifier.heightIn(min = 48.dp),
@@ -1007,7 +1202,7 @@ internal fun PersonUtangSheet(
                         IconButton(onClick = { confirmDeleteDebt = debt }) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = "Delete utang",
+                                contentDescription = "Delete ${debt.debt.note.ifBlank { "utang" }}",
                                 tint = MaterialTheme.colorScheme.error,
                             )
                         }
@@ -1046,7 +1241,7 @@ internal fun PersonUtangSheet(
                                 IconButton(onClick = { confirmDeletePayment = p }) {
                                     Icon(
                                         imageVector = Icons.Rounded.DeleteOutline,
-                                        contentDescription = "Delete payment",
+                                        contentDescription = "Delete ${Money.formatPhp(p.amountCentavos)} payment",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -1057,6 +1252,56 @@ internal fun PersonUtangSheet(
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+
+    confirmQuickSettleDebt?.let { debt ->
+        val walletId = defaultWalletId
+        if (walletId != null && onQuickSettleFull != null) {
+            val walletLabel = defaultWalletName ?: "default wallet"
+            val verbPhrase = if (group.direction == DebtDirection.I_OWE) {
+                "Record a full payment of ${Money.formatPhp(debt.remainingCentavos)} from $walletLabel?"
+            } else {
+                "Record full collection of ${Money.formatPhp(debt.remainingCentavos)} into $walletLabel?"
+            }
+            AlertDialog(
+                onDismissRequest = { if (isSettlingId == null) confirmQuickSettleDebt = null },
+                shape = MaterialTheme.shapes.large,
+                title = { Text("Mark BAYAD in full?", style = MaterialTheme.typography.titleLarge) },
+                text = {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                        Text(text = verbPhrase, style = MaterialTheme.typography.bodyMedium)
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        enabled = isSettlingId == null,
+                        onClick = { confirmQuickSettleDebt = null },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text("Cancel")
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = isSettlingId == null,
+                        onClick = {
+                            confirmQuickSettleDebt = null
+                            scope.launch {
+                                isSettlingId = debt.debt.id
+                                val res = onQuickSettleFull(debt, walletId)
+                                isSettlingId = null
+                                if (res.isFailure) {
+                                    errorMessage = res.exceptionOrNull()?.message ?: "Could not settle utang."
+                                }
+                            }
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text("Mark BAYAD", color = extended.positive)
+                    }
+                },
+            )
         }
     }
 
@@ -1071,7 +1316,9 @@ internal fun PersonUtangSheet(
                 datePickerDebt = null
                 scope.launch {
                     val res = onUpdateDueDate(debt.debt.id, selectedDate.toEpochDay())
-                    if (res.isFailure) errorMessage = res.exceptionOrNull()?.message
+                    if (res.isFailure) {
+                        errorMessage = res.exceptionOrNull()?.message ?: "Could not update due date."
+                    }
                 }
             },
             onDismiss = { datePickerDebt = null },
@@ -1081,8 +1328,13 @@ internal fun PersonUtangSheet(
     confirmDeleteDebt?.let { debt ->
         AlertDialog(
             onDismissRequest = { confirmDeleteDebt = null },
+            shape = MaterialTheme.shapes.large,
             title = { Text("Delete this utang?", style = MaterialTheme.typography.titleLarge) },
-            text = { Text("Removes this utang entry and its payment history.", style = MaterialTheme.typography.bodyMedium) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Removes this utang entry and its payment history.", style = MaterialTheme.typography.bodyMedium)
+                }
+            },
             dismissButton = {
                 TextButton(
                     onClick = { confirmDeleteDebt = null },
@@ -1097,7 +1349,9 @@ internal fun PersonUtangSheet(
                         confirmDeleteDebt = null
                         scope.launch {
                             val res = onDeleteDebt(debt.debt.id)
-                            if (res.isFailure) errorMessage = res.exceptionOrNull()?.message
+                            if (res.isFailure) {
+                                errorMessage = res.exceptionOrNull()?.message ?: "Could not delete utang."
+                            }
                         }
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
@@ -1111,8 +1365,13 @@ internal fun PersonUtangSheet(
     confirmDeletePayment?.let { payment ->
         AlertDialog(
             onDismissRequest = { confirmDeletePayment = null },
+            shape = MaterialTheme.shapes.large,
             title = { Text("Delete this payment?", style = MaterialTheme.typography.titleLarge) },
-            text = { Text("Removes ${Money.formatPhp(payment.amountCentavos)} and updates the remaining balance.", style = MaterialTheme.typography.bodyMedium) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Removes ${Money.formatPhp(payment.amountCentavos)} and updates the remaining balance.", style = MaterialTheme.typography.bodyMedium)
+                }
+            },
             dismissButton = {
                 TextButton(
                     onClick = { confirmDeletePayment = null },
@@ -1127,7 +1386,9 @@ internal fun PersonUtangSheet(
                         confirmDeletePayment = null
                         scope.launch {
                             val res = onDeletePayment(payment.id)
-                            if (res.isFailure) errorMessage = res.exceptionOrNull()?.message
+                            if (res.isFailure) {
+                                errorMessage = res.exceptionOrNull()?.message ?: "Could not delete payment."
+                            }
                         }
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
@@ -1151,23 +1412,25 @@ internal fun RecordDebtPaymentSheet(
     val scope = rememberCoroutineScope()
     val reducedMotion = rememberReducedMotionEnabled()
 
-    var amountInput by remember { mutableStateOf(centavosToPlainInput(debt.remainingCentavos)) }
-    var selectedWalletId by remember {
+    var amountInput by rememberSaveable(debt.debt.id) { mutableStateOf(centavosToPlainInput(debt.remainingCentavos)) }
+    var selectedWalletId by rememberSaveable(debt.debt.id) {
         mutableStateOf(defaultWalletId ?: wallets.firstOrNull()?.wallet?.id.orEmpty())
     }
-    var note by remember { mutableStateOf("") }
+    var note by rememberSaveable(debt.debt.id) { mutableStateOf("") }
     var amountError by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
 
+    val selectedWallet = wallets.firstOrNull { it.wallet.id == selectedWalletId }
     val verb = if (debt.debt.direction == DebtDirection.I_OWE) "Pay" else "Collect from"
 
-    PitakaModalSheet(onDismissRequest = { if (!isSaving) onDismiss() }) {
+    PitakaModalSheet(
+        onDismissRequest = { if (!isSaving) onDismiss() },
+        dismissOnBackPress = !isSaving,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = ScreenPadding, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1195,7 +1458,10 @@ internal fun RecordDebtPaymentSheet(
                 supportingText = amountError?.let { err -> { Text(err) } },
                 singleLine = true,
                 shape = MaterialTheme.shapes.small,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Next,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -1250,12 +1516,23 @@ internal fun RecordDebtPaymentSheet(
                 }
             }
 
+            if (selectedWallet != null) {
+                LabelValueRow(
+                    label = "${selectedWallet.wallet.name} balance",
+                    value = Money.formatPhp(selectedWallet.balanceCentavos),
+                )
+            }
+
             OutlinedTextField(
                 value = note,
                 onValueChange = { note = it },
                 label = { Text("Note (optional)") },
                 singleLine = true,
                 shape = MaterialTheme.shapes.small,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Done,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -1271,6 +1548,7 @@ internal fun RecordDebtPaymentSheet(
             PrimaryButton(
                 text = "Save payment",
                 enabled = !isSaving,
+                isLoading = isSaving,
                 onClick = {
                     val centavos = Money.parsePesosToCentavos(amountInput)
                     when {
@@ -1283,7 +1561,11 @@ internal fun RecordDebtPaymentSheet(
                                 isSaving = true
                                 val res = onConfirmPayment(centavos, selectedWalletId, note)
                                 isSaving = false
-                                if (res.isSuccess) onDismiss() else errorMessage = res.exceptionOrNull()?.message
+                                if (res.isSuccess) {
+                                    onDismiss()
+                                } else {
+                                    errorMessage = res.exceptionOrNull()?.message ?: "Could not save payment."
+                                }
                             }
                         }
                     }
@@ -1294,41 +1576,25 @@ internal fun RecordDebtPaymentSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun PitakaDatePickerDialog(
-    initialSelectedMillis: Long,
-    onConfirmDate: (LocalDate) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialSelectedMillis)
-    DatePickerDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val millis = datePickerState.selectedDateMillis
-                    if (millis != null) {
-                        val picked = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
-                        onConfirmDate(picked)
-                    } else {
-                        onDismiss()
-                    }
-                },
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Text("Select")
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Text("Cancel")
-            }
-        },
-    ) {
-        DatePicker(state = datePickerState)
+internal fun formatUtangSummaryForClipboard(
+    group: PersonUtangGroup,
+    todayEpochDay: Long,
+): String = buildString {
+    val header = if (group.direction == DebtDirection.I_OWE) {
+        "Pitaka utang summary (I owe ${group.personName})"
+    } else {
+        "Pitaka utang summary (${group.personName})"
     }
-}
+    appendLine(header)
+    val openDebts = group.debts.filter { it.remainingCentavos > 0L }
+    if (openDebts.isEmpty()) {
+        appendLine("Status: BAYAD in full")
+    } else {
+        openDebts.forEach { d ->
+            val label = d.debt.note.ifBlank { "Utang" }
+            val due = d.debt.dueEpochDay?.let { " (${formatDueBadge(it, todayEpochDay)})" }.orEmpty()
+            appendLine("- $label$due: ${Money.formatPhp(d.remainingCentavos)}")
+        }
+        append("Total remaining: ${Money.formatPhp(group.totalRemainingCentavos)}")
+    }
+}.trim()

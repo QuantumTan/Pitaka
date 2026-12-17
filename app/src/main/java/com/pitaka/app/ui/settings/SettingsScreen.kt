@@ -1,55 +1,151 @@
 package com.pitaka.app.ui.settings
 
+import android.Manifest
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.EventAvailable
+import androidx.compose.material.icons.outlined.EventRepeat
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PieChart
+import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.SaveAlt
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.pitaka.app.data.local.PitakaDatabase
+import com.pitaka.app.BuildConfig
+import com.pitaka.app.data.reminders.PitakaNotificationHelper
+import com.pitaka.app.domain.model.AppUpdateState
+import com.pitaka.app.domain.model.Category
+import com.pitaka.app.domain.model.CategoryDirection
+import com.pitaka.app.domain.model.ReminderKind
+import com.pitaka.app.domain.model.ReminderPreferences
 import com.pitaka.app.domain.model.ThemeMode
+import com.pitaka.app.domain.model.ThemePalette
+import com.pitaka.app.domain.model.TransactionType
+import com.pitaka.app.ui.components.CATEGORY_ICON_OPTIONS
+import com.pitaka.app.ui.components.CategoryIcon
+import com.pitaka.app.ui.components.EmptyState
+import com.pitaka.app.ui.components.PitakaChip
 import com.pitaka.app.ui.components.PitakaDivider
 import com.pitaka.app.ui.components.PitakaListRow
+import com.pitaka.app.ui.components.PitakaModalSheet
 import com.pitaka.app.ui.components.PitakaSlidingSegmentBar
 import com.pitaka.app.ui.components.PrimaryButton
 import com.pitaka.app.ui.components.ScreenPadding
 import com.pitaka.app.ui.components.ScreenTitle
 import com.pitaka.app.ui.components.SectionHeader
+import com.pitaka.app.ui.components.ToneIcon
+import com.pitaka.app.ui.components.passbookSpineCraft
+import com.pitaka.app.ui.components.pitakaScreenContentPadding
 import com.pitaka.app.ui.components.rememberReducedMotionEnabled
+import com.pitaka.app.ui.components.tactilePress
+import com.pitaka.app.ui.theme.CategoryTone
 import com.pitaka.app.ui.theme.PitakaThemeDefaults
+import com.pitaka.app.ui.theme.displayName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -58,7 +154,29 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 
+private val BackupDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
+private val MemberSinceFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.US)
+private val AVATAR_COLOR_NAMES = listOf(
+    "Cobalt",
+    "Terracotta",
+    "Peso green",
+    "Hibiscus",
+    "Indigo",
+    "Sea teal",
+    "Brass amber",
+    "Vermilion",
+)
+
+private enum class SettingsSubPage {
+    MAIN,
+    APPEARANCE,
+    NOTIFICATIONS,
+    CATEGORIES,
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     themeMode: ThemeMode,
@@ -74,20 +192,129 @@ fun SettingsScreen(
     onRestoreBackupJson: suspend (String) -> Result<Unit>,
     onBuildCsvExport: suspend () -> Result<String>,
     onNotify: (String) -> Unit,
+    themePalette: ThemePalette = ThemePalette.COBALT,
+    onSelectThemePalette: (ThemePalette) -> Unit = {},
+    billRemindersEnabled: Boolean = true,
+    billReminderHour: Int = 8,
+    onToggleBillReminders: (Boolean) -> Unit = {},
+    onSelectBillReminderHour: (Int) -> Unit = {},
+    reminders: ReminderPreferences = ReminderPreferences(
+        billRemindersEnabled = billRemindersEnabled,
+        billReminderHour = billReminderHour,
+    ),
+    onToggleReminder: (ReminderKind, Boolean) -> Unit = { kind, enabled ->
+        if (kind == ReminderKind.BILLS) onToggleBillReminders(enabled)
+    },
+    onSelectReminderHour: (ReminderKind, Int) -> Unit = { kind, hour ->
+        if (kind == ReminderKind.BILLS) onSelectBillReminderHour(hour)
+    },
+    onCheckRemindersNow: () -> Unit = {},
+    onSendTestNotification: () -> Unit = {},
+    onMarkBackupSaved: () -> Unit = {},
+    showLoggingStreak: Boolean = true,
+    onToggleShowLoggingStreak: (Boolean) -> Unit = {},
+    profileDisplayName: String = "",
+    profileTagline: String = "",
+    profileAvatarToneIndex: Int = 0,
+    memberSinceMillis: Long = 0L,
+    walletCount: Int = 0,
+    goalsCount: Int = 0,
+    loggingStreakDays: Int = 0,
+    expenseCategories: List<Category> = emptyList(),
+    incomeCategories: List<Category> = emptyList(),
+    onCreateCategory: (suspend (name: String, direction: CategoryDirection, iconKey: String) -> Result<Unit>)? = null,
+    onUpdateCategory: (suspend (categoryId: String, name: String, iconKey: String) -> Result<Unit>)? = null,
+    onDeleteCategory: (suspend (categoryId: String, categoryName: String) -> Result<Unit>)? = null,
+    onUpdateProfile: (displayName: String, tagline: String, avatarToneIndex: Int) -> Unit = { _, _, _ -> },
+    onOpenWallets: () -> Unit = {},
+    onOpenSavings: () -> Unit = {},
+    onOpenBudgets: () -> Unit = {},
+    onOpenRoutines: () -> Unit = {},
+    appVersionName: String = BuildConfig.VERSION_NAME,
+    updateState: AppUpdateState = AppUpdateState.Idle,
+    onCheckForUpdates: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    BackHandler(onBack = onBack)
-
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val extended = PitakaThemeDefaults.colors
     val reducedMotion = rememberReducedMotionEnabled()
-    val systemInsets = WindowInsets.systemBars.asPaddingValues()
+    val saveableStateHolder = rememberSaveableStateHolder()
+    val mainListState = rememberLazyListState()
+
+    var activeSubPage by rememberSaveable { mutableStateOf(SettingsSubPage.MAIN) }
+    var showEditProfileDialog by rememberSaveable { mutableStateOf(false) }
+    var editingTimeReminderKindName by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val editingTimeReminder = remember(editingTimeReminderKindName, reminders) {
+        val kind = editingTimeReminderKindName?.let { runCatching { ReminderKind.valueOf(it) }.getOrNull() }
+            ?: return@remember null
+        when (kind) {
+            ReminderKind.BILLS -> ReminderTimePickerSpec(kind, "Bill reminder time", reminders.billReminderHour, DAILY_MORNING_PRESETS)
+            ReminderKind.UTANG -> ReminderTimePickerSpec(kind, "Utang reminder time", reminders.utangReminderHour, DAILY_MORNING_PRESETS)
+            ReminderKind.DAILY_NUDGE -> ReminderTimePickerSpec(kind, "Daily check-in time", reminders.dailyNudgeHour, DAILY_EVENING_PRESETS)
+            ReminderKind.WEEKLY_RECAP -> ReminderTimePickerSpec(kind, "Weekly recap time", reminders.weeklyRecapHour, WEEKLY_SUNDAY_PRESETS)
+            ReminderKind.SAVINGS_DEADLINE -> ReminderTimePickerSpec(kind, "Alkansya deadline time", reminders.savingsReminderHour, DAILY_MORNING_PRESETS)
+        }
+    }
 
     var statusError by remember { mutableStateOf<String?>(null) }
     var lockError by remember { mutableStateOf<String?>(null) }
+    var hasNotificationPermission by remember {
+        mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU)
+    }
+    var notificationPermissionDenied by remember { mutableStateOf(false) }
+    var pendingPermissionAction by remember { mutableStateOf<PendingNotificationAction?>(null) }
     var pendingRestoreJson by remember { mutableStateOf<String?>(null) }
     var isBusy by remember { mutableStateOf(false) }
+
+    // Only intercept Back when on a nested sub-page; root PitakaApp handles exiting Profile.
+    BackHandler(enabled = activeSubPage != SettingsSubPage.MAIN) {
+        activeSubPage = SettingsSubPage.MAIN
+    }
+
+    LifecycleResumeEffect(Unit) {
+        val granted = PitakaNotificationHelper.canPostNotifications(context)
+        hasNotificationPermission = granted
+        if (granted) {
+            notificationPermissionDenied = false
+        }
+        onPauseOrDispose {}
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasNotificationPermission = granted
+        val action = pendingPermissionAction
+        pendingPermissionAction = null
+        if (granted) {
+            notificationPermissionDenied = false
+            when (action) {
+                is PendingNotificationAction.EnableReminder -> onToggleReminder(action.kind, true)
+                PendingNotificationAction.SendTest -> onSendTestNotification()
+                PendingNotificationAction.CheckDue -> onCheckRemindersNow()
+                PendingNotificationAction.RequestOnly, null -> Unit
+            }
+        } else {
+            notificationPermissionDenied = true
+            if (action is PendingNotificationAction.EnableReminder) {
+                onToggleReminder(action.kind, false)
+            }
+        }
+    }
+
+    fun ensureNotificationPermissionThen(action: PendingNotificationAction, onReady: () -> Unit) {
+        val grantedNow = PitakaNotificationHelper.canPostNotifications(context)
+        hasNotificationPermission = grantedNow
+        if (grantedNow || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            notificationPermissionDenied = false
+            onReady()
+        } else {
+            pendingPermissionAction = action
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     val saveJsonLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json"),
@@ -108,6 +335,7 @@ fun SettingsScreen(
                     }
                 }
                 if (writeResult.isSuccess) {
+                    onMarkBackupSaved()
                     onNotify("JSON backup saved")
                 } else {
                     statusError = writeResult.exceptionOrNull()?.message ?: "Could not save file"
@@ -174,209 +402,227 @@ fun SettingsScreen(
         uncheckedBorderColor = MaterialTheme.colorScheme.outline,
     )
 
-    LazyColumn(
+    val listContentPadding = pitakaScreenContentPadding(
+        includeSystemBars = true,
+        topExtra = 8.dp,
+        bottomExtra = 32.dp,
+    )
+
+    val showPermissionBanner = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        !hasNotificationPermission &&
+        (reminders.anyEnabled || notificationPermissionDenied)
+
+    AnimatedContent(
+        targetState = activeSubPage,
+        transitionSpec = {
+            if (reducedMotion) {
+                EnterTransition.None togetherWith ExitTransition.None
+            } else {
+                val enteringSub = targetState != SettingsSubPage.MAIN
+                val enter = slideInHorizontally(
+                    animationSpec = tween(150, easing = FastOutSlowInEasing),
+                    initialOffsetX = { full ->
+                        if (enteringSub) (full * 0.08f).roundToInt() else -(full * 0.04f).roundToInt()
+                    },
+                ) + fadeIn(tween(120))
+                val exit = slideOutHorizontally(
+                    animationSpec = tween(100, easing = FastOutSlowInEasing),
+                    targetOffsetX = { full ->
+                        if (enteringSub) -(full * 0.04f).roundToInt() else (full * 0.08f).roundToInt()
+                    },
+                ) + fadeOut(tween(90))
+                enter togetherWith exit
+            }
+        },
+        label = "settingsSubPageTransition",
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(
-            top = systemInsets.calculateTopPadding() + 8.dp,
-            bottom = systemInsets.calculateBottomPadding() + 32.dp,
-            start = ScreenPadding,
-            end = ScreenPadding,
-        ),
-    ) {
-        item(key = "settings_title", contentType = "header") {
-            ScreenTitle(
-                title = "Settings",
-                onBack = onBack,
-            )
-        }
+    ) { page ->
+        saveableStateHolder.SaveableStateProvider("settings_${page.name}") {
+            when (page) {
+                SettingsSubPage.MAIN -> {
+                    MainSettingsPage(
+                        listState = mainListState,
+                        themeMode = themeMode,
+                    themePalette = themePalette,
+                    appLockEnabled = appLockEnabled,
+                    canUseAppLock = canUseAppLock,
+                    hideInRecents = hideInRecents,
+                    lastBackupMillis = lastBackupMillis,
+                    reminders = reminders,
+                    showLoggingStreak = showLoggingStreak,
+                    profileDisplayName = profileDisplayName,
+                    profileTagline = profileTagline,
+                    profileAvatarToneIndex = profileAvatarToneIndex,
+                    memberSinceMillis = memberSinceMillis,
+                    walletCount = walletCount,
+                    goalsCount = goalsCount,
+                    loggingStreakDays = loggingStreakDays,
+                    showPermissionBanner = showPermissionBanner,
+                    isBusy = isBusy,
+                    lockError = lockError,
+                    statusError = statusError,
+                    switchColors = switchColors,
+                    contentPadding = listContentPadding,
+                    onBack = onBack,
+                    onOpenEditProfile = { showEditProfileDialog = true },
+                    onOpenWallets = onOpenWallets,
+                    onOpenSavings = onOpenSavings,
+                    onOpenBudgets = onOpenBudgets,
+                    onOpenRoutines = onOpenRoutines,
+                    onOpenAppearance = { activeSubPage = SettingsSubPage.APPEARANCE },
+                    onOpenNotifications = { activeSubPage = SettingsSubPage.NOTIFICATIONS },
+                    categoriesCount = expenseCategories.size + incomeCategories.size,
+                    onOpenCategories = if (onCreateCategory != null) {
+                        { activeSubPage = SettingsSubPage.CATEGORIES }
+                    } else null,
+                    onToggleShowLoggingStreak = onToggleShowLoggingStreak,
+                    onToggleAppLock = { enable ->
+                        if (enable && !canUseAppLock) {
+                            lockError = "Set a phone PIN or fingerprint first"
+                        } else {
+                            lockError = null
+                            onToggleAppLock(enable)
+                        }
+                    },
+                    onToggleHideInRecents = onToggleHideInRecents,
+                    onSaveJsonBackup = {
+                        val today = LocalDate.now().toString()
+                        saveJsonLauncher.launch("pitaka-backup-$today.json")
+                    },
+                    onRestoreJsonBackup = {
+                        openJsonLauncher.launch(arrayOf("application/json", "*/*"))
+                    },
+                    onExportCsv = {
+                        val today = LocalDate.now().toString()
+                        exportCsvLauncher.launch("pitaka-transactions-$today.csv")
+                    },
+                    appVersionName = appVersionName,
+                    updateState = updateState,
+                    onCheckForUpdates = onCheckForUpdates,
+                )
+            }
 
-        item(key = "appearance_section", contentType = "appearance") {
-            Spacer(modifier = Modifier.height(12.dp))
-            SectionHeader(title = "Appearance")
-            Spacer(modifier = Modifier.height(4.dp))
-            PitakaSlidingSegmentBar(
-                options = listOf(ThemeMode.SYSTEM, ThemeMode.LIGHT, ThemeMode.DARK),
-                selectedOption = themeMode,
-                labelFor = { mode ->
-                    when (mode) {
-                        ThemeMode.SYSTEM -> "System"
-                        ThemeMode.LIGHT -> "Light"
-                        ThemeMode.DARK -> "Dark"
-                    }
-                },
-                onSelect = onSelectThemeMode,
-                reducedMotion = reducedMotion,
-            )
-        }
+            SettingsSubPage.APPEARANCE -> {
+                AppearanceSettingsPage(
+                    themeMode = themeMode,
+                    themePalette = themePalette,
+                    reducedMotion = reducedMotion,
+                    contentPadding = listContentPadding,
+                    onBack = { activeSubPage = SettingsSubPage.MAIN },
+                    onSelectThemeMode = onSelectThemeMode,
+                    onSelectThemePalette = onSelectThemePalette,
+                )
+            }
 
-        item(key = "privacy_section", contentType = "privacy") {
-            Spacer(modifier = Modifier.height(20.dp))
-            SectionHeader(title = "Privacy & lock")
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 64.dp)
-                    .toggleable(
-                        value = appLockEnabled,
-                        role = Role.Switch,
-                        onValueChange = { enable ->
-                            if (enable && !canUseAppLock) {
-                                lockError = "Set a phone PIN or fingerprint first"
-                            } else {
-                                lockError = null
-                                onToggleAppLock(enable)
+            SettingsSubPage.NOTIFICATIONS -> {
+                NotificationsSettingsPage(
+                    reminders = reminders,
+                    showPermissionBanner = showPermissionBanner,
+                    notificationPermissionDenied = notificationPermissionDenied,
+                    switchColors = switchColors,
+                    contentPadding = listContentPadding,
+                    onBack = { activeSubPage = SettingsSubPage.MAIN },
+                    onRequestPermission = {
+                        ensureNotificationPermissionThen(PendingNotificationAction.RequestOnly) {}
+                    },
+                    onOpenSystemSettings = {
+                        val settingsIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        }
+                        runCatching { context.startActivity(settingsIntent) }
+                    },
+                    onToggleReminder = { kind, enable ->
+                        if (!enable) {
+                            onToggleReminder(kind, false)
+                        } else {
+                            ensureNotificationPermissionThen(PendingNotificationAction.EnableReminder(kind)) {
+                                onToggleReminder(kind, true)
                             }
+                        }
+                    },
+                    onPickReminderTime = { spec -> editingTimeReminderKindName = spec.kind.name },
+                    onCheckRemindersNow = {
+                        ensureNotificationPermissionThen(PendingNotificationAction.CheckDue) {
+                            onCheckRemindersNow()
+                        }
+                    },
+                    onSendTestNotification = {
+                        ensureNotificationPermissionThen(PendingNotificationAction.SendTest) {
+                            onSendTestNotification()
+                        }
+                    },
+                )
+            }
+
+            SettingsSubPage.CATEGORIES -> {
+                CategoriesSettingsPage(
+                    expenseCategories = expenseCategories,
+                    incomeCategories = incomeCategories,
+                    reducedMotion = reducedMotion,
+                    contentPadding = listContentPadding,
+                    onBack = { activeSubPage = SettingsSubPage.MAIN },
+                    onCreateCategory = { name, direction, iconKey ->
+                        onCreateCategory?.invoke(name, direction, iconKey)
+                            ?: Result.failure(IllegalStateException("Unavailable"))
+                    },
+                    onUpdateCategory = { categoryId, name, iconKey ->
+                        onUpdateCategory?.invoke(categoryId, name, iconKey)
+                            ?: Result.failure(IllegalStateException("Unavailable"))
+                    },
+                        onDeleteCategory = { categoryId, categoryName ->
+                            onDeleteCategory?.invoke(categoryId, categoryName)
+                                ?: Result.failure(IllegalStateException("Unavailable"))
                         },
                     )
-                    .padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Biometric / PIN lock",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "Require unlock when opening Pitaka",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
-                Switch(
-                    checked = appLockEnabled,
-                    onCheckedChange = null,
-                    colors = switchColors,
-                )
-            }
-
-            lockError?.let { err ->
-                Text(
-                    text = err,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier
-                        .padding(bottom = 8.dp)
-                        .semantics { liveRegion = LiveRegionMode.Polite },
-                )
-            }
-
-            PitakaDivider()
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 64.dp)
-                    .toggleable(
-                        value = hideInRecents,
-                        role = Role.Switch,
-                        onValueChange = onToggleHideInRecents,
-                    )
-                    .padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Hide in Recents",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "Mask balances in app switcher",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = hideInRecents,
-                    onCheckedChange = null,
-                    colors = switchColors,
-                )
             }
         }
+    }
 
-        item(key = "backup_section", contentType = "backup") {
-            Spacer(modifier = Modifier.height(20.dp))
-            SectionHeader(title = "Backup & export")
+    if (showEditProfileDialog) {
+        EditProfileSheet(
+            currentName = profileDisplayName,
+            currentTagline = profileTagline,
+            currentToneIndex = profileAvatarToneIndex,
+            onSave = { name, tagline, toneIndex ->
+                onUpdateProfile(name, tagline, toneIndex)
+                showEditProfileDialog = false
+            },
+            onDismiss = { showEditProfileDialog = false },
+        )
+    }
 
-            val lastBackupLabel = lastBackupMillis?.let {
-                val date = Instant.ofEpochMilli(it)
-                    .atZone(ZoneId.systemDefault())
-                    .format(DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US))
-                "Last backup: $date"
-            } ?: "Not backed up yet"
-
-            Text(
-                text = lastBackupLabel,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 12.dp),
-            )
-
-            PrimaryButton(
-                text = "Save JSON backup",
-                enabled = !isBusy,
-                onClick = {
-                    val today = LocalDate.now().toString()
-                    saveJsonLauncher.launch("pitaka-backup-$today.json")
-                },
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            PitakaListRow(
-                title = "Restore JSON",
-                enabled = !isBusy,
-                onClick = { openJsonLauncher.launch(arrayOf("application/json", "*/*")) },
-            )
-            PitakaDivider()
-            PitakaListRow(
-                title = "Export CSV",
-                enabled = !isBusy,
-                onClick = {
-                    val today = LocalDate.now().toString()
-                    exportCsvLauncher.launch("pitaka-transactions-$today.csv")
-                },
-            )
-
-            statusError?.let { err ->
-                Text(
-                    text = err,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier
-                        .padding(top = 8.dp)
-                        .semantics { liveRegion = LiveRegionMode.Polite },
-                )
-            }
-        }
-
-        item(key = "storage_footer", contentType = "footer") {
-            Spacer(modifier = Modifier.height(16.dp))
-            PitakaDivider()
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = "Saved on device · pitaka.db (v1)",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+    editingTimeReminder?.let { spec ->
+        ReminderTimePickerDialog(
+            title = spec.title,
+            selectedHour = spec.selectedHour,
+            presets = spec.presets,
+            onSelectHour = { hour ->
+                onSelectReminderHour(spec.kind, hour)
+                editingTimeReminderKindName = null
+            },
+            onDismiss = { editingTimeReminderKindName = null },
+        )
     }
 
     pendingRestoreJson?.let { rawJson ->
         AlertDialog(
             onDismissRequest = { if (!isBusy) pendingRestoreJson = null },
+            shape = MaterialTheme.shapes.large,
+            properties = DialogProperties(
+                dismissOnBackPress = !isBusy,
+                dismissOnClickOutside = !isBusy,
+            ),
             title = { Text("Restore backup?", style = MaterialTheme.typography.titleLarge) },
             text = {
-                Text(
-                    "Replaces current data on this phone with the backup file.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        "Replaces current data on this phone with the backup file.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
             },
             dismissButton = {
                 TextButton(
@@ -406,9 +652,1765 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Text("Restore", color = MaterialTheme.colorScheme.error)
+                    Text(if (isBusy) "Restoring…" else "Restore", color = MaterialTheme.colorScheme.error)
                 }
             },
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MainSettingsPage(
+    listState: LazyListState,
+    themeMode: ThemeMode,
+    themePalette: ThemePalette,
+    appLockEnabled: Boolean,
+    canUseAppLock: Boolean,
+    hideInRecents: Boolean,
+    lastBackupMillis: Long?,
+    reminders: ReminderPreferences,
+    showLoggingStreak: Boolean,
+    profileDisplayName: String,
+    profileTagline: String,
+    profileAvatarToneIndex: Int,
+    memberSinceMillis: Long,
+    walletCount: Int,
+    goalsCount: Int,
+    loggingStreakDays: Int,
+    showPermissionBanner: Boolean,
+    isBusy: Boolean,
+    lockError: String?,
+    statusError: String?,
+    switchColors: SwitchColors,
+    contentPadding: PaddingValues,
+    onBack: () -> Unit,
+    onOpenEditProfile: () -> Unit,
+    onOpenWallets: () -> Unit,
+    onOpenSavings: () -> Unit,
+    onOpenBudgets: () -> Unit,
+    onOpenRoutines: () -> Unit,
+    onOpenAppearance: () -> Unit,
+    onOpenNotifications: () -> Unit,
+    categoriesCount: Int = 0,
+    onOpenCategories: (() -> Unit)? = null,
+    onToggleShowLoggingStreak: (Boolean) -> Unit,
+    onToggleAppLock: (Boolean) -> Unit,
+    onToggleHideInRecents: (Boolean) -> Unit,
+    onSaveJsonBackup: () -> Unit,
+    onRestoreJsonBackup: () -> Unit,
+    onExportCsv: () -> Unit,
+    appVersionName: String = BuildConfig.VERSION_NAME,
+    updateState: AppUpdateState = AppUpdateState.Idle,
+    onCheckForUpdates: (() -> Unit)? = null,
+) {
+    val largeFont = LocalDensity.current.fontScale >= 1.35f
+    val activeReminderCount = countActiveReminders(reminders)
+    val remindersSubtitle = when {
+        showPermissionBanner -> "Permission needed to send reminders"
+        activeReminderCount == 0 -> "All reminders off"
+        else -> "$activeReminderCount of 5 active"
+    }
+    val lastBackupLabel = remember(lastBackupMillis) {
+        lastBackupMillis?.let {
+            val date = Instant.ofEpochMilli(it)
+                .atZone(ZoneId.systemDefault())
+                .format(BackupDateFormatter)
+            "Last backup: $date"
+        } ?: "Not backed up yet"
+    }
+    val memberSinceLabel = remember(memberSinceMillis) {
+        if (memberSinceMillis > 0L) {
+            Instant.ofEpochMilli(memberSinceMillis)
+                .atZone(ZoneId.systemDefault())
+                .format(MemberSinceFormatter)
+        } else {
+            null
+        }
+    }
+    val displayTitle = profileDisplayName.ifBlank { "My Pitaka" }
+    val displaySubtitle = profileTagline.ifBlank { DEFAULT_PROFILE_SUBTITLE }
+    val initials = remember(profileDisplayName) { computeInitials(profileDisplayName) }
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = contentPadding,
+    ) {
+        item(key = "settings_title", contentType = "header") {
+            ScreenTitle(
+                title = "Profile",
+                onBack = onBack,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            val extended = PitakaThemeDefaults.colors
+            val avatarTone = extended.categoryTone(profileAvatarToneIndex)
+            val hero = extended.vaultHero
+            val mintOnVault = hero.positiveAccent
+            val subtleRule = hero.onSurface.copy(alpha = 0.14f)
+
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = hero.surface,
+                border = BorderStroke(1.dp, hero.border),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .passbookSpineCraft()
+                            .padding(start = 24.dp, end = 16.dp, top = 18.dp, bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ProfileAvatarBadge(
+                                initials = initials,
+                                tone = avatarTone,
+                                isDark = extended.isDark,
+                                onDarkHero = true,
+                                size = 52.dp,
+                            )
+
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = displayTitle,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = hero.onSurface,
+                                    maxLines = if (largeFont) 2 else 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = displaySubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = hero.onSurfaceMuted,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .clip(CircleShape)
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = "Edit profile",
+                                        onClick = onOpenEditProfile,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = hero.chipSurface,
+                                    border = BorderStroke(1.dp, subtleRule),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Edit,
+                                            contentDescription = null,
+                                            tint = hero.onSurface,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            text = "Edit",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = hero.onSurface,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(MaterialTheme.shapes.extraSmall)
+                                    .background(hero.chipSurface)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Shield,
+                                    contentDescription = null,
+                                    tint = mintOnVault,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                                Text(
+                                    text = "Offline · On-device",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = mintOnVault,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                            if (memberSinceLabel != null) {
+                                Text(
+                                    text = "Since $memberSinceLabel",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = hero.onSurfaceMuted,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(subtleRule),
+                    )
+
+                    if (largeFont) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(hero.footerSurface)
+                                .padding(start = 24.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            ProfileStatTile(
+                                value = walletCount.toString(),
+                                label = if (walletCount == 1) "Wallet" else "Wallets",
+                                valueColor = hero.onSurface,
+                                labelColor = hero.onSurfaceMuted,
+                                onClick = onOpenWallets,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            ProfileStatTile(
+                                value = goalsCount.toString(),
+                                label = if (goalsCount == 1) "Goal" else "Goals",
+                                valueColor = hero.onSurface,
+                                labelColor = hero.onSurfaceMuted,
+                                onClick = onOpenSavings,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            if (showLoggingStreak) {
+                                ProfileStatTile(
+                                    value = if (loggingStreakDays > 0) "${loggingStreakDays}d" else "Ready",
+                                    label = "Check-in",
+                                    valueColor = mintOnVault,
+                                    labelColor = hero.onSurfaceMuted,
+                                    onClick = null,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min)
+                                .background(hero.footerSurface)
+                                .padding(start = 24.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ProfileStatTile(
+                                value = walletCount.toString(),
+                                label = if (walletCount == 1) "Wallet" else "Wallets",
+                                valueColor = hero.onSurface,
+                                labelColor = hero.onSurfaceMuted,
+                                onClick = onOpenWallets,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .padding(vertical = 8.dp)
+                                    .width(1.dp)
+                                    .fillMaxHeight()
+                                    .background(subtleRule),
+                            )
+                            ProfileStatTile(
+                                value = goalsCount.toString(),
+                                label = if (goalsCount == 1) "Goal" else "Goals",
+                                valueColor = hero.onSurface,
+                                labelColor = hero.onSurfaceMuted,
+                                onClick = onOpenSavings,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (showLoggingStreak) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(vertical = 8.dp)
+                                        .width(1.dp)
+                                        .fillMaxHeight()
+                                        .background(subtleRule),
+                                )
+                                ProfileStatTile(
+                                    value = if (loggingStreakDays > 0) "${loggingStreakDays}d" else "Ready",
+                                    label = "Check-in",
+                                    valueColor = mintOnVault,
+                                    labelColor = hero.onSurfaceMuted,
+                                    onClick = null,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            if (largeFont) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ProfileShortcutCard(
+                        icon = Icons.Outlined.PieChart,
+                        toneIndex = 0,
+                        title = "Budgets",
+                        subtitle = "Monthly limits",
+                        onClick = onOpenBudgets,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    ProfileShortcutCard(
+                        icon = Icons.Outlined.EventRepeat,
+                        toneIndex = 1,
+                        title = "Routines",
+                        subtitle = "Daily fare, baon & auto check-ins",
+                        onClick = onOpenRoutines,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ProfileShortcutCard(
+                        icon = Icons.Outlined.PieChart,
+                        toneIndex = 0,
+                        title = "Budgets",
+                        subtitle = "Monthly limits",
+                        onClick = onOpenBudgets,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ProfileShortcutCard(
+                        icon = Icons.Outlined.EventRepeat,
+                        toneIndex = 1,
+                        title = "Routines",
+                        subtitle = "Daily check-ins",
+                        onClick = onOpenRoutines,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        item(key = "preferences_section", contentType = "preferences") {
+            val extended = PitakaThemeDefaults.colors
+            Spacer(modifier = Modifier.height(20.dp))
+            SectionHeader(title = "Preferences")
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = extended.fill,
+                border = BorderStroke(1.dp, extended.divider),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+                    PitakaListRow(
+                        title = "Appearance",
+                        subtitle = "${themeModeLabel(themeMode)} · ${themePalette.displayName()}",
+                        leading = { SettingsLeadingIcon(Icons.Outlined.DarkMode, toneIndex = 4) },
+                        trailing = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary),
+                                )
+                                SettingsChevron()
+                            }
+                        },
+                        onClick = onOpenAppearance,
+                    )
+                    PitakaDivider(startIndent = 48.dp)
+                    PitakaListRow(
+                        title = "Notifications & reminders",
+                        subtitle = remindersSubtitle,
+                        subtitleColor = if (showPermissionBanner) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        leading = { SettingsLeadingIcon(Icons.Outlined.Notifications, toneIndex = 6) },
+                        trailing = { SettingsChevron() },
+                        onClick = onOpenNotifications,
+                    )
+                    if (onOpenCategories != null) {
+                        PitakaDivider(startIndent = 48.dp)
+                        PitakaListRow(
+                            title = "Categories",
+                            subtitle = if (categoriesCount > 0) "$categoriesCount active" else "Add, rename, or remove",
+                            leading = { SettingsLeadingIcon(Icons.Outlined.Category, toneIndex = 1) },
+                            trailing = { SettingsChevron() },
+                            onClick = onOpenCategories,
+                        )
+                    }
+                    PitakaDivider(startIndent = 48.dp)
+                    SettingsSwitchRow(
+                        icon = Icons.Outlined.EventAvailable,
+                        toneIndex = 2,
+                        title = "Logging check-in streak",
+                        subtitle = "Show gentle daily check-in count on Home",
+                        checked = showLoggingStreak,
+                        switchColors = switchColors,
+                        onCheckedChange = onToggleShowLoggingStreak,
+                    )
+                }
+            }
+        }
+
+        item(key = "privacy_section", contentType = "privacy") {
+            val extended = PitakaThemeDefaults.colors
+            Spacer(modifier = Modifier.height(20.dp))
+            SectionHeader(title = "Security & privacy")
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = extended.fill,
+                border = BorderStroke(1.dp, extended.divider),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+                    val lockAvailable = canUseAppLock || appLockEnabled
+                    SettingsSwitchRow(
+                        icon = Icons.Outlined.Lock,
+                        toneIndex = 0,
+                        title = "Biometric / PIN lock",
+                        subtitle = if (lockAvailable) {
+                            "Require unlock when opening Pitaka"
+                        } else {
+                            "Set a phone PIN or fingerprint in device settings first"
+                        },
+                        checked = appLockEnabled,
+                        enabled = lockAvailable,
+                        switchColors = switchColors,
+                        onCheckedChange = onToggleAppLock,
+                    )
+
+                    lockError?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier
+                                .padding(bottom = 8.dp)
+                                .semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+
+                    PitakaDivider(startIndent = 48.dp)
+
+                    SettingsSwitchRow(
+                        icon = Icons.Outlined.VisibilityOff,
+                        toneIndex = 5,
+                        title = "Hide in Recents",
+                        subtitle = "Mask balances in app switcher",
+                        checked = hideInRecents,
+                        switchColors = switchColors,
+                        onCheckedChange = onToggleHideInRecents,
+                    )
+                }
+            }
+        }
+
+        item(key = "backup_section", contentType = "backup") {
+            val extended = PitakaThemeDefaults.colors
+            Spacer(modifier = Modifier.height(20.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SectionHeader(title = "Data & backup", modifier = Modifier.weight(1f))
+                if (isBusy) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = "Working…",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = extended.fill,
+                border = BorderStroke(1.dp, extended.divider),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+                    PitakaListRow(
+                        title = "Save JSON backup",
+                        subtitle = lastBackupLabel,
+                        leading = { SettingsLeadingIcon(Icons.Outlined.SaveAlt, toneIndex = 0) },
+                        trailing = { SettingsChevron() },
+                        enabled = !isBusy,
+                        onClick = onSaveJsonBackup,
+                    )
+                    PitakaDivider(startIndent = 48.dp)
+                    PitakaListRow(
+                        title = "Restore JSON",
+                        subtitle = "Replace data from a saved backup file",
+                        leading = { SettingsLeadingIcon(Icons.Outlined.Restore, toneIndex = 1) },
+                        trailing = { SettingsChevron() },
+                        enabled = !isBusy,
+                        onClick = onRestoreJsonBackup,
+                    )
+                    PitakaDivider(startIndent = 48.dp)
+                    PitakaListRow(
+                        title = "Export CSV",
+                        subtitle = "Save transactions as a spreadsheet",
+                        leading = { SettingsLeadingIcon(Icons.Outlined.Description, toneIndex = 2) },
+                        trailing = { SettingsChevron() },
+                        enabled = !isBusy,
+                        onClick = onExportCsv,
+                    )
+                }
+            }
+
+            statusError?.let { err ->
+                Text(
+                    text = err,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+        }
+
+        if (onCheckForUpdates != null) {
+            item(key = "app_updates_section", contentType = "app_updates") {
+                val extended = PitakaThemeDefaults.colors
+                val isCheckingUpdate = updateState is AppUpdateState.Checking && updateState.isManual
+                val updateSubtitle = when (updateState) {
+                    is AppUpdateState.Checking -> if (updateState.isManual) "Checking for updates…" else "Version v$appVersionName"
+                    is AppUpdateState.Available -> "v${updateState.update.versionName} available · Tap to update"
+                    is AppUpdateState.Downloading -> "Downloading v${updateState.update.versionName}…"
+                    is AppUpdateState.ReadyToInstall -> "v${updateState.update.versionName} ready to install"
+                    is AppUpdateState.NeedsInstallPermission -> "Allow app installs to finish v${updateState.update.versionName}"
+                    is AppUpdateState.UpToDate -> "v$appVersionName · Up to date"
+                    is AppUpdateState.Error -> "v$appVersionName · Tap to retry check"
+                    AppUpdateState.Idle -> "v$appVersionName · Check for latest version"
+                }
+                val hasUpdateWaiting = updateState is AppUpdateState.Available ||
+                    updateState is AppUpdateState.ReadyToInstall ||
+                    updateState is AppUpdateState.NeedsInstallPermission
+                Spacer(modifier = Modifier.height(20.dp))
+                SectionHeader(title = "App updates")
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = extended.fill,
+                    border = BorderStroke(1.dp, extended.divider),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+                        PitakaListRow(
+                            title = "Check for updates",
+                            subtitle = updateSubtitle,
+                            subtitleColor = if (hasUpdateWaiting) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            leading = { SettingsLeadingIcon(Icons.Outlined.SystemUpdate, toneIndex = 3) },
+                            trailing = {
+                                if (isCheckingUpdate) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                } else {
+                                    SettingsChevron()
+                                }
+                            },
+                            enabled = !isCheckingUpdate,
+                            onClick = onCheckForUpdates,
+                        )
+                    }
+                }
+            }
+        }
+
+        item(key = "storage_footer", contentType = "footer") {
+            Spacer(modifier = Modifier.height(24.dp))
+            PitakaDivider()
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "Saved on device · ${PitakaDatabase.DATABASE_NAME} (v${PitakaDatabase.DATABASE_VERSION}) · Offline & private",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NotificationsSettingsPage(
+    reminders: ReminderPreferences,
+    showPermissionBanner: Boolean,
+    notificationPermissionDenied: Boolean,
+    switchColors: SwitchColors,
+    contentPadding: PaddingValues,
+    onBack: () -> Unit,
+    onRequestPermission: () -> Unit,
+    onOpenSystemSettings: () -> Unit,
+    onToggleReminder: (ReminderKind, Boolean) -> Unit,
+    onPickReminderTime: (ReminderTimePickerSpec) -> Unit,
+    onCheckRemindersNow: () -> Unit,
+    onSendTestNotification: () -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = contentPadding,
+    ) {
+        item(key = "notifications_title", contentType = "header") {
+            ScreenTitle(
+                title = "Notifications & reminders",
+                onBack = onBack,
+            )
+        }
+
+        if (showPermissionBanner) {
+            item(key = "permission_banner", contentType = "banner") {
+                Column(
+                    modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = if (notificationPermissionDenied) {
+                            "Notification permission is off. Allow notifications in system settings to receive Pitaka reminders."
+                        } else {
+                            "Notifications are blocked on this phone. Allow them to receive Pitaka reminders."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        TextButton(
+                            onClick = onRequestPermission,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text("Allow notifications")
+                        }
+                        TextButton(
+                            onClick = onOpenSystemSettings,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text("Open notification settings")
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "schedules_header", contentType = "section_header") {
+            Spacer(modifier = Modifier.height(12.dp))
+            SectionHeader(title = "Schedules")
+        }
+
+        item(key = "reminder_bills", contentType = "reminder_row") {
+            ReminderRow(
+                title = "Bill reminders",
+                subtitle = "Upcoming and overdue bills",
+                enabled = reminders.billRemindersEnabled,
+                scheduleLabel = formatPresetLabel(reminders.billReminderHour, DAILY_MORNING_PRESETS),
+                switchColors = switchColors,
+                onToggle = { onToggleReminder(ReminderKind.BILLS, it) },
+                onClickTime = {
+                    onPickReminderTime(
+                        ReminderTimePickerSpec(
+                            kind = ReminderKind.BILLS,
+                            title = "Bill reminder time",
+                            selectedHour = reminders.billReminderHour,
+                            presets = DAILY_MORNING_PRESETS,
+                        ),
+                    )
+                },
+            )
+            PitakaDivider()
+        }
+
+        item(key = "reminder_utang", contentType = "reminder_row") {
+            ReminderRow(
+                title = "Utang reminders",
+                subtitle = "Debts due within 2 days or overdue",
+                enabled = reminders.utangRemindersEnabled,
+                scheduleLabel = formatPresetLabel(reminders.utangReminderHour, DAILY_MORNING_PRESETS),
+                switchColors = switchColors,
+                onToggle = { onToggleReminder(ReminderKind.UTANG, it) },
+                onClickTime = {
+                    onPickReminderTime(
+                        ReminderTimePickerSpec(
+                            kind = ReminderKind.UTANG,
+                            title = "Utang reminder time",
+                            selectedHour = reminders.utangReminderHour,
+                            presets = DAILY_MORNING_PRESETS,
+                        ),
+                    )
+                },
+            )
+            PitakaDivider()
+        }
+
+        item(key = "reminder_daily", contentType = "reminder_row") {
+            ReminderRow(
+                title = "Daily check-in",
+                subtitle = "Evening nudge if nothing logged today",
+                enabled = reminders.dailyNudgeEnabled,
+                scheduleLabel = formatPresetLabel(reminders.dailyNudgeHour, DAILY_EVENING_PRESETS),
+                switchColors = switchColors,
+                onToggle = { onToggleReminder(ReminderKind.DAILY_NUDGE, it) },
+                onClickTime = {
+                    onPickReminderTime(
+                        ReminderTimePickerSpec(
+                            kind = ReminderKind.DAILY_NUDGE,
+                            title = "Daily check-in time",
+                            selectedHour = reminders.dailyNudgeHour,
+                            presets = DAILY_EVENING_PRESETS,
+                        ),
+                    )
+                },
+            )
+            PitakaDivider()
+        }
+
+        item(key = "reminder_weekly", contentType = "reminder_row") {
+            ReminderRow(
+                title = "Weekly spending recap",
+                subtitle = "Sunday summary of your week's gastos",
+                enabled = reminders.weeklyRecapEnabled,
+                scheduleLabel = formatPresetLabel(reminders.weeklyRecapHour, WEEKLY_SUNDAY_PRESETS),
+                switchColors = switchColors,
+                onToggle = { onToggleReminder(ReminderKind.WEEKLY_RECAP, it) },
+                onClickTime = {
+                    onPickReminderTime(
+                        ReminderTimePickerSpec(
+                            kind = ReminderKind.WEEKLY_RECAP,
+                            title = "Weekly recap time",
+                            selectedHour = reminders.weeklyRecapHour,
+                            presets = WEEKLY_SUNDAY_PRESETS,
+                        ),
+                    )
+                },
+            )
+            PitakaDivider()
+        }
+
+        item(key = "reminder_savings", contentType = "reminder_row") {
+            ReminderRow(
+                title = "Alkansya deadlines",
+                subtitle = "Savings goals due within 7 days",
+                enabled = reminders.savingsRemindersEnabled,
+                scheduleLabel = formatPresetLabel(reminders.savingsReminderHour, DAILY_MORNING_PRESETS),
+                switchColors = switchColors,
+                onToggle = { onToggleReminder(ReminderKind.SAVINGS_DEADLINE, it) },
+                onClickTime = {
+                    onPickReminderTime(
+                        ReminderTimePickerSpec(
+                            kind = ReminderKind.SAVINGS_DEADLINE,
+                            title = "Alkansya deadline time",
+                            selectedHour = reminders.savingsReminderHour,
+                            presets = DAILY_MORNING_PRESETS,
+                        ),
+                    )
+                },
+            )
+        }
+
+        item(key = "reminders_tools", contentType = "reminders_actions") {
+            Spacer(modifier = Modifier.height(24.dp))
+            SectionHeader(title = "Tools")
+            PitakaListRow(
+                title = "Check due reminders now",
+                subtitle = "Check bills, utang, and Alkansya deadlines",
+                trailing = { SettingsChevron() },
+                onClick = onCheckRemindersNow,
+            )
+            PitakaDivider()
+            PitakaListRow(
+                title = "Send test notification",
+                subtitle = "Verify notification delivery and lock-screen privacy",
+                trailing = { SettingsChevron() },
+                onClick = onSendTestNotification,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReminderRow(
+    title: String,
+    subtitle: String,
+    enabled: Boolean,
+    scheduleLabel: String,
+    switchColors: SwitchColors,
+    onToggle: (Boolean) -> Unit,
+    onClickTime: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 68.dp)
+            .clickable(
+                role = Role.Button,
+                onClick = {
+                    if (enabled) onClickTime() else onToggle(true)
+                },
+            )
+            .padding(vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (enabled) {
+                Text(
+                    text = "$scheduleLabel · Change time",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+        }
+        Switch(
+            checked = enabled,
+            onCheckedChange = onToggle,
+            colors = switchColors,
+            modifier = Modifier.semantics {
+                contentDescription = "Enable $title"
+            },
+        )
+    }
+}
+
+@Composable
+private fun ReminderTimePickerDialog(
+    title: String,
+    selectedHour: Int,
+    presets: List<Pair<Int, String>>,
+    onSelectHour: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.large,
+        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .selectableGroup(),
+            ) {
+                presets.forEach { (hour, label) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .sizeIn(minHeight = 52.dp)
+                            .clip(MaterialTheme.shapes.small)
+                            .selectable(
+                                selected = hour == selectedHour,
+                                role = Role.RadioButton,
+                                onClick = { onSelectHour(hour) },
+                            )
+                            .padding(horizontal = 4.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        RadioButton(selected = hour == selectedHour, onClick = null)
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text("Close")
+            }
+        },
+    )
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    switchColors: SwitchColors,
+    onCheckedChange: (Boolean) -> Unit,
+    toneIndex: Int = 0,
+    enabled: Boolean = true,
+) {
+    val titleColor = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+    val subtitleColor = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            )
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SettingsLeadingIcon(icon, toneIndex = toneIndex)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = titleColor,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = subtitleColor,
+            )
+        }
+        Switch(
+            checked = checked,
+            enabled = enabled,
+            onCheckedChange = null,
+            colors = switchColors,
+        )
+    }
+}
+
+@Composable
+private fun SettingsLeadingIcon(
+    icon: ImageVector,
+    toneIndex: Int = 0,
+) {
+    ToneIcon(
+        icon = icon,
+        tone = PitakaThemeDefaults.colors.categoryTone(toneIndex),
+        size = 34.dp,
+    )
+}
+
+@Composable
+private fun SettingsChevron() {
+    Icon(
+        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(20.dp),
+    )
+}
+
+private fun themeModeLabel(mode: ThemeMode): String = when (mode) {
+    ThemeMode.SYSTEM -> "System default"
+    ThemeMode.LIGHT -> "Light"
+    ThemeMode.DARK -> "Dark"
+}
+
+private fun countActiveReminders(reminders: ReminderPreferences): Int = listOf(
+    reminders.billRemindersEnabled,
+    reminders.utangRemindersEnabled,
+    reminders.dailyNudgeEnabled,
+    reminders.weeklyRecapEnabled,
+    reminders.savingsRemindersEnabled,
+).count { it }
+
+private fun formatPresetLabel(hour: Int, presets: List<Pair<Int, String>>): String {
+    presets.firstOrNull { it.first == hour }?.let { return it.second }
+    val normalized = ((hour % 24) + 24) % 24
+    val amPm = if (normalized < 12) "AM" else "PM"
+    val hour12 = when {
+        normalized == 0 -> 12
+        normalized > 12 -> normalized - 12
+        else -> normalized
+    }
+    return "$hour12:00 $amPm"
+}
+
+private data class ReminderTimePickerSpec(
+    val kind: ReminderKind,
+    val title: String,
+    val selectedHour: Int,
+    val presets: List<Pair<Int, String>>,
+)
+
+private sealed interface PendingNotificationAction {
+    data class EnableReminder(val kind: ReminderKind) : PendingNotificationAction
+    data object SendTest : PendingNotificationAction
+    data object CheckDue : PendingNotificationAction
+    data object RequestOnly : PendingNotificationAction
+}
+
+private val DAILY_MORNING_PRESETS = listOf(
+    8 to "8:00 AM",
+    9 to "9:00 AM",
+    12 to "12:00 PM",
+    19 to "7:00 PM",
+)
+
+private val DAILY_EVENING_PRESETS = listOf(
+    19 to "7:00 PM",
+    20 to "8:00 PM",
+    21 to "9:00 PM",
+    22 to "10:00 PM",
+)
+
+private val WEEKLY_SUNDAY_PRESETS = listOf(
+    9 to "Sun 9:00 AM",
+    18 to "Sun 6:00 PM",
+    20 to "Sun 8:00 PM",
+)
+
+private fun computeInitials(name: String): String = name
+    .trim()
+    .split(Regex("\\s+"))
+    .filter { it.isNotEmpty() }
+    .take(2)
+    .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+    .joinToString("")
+
+private const val DEFAULT_PROFILE_SUBTITLE = "Personal peso ledger"
+
+@Composable
+private fun ProfileAvatarBadge(
+    initials: String,
+    tone: CategoryTone,
+    isDark: Boolean,
+    onDarkHero: Boolean,
+    size: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val containerColor = if (onDarkHero && isDark) {
+        tone.content.copy(alpha = 0.20f)
+    } else {
+        tone.container
+    }
+    val borderColor = when {
+        onDarkHero && isDark -> tone.content.copy(alpha = 0.55f)
+        onDarkHero -> Color.White.copy(alpha = 0.28f)
+        else -> tone.content.copy(alpha = 0.28f)
+    }
+    val iconSize = if (size >= 50.dp) 26.dp else 22.dp
+    val textStyle = if (size >= 50.dp) {
+        MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+    } else {
+        MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor,
+        border = BorderStroke(1.5.dp, borderColor),
+        modifier = modifier
+            .sizeIn(minWidth = size, minHeight = size)
+            .clearAndSetSemantics {},
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+        ) {
+            if (initials.isNotEmpty()) {
+                Text(
+                    text = initials,
+                    style = textStyle,
+                    color = tone.content,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Clip,
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.Person,
+                    contentDescription = null,
+                    tint = tone.content,
+                    modifier = Modifier.size(iconSize),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileStatTile(
+    value: String,
+    label: String,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface,
+    labelColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(MaterialTheme.shapes.small)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(role = Role.Button, onClick = onClick)
+                } else {
+                    Modifier
+                },
+            )
+            .semantics(mergeDescendants = true) {}
+            .padding(vertical = 6.dp, horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+    ) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = valueColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = labelColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun ProfileShortcutCard(
+    icon: ImageVector,
+    toneIndex: Int,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val extended = PitakaThemeDefaults.colors
+    val reducedMotion = rememberReducedMotionEnabled()
+    val interactionSource = remember { MutableInteractionSource() }
+    Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = MaterialTheme.shapes.medium,
+        color = extended.fill,
+        border = BorderStroke(1.dp, extended.divider),
+        modifier = modifier.tactilePress(
+            interactionSource = interactionSource,
+            pressedScale = 0.97f,
+            reducedMotion = reducedMotion,
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ToneIcon(
+                icon = icon,
+                tone = extended.categoryTone(toneIndex),
+                size = 36.dp,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EditProfileSheet(
+    currentName: String,
+    currentTagline: String,
+    currentToneIndex: Int,
+    onSave: (displayName: String, tagline: String, avatarToneIndex: Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val extended = PitakaThemeDefaults.colors
+    val toneCount = extended.categoryTones.size.coerceAtLeast(1)
+    var name by rememberSaveable(currentName) { mutableStateOf(currentName) }
+    var tagline by rememberSaveable(currentTagline) { mutableStateOf(currentTagline) }
+    var toneIndex by rememberSaveable(currentToneIndex) {
+        mutableIntStateOf(currentToneIndex.coerceIn(0, toneCount - 1))
+    }
+    val previewTone = extended.categoryTone(toneIndex)
+    val previewInitials = remember(name) { computeInitials(name) }
+
+    PitakaModalSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = ScreenPadding)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(
+                text = "Edit profile",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() },
+            )
+
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = extended.fill,
+                border = BorderStroke(1.dp, extended.divider),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ProfileAvatarBadge(
+                        initials = previewInitials,
+                        tone = previewTone,
+                        isDark = extended.isDark,
+                        onDarkHero = false,
+                        size = 48.dp,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = name.trim().ifEmpty { "My Pitaka" },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = tagline.trim().ifEmpty { DEFAULT_PROFILE_SUBTITLE },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = name,
+                onValueChange = { if (it.length <= 32) name = it },
+                label = { Text("Display name") },
+                placeholder = { Text("e.g., Juan") },
+                supportingText = { Text("${name.length}/32") },
+                singleLine = true,
+                shape = MaterialTheme.shapes.small,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Words,
+                    imeAction = ImeAction.Next,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            OutlinedTextField(
+                value = tagline,
+                onValueChange = { if (it.length <= 48) tagline = it },
+                label = { Text("Personal note (optional)") },
+                placeholder = { Text("e.g., Building my emergency fund") },
+                supportingText = { Text("${tagline.length}/48") },
+                singleLine = true,
+                shape = MaterialTheme.shapes.small,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Done,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Column(
+                modifier = Modifier.selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Avatar color",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    (0 until toneCount).chunked(4).forEach { rowIndices ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            rowIndices.forEach { idx ->
+                                val swatch = extended.categoryTone(idx)
+                                val selected = toneIndex == idx
+                                val colorName = AVATAR_COLOR_NAMES.getOrElse(idx) { "Color ${idx + 1}" }
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .background(swatch.container)
+                                        .selectable(
+                                            selected = selected,
+                                            role = Role.RadioButton,
+                                            onClick = { toneIndex = idx },
+                                        )
+                                        .semantics {
+                                            contentDescription = "Avatar color $colorName"
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = swatch.content,
+                                        modifier = Modifier.size(if (selected) 28.dp else 20.dp),
+                                    ) {
+                                        if (selected) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.surface,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            repeat(4 - rowIndices.size) {
+                                Spacer(modifier = Modifier.size(48.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = "Saved locally on this phone. No account required.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            PrimaryButton(
+                text = "Save",
+                onClick = { onSave(name, tagline, toneIndex) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun CategoriesSettingsPage(
+    expenseCategories: List<Category>,
+    incomeCategories: List<Category>,
+    reducedMotion: Boolean,
+    contentPadding: PaddingValues,
+    onBack: () -> Unit,
+    onCreateCategory: suspend (name: String, direction: CategoryDirection, iconKey: String) -> Result<Unit>,
+    onUpdateCategory: suspend (categoryId: String, name: String, iconKey: String) -> Result<Unit>,
+    onDeleteCategory: suspend (categoryId: String, categoryName: String) -> Result<Unit>,
+) {
+    val scope = rememberCoroutineScope()
+    var direction by rememberSaveable { mutableStateOf(CategoryDirection.EXPENSE) }
+    var creatingDirectionName by rememberSaveable { mutableStateOf<String?>(null) }
+    var editingCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deletingCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pageError by remember { mutableStateOf<String?>(null) }
+    var isDeleting by remember { mutableStateOf(false) }
+
+    val items = if (direction == CategoryDirection.EXPENSE) expenseCategories else incomeCategories
+    val txType = if (direction == CategoryDirection.EXPENSE) TransactionType.EXPENSE else TransactionType.INCOME
+    val allCategories = remember(expenseCategories, incomeCategories) { expenseCategories + incomeCategories }
+    val creatingDirection = creatingDirectionName?.let { runCatching { CategoryDirection.valueOf(it) }.getOrNull() }
+    val editingCategory = remember(allCategories, editingCategoryId) {
+        editingCategoryId?.let { id -> allCategories.firstOrNull { it.id == id } }
+    }
+    val deletingCategory = remember(allCategories, deletingCategoryId) {
+        deletingCategoryId?.let { id -> allCategories.firstOrNull { it.id == id } }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = contentPadding,
+    ) {
+        item(key = "categories_header", contentType = "header") {
+            ScreenTitle(
+                title = "Categories",
+                onBack = onBack,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            PitakaSlidingSegmentBar(
+                options = listOf(CategoryDirection.EXPENSE, CategoryDirection.INCOME),
+                selectedOption = direction,
+                labelFor = { if (it == CategoryDirection.EXPENSE) "Expenses" else "Income" },
+                onSelect = {
+                    direction = it
+                    pageError = null
+                },
+                reducedMotion = reducedMotion,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            PrimaryButton(
+                text = if (direction == CategoryDirection.EXPENSE) "Add expense category" else "Add income category",
+                onClick = {
+                    pageError = null
+                    creatingDirectionName = direction.name
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            pageError?.let { err ->
+                Text(
+                    text = err,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+        }
+
+        if (items.isEmpty()) {
+            item(key = "categories_empty", contentType = "empty") {
+                EmptyState(
+                    title = "No categories yet",
+                    body = "Create custom categories for the way you spend or earn.",
+                )
+            }
+        } else {
+            itemsIndexed(
+                items = items,
+                key = { _, category -> "cat_${category.id}" },
+                contentType = { _, _ -> "category_row" },
+            ) { index, category ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.small)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "Edit ${category.name}",
+                        ) {
+                            pageError = null
+                            editingCategoryId = category.id
+                        }
+                        .heightIn(min = 60.dp)
+                        .padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CategoryIcon(
+                        categoryName = category.name,
+                        transactionType = txType,
+                        iconHint = category.iconKey,
+                        size = 40.dp,
+                    )
+                    Text(
+                        text = category.name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button) {
+                                pageError = null
+                                deletingCategoryId = category.id
+                            }
+                            .semantics { contentDescription = "Delete ${category.name}" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                if (index < items.lastIndex) {
+                    PitakaDivider(startIndent = 52.dp)
+                }
+            }
+        }
+    }
+
+    creatingDirection?.let { dir ->
+        CategoryEditorSheet(
+            title = if (dir == CategoryDirection.EXPENSE) "New expense category" else "New income category",
+            initialName = "",
+            initialIcon = if (dir == CategoryDirection.EXPENSE) "other" else "salary",
+            direction = dir,
+            reducedMotion = reducedMotion,
+            onDismiss = { creatingDirectionName = null },
+            onSave = { name, iconKey ->
+                onCreateCategory(name, dir, iconKey)
+            },
+        )
+    }
+
+    editingCategory?.let { cat ->
+        CategoryEditorSheet(
+            title = "Edit category",
+            initialName = cat.name,
+            initialIcon = cat.iconKey.ifBlank { "other" },
+            direction = cat.direction,
+            reducedMotion = reducedMotion,
+            onDismiss = { editingCategoryId = null },
+            onSave = { name, iconKey ->
+                onUpdateCategory(cat.id, name, iconKey)
+            },
+        )
+    }
+
+    deletingCategory?.let { cat ->
+        AlertDialog(
+            onDismissRequest = { if (!isDeleting) deletingCategoryId = null },
+            shape = MaterialTheme.shapes.large,
+            properties = DialogProperties(
+                dismissOnBackPress = !isDeleting,
+                dismissOnClickOutside = !isDeleting,
+            ),
+            title = { Text("Delete ${cat.name}?", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        "Only unused categories can be deleted. Categories linked to past entries, bills, or templates stay protected.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isDeleting,
+                    onClick = { deletingCategoryId = null },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Cancel")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isDeleting,
+                    onClick = {
+                        isDeleting = true
+                        scope.launch {
+                            val res = onDeleteCategory(cat.id, cat.name)
+                            isDeleting = false
+                            deletingCategoryId = null
+                            if (res.isFailure) {
+                                pageError = res.exceptionOrNull()?.message ?: "Could not delete category."
+                            }
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(if (isDeleting) "Deleting…" else "Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun CategoryEditorSheet(
+    title: String,
+    initialName: String,
+    initialIcon: String,
+    direction: CategoryDirection,
+    reducedMotion: Boolean,
+    onDismiss: () -> Unit,
+    onSave: suspend (name: String, iconKey: String) -> Result<Unit>,
+) {
+    val scope = rememberCoroutineScope()
+    var name by rememberSaveable(title, initialName) { mutableStateOf(initialName) }
+    var iconKey by rememberSaveable(title, initialIcon) { mutableStateOf(initialIcon) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isSaving by remember { mutableStateOf(false) }
+
+    val txType = if (direction == CategoryDirection.EXPENSE) TransactionType.EXPENSE else TransactionType.INCOME
+
+    PitakaModalSheet(
+        onDismissRequest = { if (!isSaving) onDismiss() },
+        dismissOnBackPress = !isSaving,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = ScreenPadding)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                CategoryIcon(
+                    categoryName = name.ifBlank { "Category" },
+                    transactionType = txType,
+                    iconHint = iconKey,
+                    size = 42.dp,
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.semantics { heading() },
+                )
+            }
+
+            OutlinedTextField(
+                value = name,
+                onValueChange = {
+                    if (it.length <= 28) {
+                        name = it
+                        errorMessage = null
+                    }
+                },
+                label = { Text("Category name") },
+                placeholder = { Text("e.g., Coffee, Pets, Sideline") },
+                supportingText = { Text("${name.length}/28") },
+                singleLine = true,
+                shape = MaterialTheme.shapes.small,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Words,
+                    imeAction = ImeAction.Done,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Icon",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CATEGORY_ICON_OPTIONS.forEach { option ->
+                        PitakaChip(
+                            label = option.label,
+                            selected = iconKey == option.key,
+                            leadingIcon = option.icon,
+                            onClick = { iconKey = option.key },
+                            reducedMotion = reducedMotion,
+                        )
+                    }
+                }
+            }
+
+            errorMessage?.let { err ->
+                Text(
+                    text = err,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+
+            PrimaryButton(
+                text = "Save category",
+                isLoading = isSaving,
+                enabled = !isSaving && name.trim().isNotEmpty(),
+                onClick = {
+                    isSaving = true
+                    errorMessage = null
+                    scope.launch {
+                        onSave(name.trim(), iconKey)
+                            .onSuccess { onDismiss() }
+                            .onFailure { err ->
+                                errorMessage = err.message ?: "Could not save category."
+                                isSaving = false
+                            }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }

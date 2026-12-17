@@ -5,19 +5,22 @@ import com.pitaka.app.domain.model.WalletWithBalance
 
 data class WalletsUiState(
     val wallets: List<WalletWithBalance> = emptyList(),
+    val archivedWallets: List<WalletWithBalance> = emptyList(),
+    val defaultWalletId: String? = null,
+    val isLoading: Boolean = false,
 ) {
-    val everydayWallets: List<WalletWithBalance>
-        get() = wallets.filter { it.wallet.kind != WalletKind.SAVINGS }
+    val everydayWallets: List<WalletWithBalance> =
+        wallets.filter { it.wallet.kind != WalletKind.SAVINGS }
 
-    val savingsWallets: List<WalletWithBalance>
-        get() = wallets.filter { it.wallet.kind == WalletKind.SAVINGS }
+    val savingsWallets: List<WalletWithBalance> =
+        wallets.filter { it.wallet.kind == WalletKind.SAVINGS }
 
-    val everydayTotalCentavos: Long
-        get() = everydayWallets.sumOf { it.balanceCentavos }
+    val everydayTotalCentavos: Long =
+        everydayWallets.sumOf { it.balanceCentavos }
 
-    val totalSavingsCentavos: Long
-        get() = savingsWallets.sumOf { it.balanceCentavos }
+    val totalSavingsCentavos: Long =
+        savingsWallets.sumOf { it.balanceCentavos }
 
-    val totalMoneyCentavos: Long
-        get() = everydayTotalCentavos + totalSavingsCentavos
+    val totalMoneyCentavos: Long =
+        everydayTotalCentavos + totalSavingsCentavos
 }

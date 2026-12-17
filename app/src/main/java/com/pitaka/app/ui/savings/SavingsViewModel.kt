@@ -7,41 +7,65 @@ import com.pitaka.app.data.repository.TransactionRepository
 import com.pitaka.app.data.repository.WalletRepository
 import com.pitaka.app.domain.calculator.Money
 import com.pitaka.app.domain.model.GoalAllocationDirection
+import com.pitaka.app.domain.model.WalletKind
 import com.pitaka.app.domain.usecase.ObserveSavingsOverviewUseCase
 import com.pitaka.app.domain.usecase.UndoAction
 import com.pitaka.app.ui.app.PrintedReceiptSlip
 import com.pitaka.app.ui.app.UiFeedbackBus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import java.time.YearMonth
 import java.time.ZoneId
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SavingsViewModel(
     observeSavingsOverview: ObserveSavingsOverviewUseCase,
     private val savingsRepository: SavingsRepository,
-    walletRepository: WalletRepository,
+    private val walletRepository: WalletRepository,
     private val transactionRepository: TransactionRepository,
     private val feedbackBus: UiFeedbackBus,
     currentMonth: YearMonth = YearMonth.now(),
-    zoneId: ZoneId = ZoneId.systemDefault(),
+    private val zoneId: ZoneId = ZoneId.systemDefault(),
 ) : ViewModel() {
 
-    val uiState: StateFlow<SavingsUiState> = combine(
-        observeSavingsOverview(currentMonth, zoneId),
-        walletRepository.observeWalletBalances(),
-    ) { overview, wallets ->
-        SavingsUiState(
-            currentMonth = currentMonth,
-            savingsOverview = overview,
-            allWallets = wallets,
+    private val activeMonth = MutableStateFlow(currentMonth)
+
+    val uiState: StateFlow<SavingsUiState> = activeMonth
+        .flatMapLatest { month ->
+            combine(
+                observeSavingsOverview(month, zoneId),
+                walletRepository.observeWalletBalances(),
+            ) { overview, wallets ->
+                SavingsUiState(
+                    currentMonth = month,
+                    savingsOverview = overview,
+                    allWallets = wallets,
+                    isLoading = false,
+                )
+            }
+        }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = SavingsUiState(currentMonth = currentMonth, isLoading = true),
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = SavingsUiState(currentMonth = currentMonth),
-    )
+
+    fun refreshMonth(nowMonth: YearMonth = YearMonth.now(zoneId)) {
+        if (activeMonth.value != nowMonth) {
+            activeMonth.value = nowMonth
+        }
+    }
 
     suspend fun createSavingsGoal(
         walletId: String,
@@ -119,20 +143,26 @@ class SavingsViewModel(
             targetGoalId = targetGoalId,
             sourceGoalId = sourceGoalId,
         )
+        val wallets = uiState.value.allWallets.ifEmpty {
+            walletRepository.observeWalletBalances().first()
+        }
+        val fromWallet = wallets.firstOrNull { it.wallet.id == fromWalletId }?.wallet
+        val toWallet = wallets.firstOrNull { it.wallet.id == toWalletId }?.wallet
+        val isWithdrawal = sourceGoalId != null ||
+            (fromWallet?.kind == WalletKind.SAVINGS && toWallet?.kind != WalletKind.SAVINGS)
         val feeSuffix = if (feeCentavos > 0L) " (+${Money.formatPhp(feeCentavos)} fee)" else ""
-        val label = if (sourceGoalId != null) "Withdrew" else "Added"
-        val wallets = uiState.value.allWallets
-        val fromName = wallets.firstOrNull { it.wallet.id == fromWalletId }?.wallet?.name ?: "From"
-        val toName = wallets.firstOrNull { it.wallet.id == toWalletId }?.wallet?.name ?: "To"
+        val label = if (isWithdrawal) "Withdrew" else "Added"
+        val fromName = fromWallet?.name ?: "From"
+        val toName = toWallet?.name ?: "To"
         feedbackBus.emit(
             message = "$label ${Money.formatPhp(amountCentavos)}$feeSuffix",
             undoAction = UndoAction.DeleteTransferGroup(groupId),
             receiptSlip = PrintedReceiptSlip(
                 id = System.nanoTime(),
-                title = if (sourceGoalId != null) "Savings withdrawal" else "Savings deposit",
+                title = if (isWithdrawal) "Savings withdrawal" else "Savings deposit",
                 subtitle = "$fromName -> $toName$feeSuffix",
                 amountText = Money.formatPhp(amountCentavos),
-                isPositive = sourceGoalId == null,
+                isPositive = !isWithdrawal,
             ),
         )
     }

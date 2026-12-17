@@ -199,6 +199,105 @@ class WalletRepositoryTest {
         assertEquals(StarterDataSeeder.CAT_EXPENSE_SCHOOL_ID, orderedIds[3])
     }
 
+    @Test
+    fun walletManagement_renameChangeKindAndArchiveWithSafetyGuards() = runTest {
+        seedSavingsWithAllocatedGoal(openingCentavos = 100_000L, allocatedCentavos = 40_000L)
+
+        // Rename Cash and change its kind to BANK
+        walletRepository.updateWalletDetails(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            name = "BPI Payroll",
+            kind = WalletKind.BANK,
+        )
+        val updated = walletRepository.observeWalletBalances().first()
+            .first { it.wallet.id == StarterDataSeeder.WALLET_CASH_ID }.wallet
+        assertEquals("BPI Payroll", updated.name)
+        assertEquals(WalletKind.BANK, updated.kind)
+
+        // Cannot change Savings wallet kind while goals are allocated
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                walletRepository.updateWalletDetails(
+                    walletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+                    name = "Savings",
+                    kind = WalletKind.BANK,
+                )
+            }
+        }
+
+        // Cannot archive Savings wallet while goals are allocated
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                walletRepository.setWalletArchived(StarterDataSeeder.WALLET_SAVINGS_ID, true)
+            }
+        }
+
+        // Archive GCash and verify it moves to archived list, then restore it
+        walletRepository.setWalletArchived(StarterDataSeeder.WALLET_GCASH_ID, true)
+        assertEquals(1, walletRepository.observeArchivedWalletBalances().first().size)
+        walletRepository.setWalletArchived(StarterDataSeeder.WALLET_GCASH_ID, false)
+        assertEquals(0, walletRepository.observeArchivedWalletBalances().first().size)
+
+        // Guard archiving the last active wallet
+        walletRepository.setWalletArchived(StarterDataSeeder.WALLET_GCASH_ID, true)
+        walletRepository.setWalletArchived(StarterDataSeeder.WALLET_CASH_ID, true)
+        // Savings is now the only active wallet; even without goals, countActive <= 1 blocks archiving
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                walletRepository.setWalletArchived(StarterDataSeeder.WALLET_SAVINGS_ID, true)
+            }
+        }
+    }
+
+    @Test
+    fun categoryCrud_createRenameDeleteAndProtectReferencedCategories() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+
+        val createdId = walletRepository.createCategory(
+            name = "Coffee",
+            direction = CategoryDirection.EXPENSE,
+            iconKey = "coffee",
+        )
+        val created = walletRepository.observeCategories(CategoryDirection.EXPENSE).first()
+            .first { it.id == createdId }
+        assertEquals("Coffee", created.name)
+        assertEquals("coffee", created.iconKey)
+
+        // Duplicate name rejected (case-insensitive)
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                walletRepository.createCategory("coffee", CategoryDirection.EXPENSE, "coffee")
+            }
+        }
+
+        // Rename & update icon
+        walletRepository.updateCategory(createdId, "Milk Tea", "food")
+        val renamed = walletRepository.observeCategories(CategoryDirection.EXPENSE).first()
+            .first { it.id == createdId }
+        assertEquals("Milk Tea", renamed.name)
+        assertEquals("food", renamed.iconKey)
+
+        // Unused category can be deleted
+        walletRepository.deleteCategoryIfUnused(createdId)
+        val remainingIds = walletRepository.observeCategories(CategoryDirection.EXPENSE).first().map { it.id }
+        assertEquals(false, remainingIds.contains(createdId))
+
+        // Category referenced by a transaction cannot be deleted (ForeignKey.RESTRICT protection)
+        val usedId = walletRepository.createCategory("Pets", CategoryDirection.EXPENSE, "pets")
+        transactionRepository.recordExpense(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            categoryId = usedId,
+            amountCentavos = 25_000L,
+            note = "Dog food",
+            occurredAtMillis = dec14Millis,
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                walletRepository.deleteCategoryIfUnused(usedId)
+            }
+        }
+    }
+
     private suspend fun seedSavingsWithAllocatedGoal(
         openingCentavos: Long,
         allocatedCentavos: Long,
