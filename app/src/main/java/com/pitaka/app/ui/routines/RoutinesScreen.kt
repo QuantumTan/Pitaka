@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -118,7 +120,7 @@ fun RoutinesScreen(
 
     var showEditorSheet by rememberSaveable { mutableStateOf(false) }
     var editingRuleId by rememberSaveable { mutableStateOf<String?>(null) }
-    var activeDraft by remember { mutableStateOf<RoutineDraft?>(null) }
+    var activeDraft by rememberSaveable(stateSaver = RoutineDraftSaver) { mutableStateOf<RoutineDraft?>(null) }
     var confirmingOccurrenceId by rememberSaveable { mutableStateOf<String?>(null) }
     var actionBusy by remember { mutableStateOf(false) }
 
@@ -546,7 +548,11 @@ internal fun PendingRoutineQueueRow(
                     modifier = Modifier.size(16.dp),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Confirm", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    text = "Confirm",
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
             }
             TextButton(
                 enabled = actionsEnabled,
@@ -555,7 +561,11 @@ internal fun PendingRoutineQueueRow(
                     .heightIn(min = 48.dp)
                     .semantics { contentDescription = "Skip ${item.rule.title}" },
             ) {
-                Text("Skip", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    text = "Skip",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
             }
         }
     }
@@ -750,3 +760,40 @@ private fun ConfiguredRoutineRow(
         },
     )
 }
+
+private val RoutineDraftSaver = listSaver<RoutineDraft?, Any?>(
+    save = { draft ->
+        if (draft == null) {
+            emptyList()
+        } else {
+            listOf(
+                draft.title,
+                draft.direction.name,
+                draft.amountCentavos,
+                draft.categoryId,
+                draft.walletId,
+                draft.note,
+                draft.daysOfWeekMask,
+                draft.triggerMinuteOfDay,
+                draft.sourceSuggestionSignature,
+            )
+        }
+    },
+    restore = { saved ->
+        if (saved.size < 9) {
+            null
+        } else {
+            RoutineDraft(
+                title = saved[0] as String,
+                direction = PlannedFlowDirection.valueOf(saved[1] as String),
+                amountCentavos = (saved[2] as Number).toLong(),
+                categoryId = saved[3] as String,
+                walletId = saved[4] as String?,
+                note = saved[5] as String,
+                daysOfWeekMask = (saved[6] as Number).toInt(),
+                triggerMinuteOfDay = (saved[7] as Number).toInt(),
+                sourceSuggestionSignature = saved[8] as String?,
+            )
+        }
+    },
+)

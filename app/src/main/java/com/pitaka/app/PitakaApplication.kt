@@ -17,7 +17,7 @@ open class PitakaApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         appScope.launch {
-            StarterDataSeeder.seedIfNeeded(container.database)
+            StarterDataSeeder.seedIfNeeded(container.database, container.preferences)
             runCatching {
                 container.routineRepository.materializeDueOccurrences()
             }

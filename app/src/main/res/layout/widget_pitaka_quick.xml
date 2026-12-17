@@ -34,7 +34,8 @@
             android:textColor="@color/widget_text_primary"
             android:textSize="20sp"
             android:textStyle="bold"
-            android:maxLines="1" />
+            android:maxLines="1"
+            android:ellipsize="end" />
 
         <TextView
             android:id="@+id/widget_today_summary"
@@ -44,17 +45,21 @@
             android:text="Today · No gastos yet"
             android:textColor="@color/widget_text_secondary"
             android:textSize="12sp"
-            android:maxLines="1" />
+            android:maxLines="1"
+            android:ellipsize="end" />
     </LinearLayout>
 
     <TextView
         android:id="@+id/widget_add_button"
         android:layout_width="wrap_content"
-        android:layout_height="48dp"
+        android:layout_height="wrap_content"
+        android:minHeight="48dp"
         android:background="@drawable/widget_pitaka_add_bg"
         android:gravity="center"
         android:paddingStart="16dp"
         android:paddingEnd="16dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp"
         android:text="+ Add"
         android:textColor="@color/widget_button_fg"
         android:textSize="14sp"

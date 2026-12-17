@@ -155,6 +155,7 @@ fun TransactionEntity.toCashFlowPoint(): WalletCashFlowPoint = WalletCashFlowPoi
     type = type,
     amountCentavos = amountCentavos,
     occurredAtMillis = occurredAtMillis,
+    transferGroupId = transferGroupId,
 )
 
 fun RoutineRuleEntity.toDomain(): RoutineRule = RoutineRule(

@@ -385,4 +385,55 @@ class BillRepositoryTest {
         )
         assertNotNull(database.transactionDao().getById(txId))
     }
+
+    @Test
+    fun updateBillRule_updatesUnpaidOccurrenceDueDate_andRemindersExcludePlannedIncome() = runTest {
+        val jan10 = LocalDate.of(2026, 1, 10)
+        val jan20 = LocalDate.of(2026, 1, 20)
+        val billRuleId = billRepository.createBill(
+            title = "Electricity",
+            amountCentavos = 200_000L,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_BILLS_ID,
+            defaultWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+            recurrence = BillRecurrence.MONTHLY,
+            dueEpochDay = jan10.toEpochDay(),
+            remindDaysBefore = 2,
+        )
+        billRepository.createBill(
+            title = "Sweldo",
+            amountCentavos = 1_500_000L,
+            categoryId = StarterDataSeeder.CAT_INCOME_SALARY_ID,
+            defaultWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+            recurrence = BillRecurrence.SEMI_MONTHLY,
+            dueEpochDay = jan10.toEpochDay(),
+            remindDaysBefore = 2,
+            direction = com.pitaka.app.domain.model.PlannedFlowDirection.INCOME,
+        )
+
+        // Update bill due date from Jan 10 -> Jan 20
+        billRepository.updateBillRule(
+            ruleId = billRuleId,
+            title = "Electricity",
+            amountCentavos = 210_000L,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_BILLS_ID,
+            defaultWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+            recurrence = BillRecurrence.MONTHLY,
+            remindDaysBefore = 2,
+            anchorDueEpochDay = jan20.toEpochDay(),
+        )
+
+        val updatedBill = billRepository.observeBillOccurrences().first()
+            .first { it.rule.id == billRuleId }
+        assertEquals(jan20.toEpochDay(), updatedBill.occurrence.dueEpochDay)
+        assertEquals(210_000L, updatedBill.occurrence.expectedAmountCentavos)
+
+        // Reminders on Jan 10 must NOT include Planned Income ("Sweldo") and must NOT include Electricity (now due Jan 20)
+        val remindersOnJan10 = billRepository.getDueForReminder(jan10.toEpochDay())
+        assertTrue(remindersOnJan10.isEmpty())
+
+        // Reminders on Jan 18 (2 days before Jan 20) include only Electricity
+        val remindersOnJan18 = billRepository.getDueForReminder(LocalDate.of(2026, 1, 18).toEpochDay())
+        assertEquals(1, remindersOnJan18.size)
+        assertEquals("Electricity", remindersOnJan18.single().rule.title)
+    }
 }

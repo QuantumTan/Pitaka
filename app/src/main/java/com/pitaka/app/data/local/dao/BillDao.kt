@@ -97,6 +97,25 @@ interface BillDao {
     )
     suspend fun updateUnpaidOccurrenceAmounts(ruleId: String, expectedAmountCentavos: Long)
 
+    @Query(
+        """
+        UPDATE bill_occurrences
+        SET dueEpochDay = :dueEpochDay
+        WHERE id = :occurrenceId
+        """,
+    )
+    suspend fun updateOccurrenceDueDate(occurrenceId: String, dueEpochDay: Long)
+
+    @Query(
+        """
+        SELECT * FROM bill_occurrences
+        WHERE billRuleId = :ruleId AND status = 'UNPAID'
+        ORDER BY dueEpochDay ASC
+        LIMIT 1
+        """,
+    )
+    suspend fun getEarliestUnpaidOccurrenceForRule(ruleId: String): BillOccurrenceEntity?
+
     @Query("DELETE FROM bill_rules WHERE id = :ruleId")
     suspend fun deleteRuleById(ruleId: String)
 
@@ -220,7 +239,10 @@ interface BillDao {
         FROM bill_occurrences o
         INNER JOIN bill_rules r ON r.id = o.billRuleId
         INNER JOIN categories c ON c.id = r.categoryId
-        WHERE o.status = 'UNPAID' AND (o.dueEpochDay - r.remindDaysBefore) <= :todayEpochDay
+        WHERE o.status = 'UNPAID'
+          AND r.isActive = 1
+          AND r.direction = 'EXPENSE'
+          AND (o.dueEpochDay - r.remindDaysBefore) <= :todayEpochDay
         ORDER BY o.dueEpochDay ASC
         """,
     )

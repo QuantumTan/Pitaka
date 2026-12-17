@@ -77,6 +77,7 @@ import com.pitaka.app.ui.components.PitakaDivider
 import com.pitaka.app.ui.components.PitakaModalSheet
 import com.pitaka.app.ui.components.PitakaSlidingSegmentBar
 import com.pitaka.app.ui.components.PrimaryButton
+import com.pitaka.app.ui.components.clearFocusOnDone
 import com.pitaka.app.ui.components.ScreenPadding
 import com.pitaka.app.ui.components.rememberReducedMotionEnabled
 import com.pitaka.app.ui.theme.PitakaAmountStyles
@@ -217,6 +218,7 @@ internal fun BillEditorSheet(
                     keyboardType = KeyboardType.Decimal,
                     imeAction = ImeAction.Done,
                 ),
+                keyboardActions = clearFocusOnDone(),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -272,7 +274,7 @@ internal fun BillEditorSheet(
                     )
                     Icon(
                         imageVector = Icons.Rounded.CalendarToday,
-                        contentDescription = "Pick due date",
+                        contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }
@@ -566,6 +568,7 @@ internal fun PayBillSheet(
                     keyboardType = KeyboardType.Decimal,
                     imeAction = ImeAction.Done,
                 ),
+                keyboardActions = clearFocusOnDone(),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -746,7 +749,7 @@ internal fun AddUtangSheet(
                 }
                 if (matchingPeople.size > 8) {
                     Text(
-                        text = "Showing 8 of ${matchingPeople.size} people — type to filter",
+                        text = "Showing 8 of ${matchingPeople.size} people · Type to filter",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -810,7 +813,7 @@ internal fun AddUtangSheet(
                     )
                     Icon(
                         imageVector = Icons.Rounded.CalendarToday,
-                        contentDescription = "Pick due date",
+                        contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }
@@ -846,6 +849,7 @@ internal fun AddUtangSheet(
                     capitalization = KeyboardCapitalization.Sentences,
                     imeAction = ImeAction.Done,
                 ),
+                keyboardActions = clearFocusOnDone(),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -1533,6 +1537,7 @@ internal fun RecordDebtPaymentSheet(
                     capitalization = KeyboardCapitalization.Sentences,
                     imeAction = ImeAction.Done,
                 ),
+                keyboardActions = clearFocusOnDone(),
                 modifier = Modifier.fillMaxWidth(),
             )
 

@@ -55,6 +55,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -141,6 +142,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -1499,5 +1501,13 @@ fun PitakaDatePickerDialog(
         Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
             DatePicker(state = datePickerState)
         }
+    }
+}
+
+@Composable
+fun clearFocusOnDone(): KeyboardActions {
+    val focusManager = LocalFocusManager.current
+    return remember(focusManager) {
+        KeyboardActions(onDone = { focusManager.clearFocus() })
     }
 }

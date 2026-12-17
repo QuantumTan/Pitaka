@@ -48,6 +48,7 @@ fun AppUpdateDialog(
             }
             AlertDialog(
                 onDismissRequest = onLater,
+                shape = MaterialTheme.shapes.large,
                 title = {
                     Text(
                         text = "Update available",
@@ -114,6 +115,7 @@ fun AppUpdateDialog(
             }
             AlertDialog(
                 onDismissRequest = {},
+                shape = MaterialTheme.shapes.large,
                 properties = DialogProperties(
                     dismissOnBackPress = false,
                     dismissOnClickOutside = false,
@@ -166,6 +168,7 @@ fun AppUpdateDialog(
         is AppUpdateState.NeedsInstallPermission -> {
             AlertDialog(
                 onDismissRequest = onLater,
+                shape = MaterialTheme.shapes.large,
                 title = {
                     Text(
                         text = "Allow app installs",
@@ -173,7 +176,13 @@ fun AppUpdateDialog(
                     )
                 },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 280.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Text(
                             text = "Pitaka v${state.update.versionName} is downloaded and ready.",
                             style = MaterialTheme.typography.bodyMedium,
@@ -208,6 +217,7 @@ fun AppUpdateDialog(
         is AppUpdateState.ReadyToInstall -> {
             AlertDialog(
                 onDismissRequest = onLater,
+                shape = MaterialTheme.shapes.large,
                 title = {
                     Text(
                         text = "Ready to install",
@@ -215,7 +225,13 @@ fun AppUpdateDialog(
                     )
                 },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 280.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Text(
                             text = "Pitaka v${state.update.versionName} is downloaded. Tap Install update to apply it without losing your data.",
                             style = MaterialTheme.typography.bodyMedium,
@@ -245,6 +261,7 @@ fun AppUpdateDialog(
         is AppUpdateState.Error -> {
             AlertDialog(
                 onDismissRequest = onDismissError,
+                shape = MaterialTheme.shapes.large,
                 title = {
                     Text(
                         text = "Update issue",
@@ -252,7 +269,12 @@ fun AppUpdateDialog(
                     )
                 },
                 text = {
-                    Column {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 280.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
                         Text(
                             text = state.message,
                             style = MaterialTheme.typography.bodyMedium,

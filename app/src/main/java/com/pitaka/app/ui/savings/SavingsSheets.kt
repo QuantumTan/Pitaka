@@ -56,6 +56,7 @@ import com.pitaka.app.ui.components.PitakaDatePickerDialog
 import com.pitaka.app.ui.components.PitakaModalSheet
 import com.pitaka.app.ui.components.PitakaSlidingSegmentBar
 import com.pitaka.app.ui.components.PrimaryButton
+import com.pitaka.app.ui.components.clearFocusOnDone
 import com.pitaka.app.ui.components.ScreenPadding
 import com.pitaka.app.ui.components.rememberReducedMotionEnabled
 import com.pitaka.app.ui.theme.PitakaThemeDefaults
@@ -180,6 +181,7 @@ internal fun GoalEditorSheet(
                     keyboardType = KeyboardType.Decimal,
                     imeAction = ImeAction.Done,
                 ),
+                keyboardActions = clearFocusOnDone(),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -533,6 +535,7 @@ internal fun AllocateWithinSavingsContent(
                 capitalization = KeyboardCapitalization.Sentences,
                 imeAction = ImeAction.Done,
             ),
+            keyboardActions = clearFocusOnDone(),
             modifier = Modifier.fillMaxWidth(),
         )
 
@@ -900,6 +903,7 @@ internal fun SavingsTransferSheet(
                         capitalization = KeyboardCapitalization.Sentences,
                         imeAction = ImeAction.Done,
                     ),
+                    keyboardActions = clearFocusOnDone(),
                     modifier = Modifier.fillMaxWidth(),
                 )
 

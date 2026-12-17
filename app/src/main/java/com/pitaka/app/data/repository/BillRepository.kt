@@ -141,8 +141,16 @@ class BillRepository(
                 secondDayOfMonth = secondDayOfMonth,
                 remindDaysBefore = remindDaysBefore,
             )
-            val unpaidOccurrenceIds = billDao.getUnpaidOccurrenceIdsForRule(ruleId)
             billDao.updateUnpaidOccurrenceAmounts(ruleId, amountCentavos)
+            if (anchorDueEpochDay != null) {
+                val earliestUnpaid = billDao.getEarliestUnpaidOccurrenceForRule(ruleId)
+                if (earliestUnpaid != null && earliestUnpaid.dueEpochDay != anchorDueEpochDay) {
+                    val collision = billDao.getOccurrenceByRuleAndDate(ruleId, anchorDueEpochDay)
+                    if (collision == null || collision.id == earliestUnpaid.id) {
+                        billDao.updateOccurrenceDueDate(earliestUnpaid.id, anchorDueEpochDay)
+                    }
+                }
+            }
         }
     }
 

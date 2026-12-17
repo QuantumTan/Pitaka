@@ -12,7 +12,7 @@ class AppUpdateModelsTest {
         assertEquals(AppVersion(0, 2, 0), AppVersion.parse("v0.2.0"))
         assertEquals(AppVersion(1, 10, 3), AppVersion.parse("1.10.3"))
         assertEquals(AppVersion(2, 4, 0), AppVersion.parse("V2.4"))
-        assertEquals(AppVersion(1, 2, 3), AppVersion.parse("v1.2.3-beta.1"))
+        assertEquals(AppVersion(1, 2, 3, preRelease = "beta.1"), AppVersion.parse("v1.2.3-beta.1"))
         assertEquals(AppVersion(3, 0, 1), AppVersion.parse(" 3.0.1+42 "))
     }
 
@@ -34,6 +34,10 @@ class AppUpdateModelsTest {
         assertTrue(v0100 > v020)
         assertTrue(v100 > v0100)
         assertEquals(0, AppVersion.parse("v0.2.0")!!.compareTo(v020))
+
+        val preRelease = AppVersion.parse("1.0.0-rc.1")!!
+        assertTrue(v100 > preRelease)
+        assertTrue(preRelease < v100)
     }
 
     @Test

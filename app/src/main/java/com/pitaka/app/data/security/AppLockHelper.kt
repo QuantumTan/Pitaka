@@ -2,14 +2,16 @@ package com.pitaka.app.data.security
 
 import android.content.Context
 import androidx.biometric.BiometricManager
-import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 
 object AppLockHelper {
-    private const val ALLOWED_AUTHENTICATORS = BIOMETRIC_STRONG or DEVICE_CREDENTIAL
+    // BIOMETRIC_WEAK | DEVICE_CREDENTIAL is supported across API 26–36 in androidx.biometric 1.1.0
+    // (BIOMETRIC_STRONG | DEVICE_CREDENTIAL throws IllegalArgumentException on API 28–29).
+    private const val ALLOWED_AUTHENTICATORS = BIOMETRIC_WEAK or DEVICE_CREDENTIAL
 
     fun canAuthenticate(context: Context): Boolean {
         val manager = BiometricManager.from(context)

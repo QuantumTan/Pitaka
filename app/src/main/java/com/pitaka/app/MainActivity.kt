@@ -20,6 +20,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pitaka.app.data.security.AppLockHelper
@@ -40,7 +42,6 @@ class MainActivity : FragmentActivity() {
         (application as PitakaApplication).container.viewModelFactory
     }
 
-    private var isUnlocked by mutableStateOf(false)
     private var lockError by mutableStateOf<String?>(null)
     private var pendingNavTarget by mutableStateOf<NotificationNavTarget?>(null)
 
@@ -52,11 +53,11 @@ class MainActivity : FragmentActivity() {
         }
 
         val container = (application as PitakaApplication).container
-        isUnlocked = !appViewModel.isAppLockEnabledNow
         pendingNavTarget = parseNavTarget(intent)
 
         setContent {
             val state by appViewModel.uiState.collectAsStateWithLifecycle()
+            val isUnlocked by appViewModel.isSessionUnlocked.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
             val isDark = when (state.themeMode) {
                 ThemeMode.SYSTEM -> systemDark
@@ -95,7 +96,7 @@ class MainActivity : FragmentActivity() {
                 if (needsUnlock && !showSplash) {
                     if (!AppLockHelper.canAuthenticate(this@MainActivity)) {
                         appViewModel.setAppLockEnabled(false)
-                        isUnlocked = true
+                        appViewModel.unlockSession()
                         lockError = null
                     } else {
                         triggerUnlockPrompt()
@@ -108,17 +109,28 @@ class MainActivity : FragmentActivity() {
                 palette = state.themePalette,
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
+                    // Keep PitakaApp mounted underneath AppLockGate so ActivityResult launchers
+                    // (SAF backup/restore, CSV export, receipt picker) and unsaved drafts survive
+                    // backgrounding. Hide from TalkBack while locked so amounts cannot leak.
+                    PitakaApp(
+                        container = container,
+                        appViewModel = appViewModel,
+                        requestedNavTarget = if (needsUnlock) null else pendingNavTarget,
+                        onNavTargetConsumed = { pendingNavTarget = null },
+                        modifier = if (needsUnlock) {
+                            Modifier.semantics { hideFromAccessibility() }
+                        } else {
+                            Modifier
+                        },
+                    )
+
                     if (needsUnlock) {
+                        BackHandler(enabled = true) {
+                            moveTaskToBack(true)
+                        }
                         AppLockGate(
                             errorMessage = lockError,
                             onUnlockClick = { triggerUnlockPrompt() },
-                        )
-                    } else {
-                        PitakaApp(
-                            container = container,
-                            appViewModel = appViewModel,
-                            requestedNavTarget = pendingNavTarget,
-                            onNavTargetConsumed = { pendingNavTarget = null },
                         )
                     }
 
@@ -141,11 +153,16 @@ class MainActivity : FragmentActivity() {
         parseNavTarget(intent)?.let { pendingNavTarget = it }
     }
 
+    override fun onResume() {
+        super.onResume()
+        appViewModel.clearAutoLockSuppression()
+    }
+
     override fun onStop() {
         super.onStop()
         PitakaQuickWidgetProvider.requestUpdate(this)
-        if (appViewModel.isAppLockEnabledNow && !isChangingConfigurations) {
-            isUnlocked = false
+        if (!isChangingConfigurations) {
+            appViewModel.lockSessionIfEnabled()
             lockError = null
         }
     }
@@ -155,7 +172,7 @@ class MainActivity : FragmentActivity() {
         AppLockHelper.promptUnlock(
             activity = this,
             onSuccess = {
-                isUnlocked = true
+                appViewModel.unlockSession()
                 lockError = null
             },
             onError = { message ->

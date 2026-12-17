@@ -92,4 +92,20 @@ class ApkDownloaderTest {
         assertTrue(result.isFailure)
         assertEquals(emptyList<String>(), updatesDir.list()?.toList().orEmpty())
     }
+
+    @Test
+    fun rejectsTruncatedApkWhenByteCountDoesNotMatchContentLength() = runTest {
+        val updatesDir = tempFolder.newFolder("updates")
+        val truncatedPayload = ByteArray(128) { 7 }
+
+        val downloader = ApkDownloader(
+            updatesDir = updatesDir,
+            openStream = { ByteArrayInputStream(truncatedPayload) to 1024L },
+        )
+
+        val result = downloader.download(sampleUpdate()) { _, _ -> }
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull()?.message?.contains("Incomplete download") == true)
+        assertEquals(emptyList<String>(), updatesDir.list()?.toList().orEmpty())
+    }
 }

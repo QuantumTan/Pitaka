@@ -52,6 +52,7 @@ import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -72,6 +73,7 @@ import com.pitaka.app.ui.components.PitakaListRow
 import com.pitaka.app.ui.components.PitakaLoadingState
 import com.pitaka.app.ui.components.PitakaModalSheet
 import com.pitaka.app.ui.components.PrimaryButton
+import com.pitaka.app.ui.components.clearFocusOnDone
 import com.pitaka.app.ui.components.RollingPesoText
 import com.pitaka.app.ui.components.ScreenPadding
 import com.pitaka.app.ui.components.ScreenTitle
@@ -121,6 +123,12 @@ fun WalletsScreen(
     val editingWallet = state.wallets.firstOrNull { it.wallet.id == editingWalletId }
     val editingOpeningWallet = state.wallets.firstOrNull { it.wallet.id == editingOpeningWalletId }
     val adjustingWallet = state.wallets.firstOrNull { it.wallet.id == adjustingWalletId }
+
+    LaunchedEffect(actionWallet, actionWalletId) {
+        if (actionWalletId != null && actionWallet == null) {
+            actionWalletId = null
+        }
+    }
 
     val everydayRows = remember(state.everydayWallets, largeFont) {
         if (largeFont) state.everydayWallets.map { listOf(it) } else state.everydayWallets.chunked(2)
@@ -482,7 +490,11 @@ fun WalletsScreen(
             },
             onArchive = {
                 val target = actionWallet.wallet
-                onSetWalletArchived?.invoke(target.id, target.name, true) ?: Result.success(Unit)
+                val result = onSetWalletArchived?.invoke(target.id, target.name, true) ?: Result.success(Unit)
+                if (result.isSuccess) {
+                    actionWalletId = null
+                }
+                result
             },
         )
     }
@@ -605,6 +617,7 @@ private fun WalletGridCard(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .clearAndSetSemantics {}
                 .walletMaterialCraft(kind = item.wallet.kind, topOffset = 34.dp)
                 .padding(16.dp),
             verticalArrangement = Arrangement.SpaceBetween,
@@ -650,12 +663,11 @@ private fun WalletGridCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
+                RollingPesoText(
                     text = Money.formatPhp(item.balanceCentavos),
                     style = PitakaAmountStyles.section,
                     color = cardColors.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    reducedMotion = reducedMotion,
                 )
             }
         }
@@ -860,6 +872,7 @@ private fun EditWalletDetailsSheet(
                     capitalization = KeyboardCapitalization.Words,
                     imeAction = ImeAction.Done,
                 ),
+                keyboardActions = clearFocusOnDone(),
                 modifier = Modifier.fillMaxWidth(),
             )
             Text(
@@ -1005,6 +1018,7 @@ fun OpeningBalancesSheet(
                             keyboardType = KeyboardType.Decimal,
                             imeAction = if (index == wallets.lastIndex) ImeAction.Done else ImeAction.Next,
                         ),
+                        keyboardActions = clearFocusOnDone(),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -1154,6 +1168,7 @@ private fun AddWalletSheet(
                     keyboardType = KeyboardType.Decimal,
                     imeAction = ImeAction.Done,
                 ),
+                keyboardActions = clearFocusOnDone(),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -1232,7 +1247,6 @@ private fun SingleOpeningBalanceDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .imePadding()
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -1257,6 +1271,7 @@ private fun SingleOpeningBalanceDialog(
                         keyboardType = KeyboardType.Decimal,
                         imeAction = ImeAction.Done,
                     ),
+                    keyboardActions = clearFocusOnDone(),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -1323,7 +1338,6 @@ private fun AdjustBalanceDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .imePadding()
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -1372,6 +1386,7 @@ private fun AdjustBalanceDialog(
                         capitalization = KeyboardCapitalization.Sentences,
                         imeAction = ImeAction.Done,
                     ),
+                    keyboardActions = clearFocusOnDone(),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

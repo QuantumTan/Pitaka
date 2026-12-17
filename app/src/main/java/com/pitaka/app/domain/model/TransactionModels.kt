@@ -33,6 +33,7 @@ data class WalletCashFlowPoint(
     val type: TransactionType,
     val amountCentavos: Long,
     val occurredAtMillis: Long,
+    val transferGroupId: String? = null,
 )
 
 data class CategorySpend(

@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelProvider
 import com.pitaka.app.BuildConfig
 import com.pitaka.app.data.backup.PitakaBackupManager
 import com.pitaka.app.data.local.PitakaDatabase
+import com.pitaka.app.data.media.ReceiptStorageManager
 import com.pitaka.app.data.preferences.PitakaPreferences
 import com.pitaka.app.data.reminders.ReminderCheckRunner
 import com.pitaka.app.data.repository.AppUpdateRepository
@@ -59,7 +60,14 @@ class AppContainer(
     val backupManager: PitakaBackupManager by lazy { PitakaBackupManager(database = database) }
 
     val walletRepository: WalletRepository by lazy { WalletRepository(database) }
-    val transactionRepository: TransactionRepository by lazy { TransactionRepository(database) }
+    val transactionRepository: TransactionRepository by lazy {
+        TransactionRepository(
+            database = database,
+            onDeleteReceiptFile = { fileName ->
+                ReceiptStorageManager.deleteReceipt(appContext, fileName)
+            },
+        )
+    }
     val savingsRepository: SavingsRepository by lazy { SavingsRepository(database) }
     val billRepository: BillRepository by lazy { BillRepository(database) }
     val debtRepository: DebtRepository by lazy { DebtRepository(database) }

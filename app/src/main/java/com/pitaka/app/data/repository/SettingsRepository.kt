@@ -84,4 +84,6 @@ class SettingsRepository(
         hasUserData: Boolean,
         nowMillis: Long = System.currentTimeMillis(),
     ): Boolean = preferences.isBackupReminderDue(nowMillis = nowMillis, hasUserData = hasUserData)
+
+    fun markStarterDataSeeded() = preferences.markStarterDataSeeded()
 }

@@ -29,6 +29,9 @@ object PitakaNotificationHelper {
     const val NOTIFICATION_ID_TEST = 5006
 
     fun canPostNotifications(context: Context): Boolean {
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            return false
+        }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
         return ContextCompat.checkSelfPermission(
             context,
@@ -113,15 +116,19 @@ object PitakaNotificationHelper {
             builder.setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
         }
 
-        return runCatching {
+        return try {
             NotificationManagerCompat.from(context).notify(notificationId, builder.build())
             true
-        }.getOrDefault(false)
+        } catch (_: SecurityException) {
+            false
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     fun postTestNotification(context: Context): Boolean {
         val launchIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(MainActivity.EXTRA_START_TAB, "HOME")
         }
         return postPrivateNotification(

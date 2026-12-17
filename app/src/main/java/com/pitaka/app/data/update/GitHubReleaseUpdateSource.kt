@@ -94,8 +94,11 @@ class GitHubReleaseUpdateSource(
             }
             return try {
                 val code = connection.responseCode
+                val rateLimitRemaining = connection.getHeaderField("X-RateLimit-Remaining")?.trim()
                 when {
                     code == HttpURLConnection.HTTP_NOT_FOUND -> throw ReleaseNotFoundException()
+                    code == 429 || (code == HttpURLConnection.HTTP_FORBIDDEN && rateLimitRemaining == "0") ->
+                        throw IOException("GitHub rate limit reached. Try again later.")
                     code !in 200..299 -> throw IOException("GitHub API returned HTTP $code")
                     else -> connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 }

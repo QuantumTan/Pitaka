@@ -100,6 +100,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
@@ -118,6 +119,7 @@ import com.pitaka.app.domain.model.CategoryBudgetProgress
 import com.pitaka.app.domain.model.CategoryDirection
 import com.pitaka.app.domain.model.EntryTemplate
 import com.pitaka.app.domain.model.WalletWithBalance
+import com.pitaka.app.ui.app.LocalSuppressNextAppLock
 import com.pitaka.app.ui.components.CATEGORY_ICON_OPTIONS
 import com.pitaka.app.ui.components.PitakaChip
 import com.pitaka.app.ui.components.PitakaDatePickerDialog
@@ -399,6 +401,7 @@ internal fun FastEntryForm(
     onDraftChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val suppressNextAppLock = LocalSuppressNextAppLock.current
     val scope = rememberCoroutineScope()
     val extended = PitakaThemeDefaults.colors
     val reducedMotion = rememberReducedMotionEnabled()
@@ -626,6 +629,7 @@ internal fun FastEntryForm(
                     if (receiptFileName != null) {
                         showReceiptOptionsDialog = true
                     } else {
+                        suppressNextAppLock()
                         runCatching {
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -674,6 +678,8 @@ internal fun FastEntryForm(
                         leadingIcon = if (isApplied) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            useTextLogging = false
+                            textLogInput = ""
                             expression = formatCentavosForKeypad(template.amountCentavos)
                             selectedCategoryId = template.categoryId
                             if (template.walletId != null && wallets.any { it.wallet.id == template.walletId }) {
@@ -781,7 +787,11 @@ internal fun FastEntryForm(
             enter = if (reducedMotion) EnterTransition.None else expandVertically(tween(180)) + fadeIn(tween(130)),
             exit = if (reducedMotion) ExitTransition.None else shrinkVertically(tween(130)) + fadeOut(tween(100)),
         ) {
-            val totalNow = evaluatedCentavos ?: 0L
+            val totalNow = if (useTextLogging) {
+                parsedTextEntry?.amountCentavos ?: 0L
+            } else {
+                evaluatedCentavos ?: 0L
+            }
             val computedShare = if (totalNow > 0L && kkbDivisor >= 2) (totalNow * (kkbDivisor - 1)) / kkbDivisor else 0L
             Surface(
                 shape = MaterialTheme.shapes.medium,
@@ -1340,6 +1350,7 @@ internal fun FastEntryForm(
                     TextButton(
                         onClick = {
                             showReceiptOptionsDialog = false
+                            suppressNextAppLock()
                             runCatching {
                                 photoPickerLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -1401,6 +1412,7 @@ internal fun FastEntryForm(
         val categoryId = selectedCategoryId
         AlertDialog(
             onDismissRequest = { showSaveTemplateDialog = false },
+            shape = MaterialTheme.shapes.large,
             title = { Text("Save preset", style = MaterialTheme.typography.titleLarge) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1533,7 +1545,15 @@ internal fun FastEntryForm(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        CATEGORY_ICON_OPTIONS.take(12).forEach { opt ->
+                        val orderedIcons = remember(isExpense) {
+                            if (isExpense) {
+                                CATEGORY_ICON_OPTIONS
+                            } else {
+                                val incomeKeys = setOf("payments", "account_balance_wallet", "work_outline", "card_giftcard", "savings", "add_circle_outline")
+                                CATEGORY_ICON_OPTIONS.sortedBy { if (it.key in incomeKeys) 0 else 1 }
+                            }
+                        }
+                        orderedIcons.forEach { opt ->
                             PitakaChip(
                                 label = opt.label,
                                 selected = newCategoryIconKey == opt.key,
@@ -1823,6 +1843,7 @@ internal fun TransferEntryForm(
                             text = "Swap",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clearAndSetSemantics {},
                         )
                     }
                 }

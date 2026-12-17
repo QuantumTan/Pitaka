@@ -17,6 +17,7 @@ class BackupRepository(
 
     suspend fun restoreBackupJson(rawJson: String) {
         backupManager.restoreFromJson(rawJson)
+        settingsRepository.markStarterDataSeeded()
     }
 
     suspend fun exportTransactionsCsv(zoneId: ZoneId): String {

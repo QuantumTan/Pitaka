@@ -310,6 +310,14 @@ fun BillsUtangScreen(
         }
     }
 
+    LaunchedEffect(selectedPersonGroup, selectedPersonId) {
+        if (selectedPersonId != null && selectedPersonGroup == null) {
+            selectedPersonId = null
+            selectedPersonDirectionName = null
+            justSettledDebtIds = emptySet()
+        }
+    }
+
     val inspectedIds = remember(selectedPersonGroup) {
         selectedPersonGroup?.debts?.map { it.debt.id }.orEmpty()
     }
@@ -847,6 +855,7 @@ fun BillsUtangScreen(
 
             if (!hasAnyInDirection) {
                 item(key = "utang_empty", contentType = "empty") {
+                    Spacer(modifier = Modifier.height(12.dp))
                     EmptyState(
                         title = if (debtDirection == DebtDirection.I_OWE) "Nothing owed" else "Nothing to collect",
                         body = "Log personal utang or store tabs and track partial repayments.",

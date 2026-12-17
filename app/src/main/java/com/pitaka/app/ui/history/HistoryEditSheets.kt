@@ -19,7 +19,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,7 +28,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -47,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,6 +71,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -79,12 +84,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import com.pitaka.app.data.media.ReceiptStorageManager
 import com.pitaka.app.domain.calculator.Money
 import com.pitaka.app.domain.model.Category
 import com.pitaka.app.domain.model.HistoryEntry
 import com.pitaka.app.domain.model.TransactionType
 import com.pitaka.app.domain.model.WalletWithBalance
+import com.pitaka.app.ui.app.LocalSuppressNextAppLock
 import com.pitaka.app.ui.components.LabelValueRow
 import com.pitaka.app.ui.components.PitakaChip
 import com.pitaka.app.ui.components.PitakaDatePickerDialog
@@ -134,6 +142,7 @@ internal fun EditTransactionSheet(
     onDelete: suspend (id: String) -> Result<Unit>,
 ) {
     val context = LocalContext.current
+    val suppressNextAppLock = LocalSuppressNextAppLock.current
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val reducedMotion = rememberReducedMotionEnabled()
@@ -279,6 +288,7 @@ internal fun EditTransactionSheet(
                     label = if (currentReceiptFileName != null) "Replace receipt" else "+ Add receipt photo",
                     selected = currentReceiptFileName != null,
                     onClick = {
+                        suppressNextAppLock()
                         runCatching {
                             receiptPicker.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -417,7 +427,7 @@ internal fun EditTransactionSheet(
                         }
                         Icon(
                             imageVector = Icons.Outlined.CalendarToday,
-                            contentDescription = "Pick date",
+                            contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -550,6 +560,15 @@ internal fun EditTransactionSheet(
             ),
         ) {
             val viewerScope = rememberCoroutineScope()
+            val dialogView = LocalView.current
+            SideEffect {
+                val window = (dialogView.parent as? DialogWindowProvider)?.window
+                if (window != null) {
+                    val controller = WindowCompat.getInsetsController(window, dialogView)
+                    controller.isAppearanceLightStatusBars = false
+                    controller.isAppearanceLightNavigationBars = false
+                }
+            }
             val zoomAnim = remember { Animatable(1f) }
             var pan by remember { mutableStateOf(Offset.Zero) }
             val isZoomed by remember { derivedStateOf { zoomAnim.value > 1.05f } }
@@ -629,8 +648,7 @@ internal fun EditTransactionSheet(
                     onClick = { showFullReceipt = false },
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .statusBarsPadding()
-                        .displayCutoutPadding()
+                        .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))
                         .padding(top = 12.dp, end = 16.dp)
                         .size(48.dp)
                         .clip(CircleShape)
@@ -783,7 +801,7 @@ internal fun EditTransferSheet(
                     }
                     Icon(
                         imageVector = Icons.Outlined.CalendarToday,
-                        contentDescription = "Pick date",
+                        contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }

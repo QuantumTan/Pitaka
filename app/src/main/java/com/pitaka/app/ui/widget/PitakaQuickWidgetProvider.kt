@@ -41,6 +41,8 @@ class PitakaQuickWidgetProvider : AppWidgetProvider() {
                     val views = buildRemoteViews(context, snapshot)
                     appWidgetManager.updateAppWidget(widgetId, views)
                 }
+            } catch (_: Throwable) {
+                // Keep previous widget state on transient background errors.
             } finally {
                 pendingResult.finish()
             }
@@ -92,7 +94,7 @@ class PitakaQuickWidgetProvider : AppWidgetProvider() {
         snapshot: WidgetSnapshot,
     ): RemoteViews {
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         val openAppPending = PendingIntent.getActivity(
             context,
@@ -102,7 +104,7 @@ class PitakaQuickWidgetProvider : AppWidgetProvider() {
         )
 
         val quickAddIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(MainActivity.EXTRA_START_TAB, "HOME")
             putExtra(MainActivity.EXTRA_OPEN_QUICK_ADD, true)
         }
@@ -115,6 +117,10 @@ class PitakaQuickWidgetProvider : AppWidgetProvider() {
 
         return RemoteViews(context.packageName, R.layout.widget_pitaka_quick).apply {
             setTextViewText(R.id.widget_everyday_balance, snapshot.everydayText)
+            setContentDescription(
+                R.id.widget_everyday_balance,
+                if (snapshot.masked) "Amount hidden" else snapshot.everydayText,
+            )
             setTextViewText(R.id.widget_today_summary, snapshot.todayText)
             setOnClickPendingIntent(R.id.widget_root, openAppPending)
             setOnClickPendingIntent(R.id.widget_add_button, quickAddPending)

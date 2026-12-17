@@ -25,7 +25,9 @@ data class ParsedQuickEntry(
  */
 object OfflineEntryParser {
 
-    private val AMOUNT_TOKEN_REGEX = Regex("^[₱p]?(\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?)(k)?([+-]\\d+(?:\\.\\d{1,2})?)*$", RegexOption.IGNORE_CASE)
+    private val AMOUNT_TOKEN_REGEX = Regex("^[₱p]?(\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?)(k)?([+-]\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?(?:k)?)*$", RegexOption.IGNORE_CASE)
+    private val K_TERM_REGEX = Regex("(\\d+(?:\\.\\d{1,2})?)k\\b", RegexOption.IGNORE_CASE)
+    private val WORD_SPLIT_REGEX = Regex("[^a-z0-9]+")
 
     private val FOOD_KEYWORDS = setOf(
         "kape", "coffee", "lunch", "dinner", "breakfast", "almusal", "tanghalian", "hapunan",
@@ -162,18 +164,40 @@ object OfflineEntryParser {
             .removePrefix("P")
             .removePrefix("p")
             .replace(",", "")
-        if (cleaned.endsWith("k", ignoreCase = true)) {
-            val base = cleaned.dropLast(1).toDoubleOrNull() ?: return null
-            return kotlin.math.round(base * 100_000.0).toLong().takeIf { it > 0L }
+        var invalidTerm = false
+        val expanded = K_TERM_REGEX.replace(cleaned) { match ->
+            val base = match.groupValues[1].toDoubleOrNull()
+            if (base == null) {
+                invalidTerm = true
+                match.value
+            } else {
+                val pesos = base * 1_000.0
+                if (pesos % 1.0 == 0.0) {
+                    pesos.toLong().toString()
+                } else {
+                    String.format(Locale.US, "%.2f", pesos)
+                }
+            }
         }
-        return AmountExpressionEvaluator.evaluateCentavos(cleaned)
+        if (invalidTerm) return null
+        return AmountExpressionEvaluator.evaluateCentavos(expanded)
+    }
+
+    private fun categoryMatchesWord(categoryName: String, word: String): Boolean {
+        if (word.length < 3) return false
+        val tokens = categoryName.lowercase(Locale.US)
+            .split(WORD_SPLIT_REGEX)
+            .filter { it.isNotEmpty() }
+        return tokens.any { token ->
+            token == word || (word.length >= 5 && token.startsWith(word))
+        }
     }
 
     private fun matchExpenseCategory(words: List<String>, categories: List<Category>): Category? {
         if (words.isEmpty()) return null
-        // 1. Direct category name match
+        // 1. Direct category word match (avoids accidental substring hits like "all" -> "Allowance")
         for (word in words) {
-            categories.firstOrNull { it.name.lowercase(Locale.US).contains(word) && word.length >= 3 }
+            categories.firstOrNull { categoryMatchesWord(it.name, word) }
                 ?.let { return it }
         }
         // 2. Taglish/English keyword hints
@@ -193,7 +217,7 @@ object OfflineEntryParser {
     private fun matchIncomeCategory(words: List<String>, categories: List<Category>): Category? {
         if (words.isEmpty()) return null
         for (word in words) {
-            categories.firstOrNull { it.name.lowercase(Locale.US).contains(word) && word.length >= 3 }
+            categories.firstOrNull { categoryMatchesWord(it.name, word) }
                 ?.let { return it }
         }
         val hintName = when {

@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -62,6 +63,34 @@ class AppViewModel(
     val isAppLockEnabledNow: Boolean
         get() = settingsRepository.appLockEnabled.value
 
+    private val _isSessionUnlocked = MutableStateFlow(!settingsRepository.appLockEnabled.value)
+    val isSessionUnlocked: StateFlow<Boolean> = _isSessionUnlocked.asStateFlow()
+
+    @Volatile
+    private var suppressNextAutoLockFlag: Boolean = false
+
+    fun unlockSession() {
+        _isSessionUnlocked.value = true
+    }
+
+    fun suppressNextAutoLock() {
+        suppressNextAutoLockFlag = true
+    }
+
+    fun clearAutoLockSuppression() {
+        suppressNextAutoLockFlag = false
+    }
+
+    fun lockSessionIfEnabled() {
+        if (suppressNextAutoLockFlag) {
+            suppressNextAutoLockFlag = false
+            return
+        }
+        if (settingsRepository.appLockEnabled.value) {
+            _isSessionUnlocked.value = false
+        }
+    }
+
     fun setThemeMode(mode: ThemeMode) {
         settingsRepository.setThemeMode(mode)
     }
@@ -72,17 +101,24 @@ class AppViewModel(
 
     fun setAppLockEnabled(enabled: Boolean) {
         settingsRepository.setAppLockEnabled(enabled)
+        if (!enabled) {
+            _isSessionUnlocked.value = true
+        }
     }
 
     suspend fun performUndo(action: UndoAction): Result<Unit> = runCatching {
         performUndoUseCase(action)
         feedbackBus.emit("Undone")
+    }.onFailure { error ->
+        feedbackBus.emit(error.message?.takeIf { it.isNotBlank() } ?: "Could not undo this action")
     }
 
-    fun checkForUpdatesIfDue() {
+    fun checkForUpdatesIfDue(canInstallPackages: () -> Boolean = { true }) {
         val repo = appUpdateRepository ?: return
         viewModelScope.launch {
-            repo.checkForUpdates(manual = false)
+            if (!repo.resumePendingInstallIfAny(canInstallPackages)) {
+                repo.checkForUpdates(manual = false)
+            }
         }
     }
 

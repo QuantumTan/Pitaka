@@ -82,4 +82,55 @@ class OfflineEntryParserTest {
         assertEquals("w_bpi", result.walletId)
         assertEquals("sweldo", result.note)
     }
+
+    @Test
+    fun avoidsFalseSubstringIncomeMatchesOnCommonExpenseWords() {
+        val withSideline = incomeCategories + Category(
+            "c_sideline",
+            "Sideline",
+            CategoryDirection.INCOME,
+            "work_outline",
+            false,
+            2,
+        )
+
+        val allDayCoffee = OfflineEntryParser.parse(
+            input = "all day coffee 150",
+            wallets = wallets,
+            expenseCategories = expenseCategories,
+            incomeCategories = withSideline,
+            defaultWalletId = "w_cash",
+            today = today,
+        )
+        assertEquals(CategoryDirection.EXPENSE, allDayCoffee.direction)
+        assertEquals("c_food", allDayCoffee.categoryId)
+        assertEquals(15_000L, allDayCoffee.amountCentavos)
+
+        val sideDish = OfflineEntryParser.parse(
+            input = "side dish 80",
+            wallets = wallets,
+            expenseCategories = expenseCategories,
+            incomeCategories = withSideline,
+            defaultWalletId = "w_cash",
+            today = today,
+        )
+        assertEquals(CategoryDirection.EXPENSE, sideDish.direction)
+        assertEquals(8_000L, sideDish.amountCentavos)
+    }
+
+    @Test
+    fun parsesKiloShorthandInsideArithmeticExpressions() {
+        val result = OfflineEntryParser.parse(
+            input = "rent 1.5k+500 gcash",
+            wallets = wallets,
+            expenseCategories = expenseCategories,
+            incomeCategories = incomeCategories,
+            defaultWalletId = "w_cash",
+            today = today,
+        )
+        assertEquals(200_000L, result.amountCentavos)
+        assertEquals(CategoryDirection.EXPENSE, result.direction)
+        assertEquals("c_bills", result.categoryId)
+        assertEquals("w_gcash", result.walletId)
+    }
 }

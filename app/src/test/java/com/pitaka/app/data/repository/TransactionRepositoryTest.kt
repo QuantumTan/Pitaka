@@ -15,6 +15,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -617,6 +618,83 @@ class TransactionRepositoryTest {
         val breakdownAfter = savingsRepository.observeSavingsBreakdown().first().single()
         assertEquals(80_000L, breakdownAfter.walletBalanceCentavos)
         assertEquals(60_000L, breakdownAfter.goals.single().allocatedCentavos)
+    }
+
+    @Test
+    fun deletingSavingsLinkedTransfer_blocksIfGoalWouldBecomeNegative() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_CASH_ID, 500_000L)
+        database.savingsGoalDao().insert(
+            SavingsGoalEntity(
+                id = "goal_trip",
+                walletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+                name = "Trip",
+                targetCentavos = 500_000L,
+                deadlineEpochDay = null,
+                isArchived = false,
+                sortOrder = 0,
+            ),
+        )
+        val transferGroupId = transactionRepository.recordTransfer(
+            fromWalletId = StarterDataSeeder.WALLET_CASH_ID,
+            toWalletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+            amountCentavos = 500_000L,
+            note = "Seed trip",
+            occurredAtMillis = dec14Millis,
+            targetGoalId = "goal_trip",
+        )
+        savingsRepository.allocateWithinSavings(
+            goalId = "goal_trip",
+            amountCentavos = 300_000L,
+            direction = GoalAllocationDirection.RELEASE,
+            note = "Released part of trip",
+            occurredAtMillis = dec14Millis + 1_000L,
+        )
+
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                transactionRepository.deleteTransferGroup(transferGroupId)
+            }
+        }
+        assertEquals(200_000L, database.savingsGoalDao().getGoalAllocatedCentavos("goal_trip"))
+    }
+
+    @Test
+    fun kkbSplit_recordsAtomicallyAndUndoDeletesBothExpenseAndDebt() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_CASH_ID, 100_000L)
+
+        val (txId, debtId) = transactionRepository.recordExpenseWithKkbSplit(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 40_000L,
+            note = "Samgyup",
+            occurredAtMillis = dec14Millis,
+            splitPersonName = "Juan",
+            splitShareCentavos = 20_000L,
+            debtNote = "KKB: Samgyup",
+        )
+
+        assertEquals(60_000L, walletRepository.observeWalletBalances().first().first { it.wallet.id == StarterDataSeeder.WALLET_CASH_ID }.balanceCentavos)
+        assertEquals(1, database.debtDao().getAllDebts().size)
+
+        val undo = com.pitaka.app.domain.usecase.PerformUndoUseCase(transactionRepository)
+        undo(com.pitaka.app.domain.usecase.UndoAction.DeleteKkbExpense(txId, debtId))
+
+        assertEquals(100_000L, walletRepository.observeWalletBalances().first().first { it.wallet.id == StarterDataSeeder.WALLET_CASH_ID }.balanceCentavos)
+        assertTrue(database.debtDao().getAllDebts().isEmpty())
+    }
+
+    @Test
+    fun starterDataSeeder_doesNotResurrectDeletedStarterCategoryOnReSeed() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        walletRepository.deleteCategoryIfUnused(StarterDataSeeder.CAT_EXPENSE_SCHOOL_ID)
+
+        StarterDataSeeder.seedIfNeeded(database)
+
+        val expenseCats = walletRepository.observeCategories(com.pitaka.app.domain.model.CategoryDirection.EXPENSE).first()
+        assertTrue(expenseCats.none { it.id == StarterDataSeeder.CAT_EXPENSE_SCHOOL_ID })
+        assertTrue(expenseCats.any { it.id == StarterDataSeeder.CAT_EXPENSE_TRANSFER_FEES_ID })
     }
 
     private suspend fun seedSavingsWithAllocatedGoal(

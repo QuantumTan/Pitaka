@@ -69,6 +69,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -196,7 +197,7 @@ fun CheckInStreakBadge(
                     onClick()
                 },
             )
-            .semantics(mergeDescendants = true) {
+            .clearAndSetSemantics {
                 contentDescription = accessibilityLabel
             },
         contentAlignment = Alignment.Center,
@@ -514,16 +515,39 @@ fun CheckInPassbookSheet(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     PunchcardLegendItem(
-                        swatchColor = extended.positive,
                         label = "Logged",
+                        marker = {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = extended.positive,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        },
                     )
                     PunchcardLegendItem(
-                        swatchColor = extended.positive,
                         label = "No gastos (₱0)",
+                        marker = {
+                            Text(
+                                text = "₱0",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = extended.positive,
+                            )
+                        },
                     )
                     PunchcardLegendItem(
-                        swatchColor = extended.divider,
                         label = "Open",
+                        marker = {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(extended.divider),
+                            )
+                        },
                     )
                 }
             }
@@ -774,7 +798,7 @@ private fun PunchcardDayCell(
     }
 
     Column(
-        modifier = modifier.semantics(mergeDescendants = true) {
+        modifier = modifier.clearAndSetSemantics {
             contentDescription = cellDescription
         },
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -861,19 +885,14 @@ private fun PunchcardDayCell(
 
 @Composable
 private fun PunchcardLegendItem(
-    swatchColor: Color,
     label: String,
+    marker: @Composable () -> Unit,
 ) {
     Row(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(swatchColor),
-        )
+        marker()
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,

@@ -277,7 +277,7 @@ fun SavingsScreen(
                     border = BorderStroke(1.dp, hero.border),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth().walletMaterialCraft(WalletKind.SAVINGS)) {
+                    Column(modifier = Modifier.fillMaxWidth().walletMaterialCraft(WalletKind.SAVINGS, topOffset = 38.dp)) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -760,7 +760,7 @@ private fun SavingsGrowthChart(
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             selectedIdx = idx
                         }
-                        .semantics(mergeDescendants = true) {
+                        .clearAndSetSemantics {
                             selected = isSelected
                             contentDescription = fullLabel
                         }

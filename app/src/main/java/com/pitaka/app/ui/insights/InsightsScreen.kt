@@ -93,6 +93,7 @@ import com.pitaka.app.ui.components.PitakaSlidingSegmentBar
 import com.pitaka.app.ui.components.PitakaMotion
 import com.pitaka.app.ui.components.RollingPesoText
 import com.pitaka.app.ui.components.ScreenTitle
+import com.pitaka.app.ui.components.clearFocusOnDone
 import com.pitaka.app.ui.components.SectionHeader
 import com.pitaka.app.ui.components.passbookSpineCraft
 import com.pitaka.app.ui.components.pitakaScreenContentPadding
@@ -1043,7 +1044,6 @@ private fun EditCategoryBudgetDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .imePadding()
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -1075,6 +1075,7 @@ private fun EditCategoryBudgetDialog(
                         keyboardType = KeyboardType.Decimal,
                         imeAction = ImeAction.Done,
                     ),
+                    keyboardActions = clearFocusOnDone(),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

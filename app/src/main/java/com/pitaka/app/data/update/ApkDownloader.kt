@@ -72,6 +72,12 @@ class ApkDownloader(
                 partFile.delete()
                 return@withContext Result.failure(IOException("Downloaded APK is empty"))
             }
+            if (contentLength > 0L && downloaded != contentLength) {
+                partFile.delete()
+                return@withContext Result.failure(
+                    IOException("Incomplete download ($downloaded of $contentLength bytes)"),
+                )
+            }
 
             onProgress(downloaded, if (totalBytes > 0L) totalBytes else downloaded)
 
@@ -125,7 +131,12 @@ class ApkDownloader(
                     setRequestProperty("Accept", "application/octet-stream")
                     setRequestProperty("User-Agent", "Pitaka-Android-Updater")
                 }
-                val code = connection.responseCode
+                val code = try {
+                    connection.responseCode
+                } catch (error: Throwable) {
+                    connection.disconnect()
+                    throw error
+                }
                 when (code) {
                     HttpURLConnection.HTTP_MOVED_PERM,
                     HttpURLConnection.HTTP_MOVED_TEMP,
@@ -141,13 +152,18 @@ class ApkDownloader(
                     }
                     in 200..299 -> {
                         val length = connection.contentLengthLong
+                        val rawStream = try {
+                            connection.inputStream
+                        } catch (error: Throwable) {
+                            connection.disconnect()
+                            throw error
+                        }
                         val wrapped = object : InputStream() {
-                            private val delegate = connection.inputStream
-                            override fun read(): Int = delegate.read()
-                            override fun read(b: ByteArray, off: Int, len: Int): Int = delegate.read(b, off, len)
+                            override fun read(): Int = rawStream.read()
+                            override fun read(b: ByteArray, off: Int, len: Int): Int = rawStream.read(b, off, len)
                             override fun close() {
                                 try {
-                                    delegate.close()
+                                    rawStream.close()
                                 } finally {
                                     connection.disconnect()
                                 }

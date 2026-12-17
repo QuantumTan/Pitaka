@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import com.pitaka.app.domain.model.StarterIds
@@ -309,5 +310,46 @@ class QuickAddFastEntryTest {
         composeRule.onAllNodesWithText("Cash").assertCountEquals(0)
         composeRule.onAllNodesWithText("GCash").assertCountEquals(1)
         composeRule.onAllNodesWithText("BPI").assertCountEquals(1)
+    }
+
+    @Test
+    fun quickAdd_presetSwitchesOutOfTypeModeAndIncomeCategoryShowsIncomeIcons() {
+        val preset = com.pitaka.app.domain.model.EntryTemplate(
+            id = "tpl_kape",
+            title = "Kape",
+            direction = CategoryDirection.EXPENSE,
+            amountCentavos = 12_000L,
+            walletId = StarterIds.WALLET_CASH_ID,
+            categoryId = StarterIds.CAT_EXPENSE_FOOD_ID,
+            note = "Iced coffee",
+            sortOrder = 0,
+            useCount = 1,
+        )
+        var savedAmount: Long? = null
+
+        composeRule.setContent {
+            PitakaTheme {
+                FastEntryForm(
+                    isExpense = true,
+                    wallets = sampleWallets,
+                    defaultWalletId = StarterIds.WALLET_CASH_ID,
+                    categories = sampleCategories,
+                    templates = listOf(preset),
+                    onDismiss = {},
+                    onSave = { _, _, amount, _, _ ->
+                        savedAmount = amount
+                        Result.success(Unit)
+                    },
+                )
+            }
+        }
+
+        // Switch into Type mode, then tap the Kape preset chip
+        composeRule.onNodeWithText("Type").performClick()
+        composeRule.onNodeWithText("Kape · ₱120").performClick()
+        composeRule.onNodeWithText("₱120").assertIsDisplayed()
+        composeRule.onNodeWithText("Save").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(12_000L, savedAmount)
     }
 }

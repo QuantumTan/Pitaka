@@ -201,4 +201,50 @@ class RoutineRepositoryTest {
             .first { it.wallet.id == StarterDataSeeder.WALLET_CASH_ID }.balanceCentavos
         assertEquals(17_000L, cashAfter)
     }
+
+    @Test
+    fun pausedRoutineExcludedFromPendingAndScheduleEditPrunesStalePending() = runTest {
+        val monday9am = ZonedDateTime.of(2026, 12, 14, 9, 0, 0, 0, zone)
+        val ruleId = routineRepository.createRoutine(
+            title = "Morning coffee",
+            direction = PlannedFlowDirection.EXPENSE,
+            amountCentavos = 10_000L,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            defaultWalletId = StarterDataSeeder.WALLET_CASH_ID,
+            note = "Kape",
+            daysOfWeekMask = RoutineScheduleCalculator.BIT_MONDAY,
+            triggerMinuteOfDay = 8 * 60,
+            includeTodayIfPassed = true,
+            now = monday9am,
+        )
+        assertEquals(1, routineRepository.observePendingOccurrences().first().size)
+
+        // Pausing hides pending check-in and excludes it from confirmAllPending
+        routineRepository.setRoutineActive(ruleId, isActive = false, now = monday9am)
+        assertTrue(routineRepository.observePendingOccurrences().first().isEmpty())
+        val confirmResult = routineRepository.confirmAllPending(
+            fallbackWalletId = StarterDataSeeder.WALLET_CASH_ID,
+            nowMillis = monday9am.toInstant().toEpochMilli(),
+            zoneId = zone,
+        )
+        assertEquals(0, confirmResult.confirmedCount)
+
+        // Re-enable and edit schedule to Tuesday only -> Monday's stale PENDING occurrence is pruned
+        routineRepository.setRoutineActive(ruleId, isActive = true, now = monday9am)
+        assertEquals(1, routineRepository.observePendingOccurrences().first().size)
+
+        routineRepository.updateRoutine(
+            ruleId = ruleId,
+            title = "Morning coffee",
+            direction = PlannedFlowDirection.EXPENSE,
+            amountCentavos = 10_000L,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            defaultWalletId = StarterDataSeeder.WALLET_CASH_ID,
+            note = "Kape",
+            daysOfWeekMask = RoutineScheduleCalculator.BIT_TUESDAY,
+            triggerMinuteOfDay = 8 * 60,
+            now = monday9am,
+        )
+        assertTrue(routineRepository.observePendingOccurrences().first().isEmpty())
+    }
 }

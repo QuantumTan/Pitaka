@@ -25,6 +25,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -107,6 +109,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
@@ -1172,6 +1175,7 @@ private fun HomeBudgetsEditorialStrip(
                         color = if (cat.isOverPlan) extended.warning else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = if (maskBalances) Modifier.semantics { contentDescription = "Amount hidden" } else Modifier,
                     )
                 }
             } else {
@@ -1193,6 +1197,7 @@ private fun HomeBudgetsEditorialStrip(
                         color = if (cat.isOverPlan) extended.warning else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = if (maskBalances) Modifier.semantics { contentDescription = "Amount hidden" } else Modifier,
                     )
                 }
             }
@@ -1200,6 +1205,7 @@ private fun HomeBudgetsEditorialStrip(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HomeCashFlowPreviewSection(
     points: List<MonthlyCashFlowPoint>,
@@ -1231,32 +1237,68 @@ private fun HomeCashFlowPreviewSection(
             } else {
                 Money.formatPhp(0L)
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = activeMonthLabel,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            val inMod = if (maskBalances) Modifier.semantics { contentDescription = "Income hidden" } else Modifier
+            val outMod = if (maskBalances) Modifier.semantics { contentDescription = "Expense hidden" } else Modifier
+            if (largeFont) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = activeMonthLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = inText,
+                            style = PitakaAmountStyles.compact,
+                            color = extended.positive,
+                            maxLines = 1,
+                            modifier = inMod,
+                        )
+                        Text(
+                            text = outText,
+                            style = PitakaAmountStyles.compact,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            modifier = outMod,
+                        )
+                    }
+                }
+            } else {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = inText,
-                        style = PitakaAmountStyles.compact,
-                        color = extended.positive,
-                        maxLines = 1,
+                        text = activeMonthLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(
-                        text = outText,
-                        style = PitakaAmountStyles.compact,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = inText,
+                            style = PitakaAmountStyles.compact,
+                            color = extended.positive,
+                            maxLines = 1,
+                            modifier = inMod,
+                        )
+                        Text(
+                            text = outText,
+                            style = PitakaAmountStyles.compact,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            modifier = outMod,
+                        )
+                    }
                 }
             }
         }
@@ -1406,7 +1448,7 @@ private fun HomeTopBar(
                         role = Role.Button,
                         onClick = onOpenProfile,
                     )
-                    .semantics(mergeDescendants = true) {
+                    .clearAndSetSemantics {
                         contentDescription = "Profile"
                     },
                 contentAlignment = Alignment.Center,
@@ -1415,7 +1457,7 @@ private fun HomeTopBar(
                     shape = RoundedCornerShape(14.dp),
                     color = avatarTone.container,
                     border = BorderStroke(1.dp, avatarTone.content.copy(alpha = 0.25f)),
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.sizeIn(minWidth = 40.dp, minHeight = 40.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         if (initials.isNotEmpty()) {
@@ -1641,6 +1683,7 @@ private fun PitakaPassbookHero(
                     OverviewSplitCell(
                         label = "Everyday wallets",
                         value = if (maskBalances) "₱ ••••" else Money.formatPhp(everydayCentavos),
+                        masked = maskBalances,
                         labelColor = hero.onSurfaceMuted,
                         valueColor = hero.onSurface,
                         onClick = onOpenWallets,
@@ -1650,6 +1693,7 @@ private fun PitakaPassbookHero(
                     OverviewSplitCell(
                         label = "Savings (Alkansya)",
                         value = if (maskBalances) "₱ ••••" else Money.formatPhp(savingsCentavos),
+                        masked = maskBalances,
                         labelColor = hero.onSurfaceMuted,
                         valueColor = mintOnBlue,
                         onClick = onOpenSavingsTab,
@@ -1665,6 +1709,7 @@ private fun PitakaPassbookHero(
                     OverviewSplitCell(
                         label = "Everyday wallets",
                         value = if (maskBalances) "₱ ••••" else Money.formatPhp(everydayCentavos),
+                        masked = maskBalances,
                         labelColor = hero.onSurfaceMuted,
                         valueColor = hero.onSurface,
                         onClick = onOpenWallets,
@@ -1674,6 +1719,7 @@ private fun PitakaPassbookHero(
                     OverviewSplitCell(
                         label = "Savings (Alkansya)",
                         value = if (maskBalances) "₱ ••••" else Money.formatPhp(savingsCentavos),
+                        masked = maskBalances,
                         labelColor = hero.onSurfaceMuted,
                         valueColor = mintOnBlue,
                         onClick = onOpenSavingsTab,
@@ -1702,9 +1748,9 @@ private fun PitakaPassbookHero(
                         .padding(start = 24.dp, end = 20.dp, top = 14.dp, bottom = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    HeroFlowRow("In", incomeText, hero.onSurfaceMuted, mintOnBlue)
-                    HeroFlowRow("Out", expenseText, hero.onSurfaceMuted, hero.onSurface)
-                    HeroFlowRow("Month net", netText, hero.onSurfaceMuted, netColor)
+                    HeroFlowRow("In", incomeText, hero.onSurfaceMuted, mintOnBlue, masked = maskBalances)
+                    HeroFlowRow("Out", expenseText, hero.onSurfaceMuted, hero.onSurface, masked = maskBalances)
+                    HeroFlowRow("Month net", netText, hero.onSurfaceMuted, netColor, masked = maskBalances)
                 }
             } else {
                 Row(
@@ -1727,6 +1773,7 @@ private fun PitakaPassbookHero(
                         labelColor = hero.onSurfaceMuted,
                         valueColor = mintOnBlue,
                         alignment = Alignment.Start,
+                        masked = maskBalances,
                         modifier = Modifier.weight(1f),
                     )
                     HeroFlowColumn(
@@ -1735,6 +1782,7 @@ private fun PitakaPassbookHero(
                         labelColor = hero.onSurfaceMuted,
                         valueColor = hero.onSurface,
                         alignment = Alignment.CenterHorizontally,
+                        masked = maskBalances,
                         modifier = Modifier.weight(1f),
                     )
                     HeroFlowColumn(
@@ -1743,6 +1791,7 @@ private fun PitakaPassbookHero(
                         labelColor = hero.onSurfaceMuted,
                         valueColor = netColor,
                         alignment = Alignment.End,
+                        masked = maskBalances,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -1836,6 +1885,7 @@ private fun OverviewSplitCell(
     valueColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    masked: Boolean = false,
 ) {
     Column(
         modifier = modifier
@@ -1858,6 +1908,7 @@ private fun OverviewSplitCell(
             color = valueColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = if (masked) Modifier.semantics { contentDescription = "Amount hidden" } else Modifier,
         )
     }
 }
@@ -1870,6 +1921,7 @@ private fun HeroFlowColumn(
     valueColor: Color,
     alignment: Alignment.Horizontal,
     modifier: Modifier = Modifier,
+    masked: Boolean = false,
 ) {
     Column(
         modifier = modifier.semantics(mergeDescendants = true) {},
@@ -1877,7 +1929,14 @@ private fun HeroFlowColumn(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(text = label, style = MaterialTheme.typography.labelSmall, color = labelColor, maxLines = 1)
-        Text(text = value, style = PitakaAmountStyles.row, color = valueColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            text = value,
+            style = PitakaAmountStyles.row,
+            color = valueColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = if (masked) Modifier.semantics { contentDescription = "Amount hidden" } else Modifier,
+        )
     }
 }
 
@@ -1887,6 +1946,7 @@ private fun HeroFlowRow(
     value: String,
     labelColor: Color,
     valueColor: Color,
+    masked: Boolean = false,
 ) {
     Row(
         modifier = Modifier
@@ -1896,7 +1956,14 @@ private fun HeroFlowRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text = label, style = MaterialTheme.typography.bodyMedium, color = labelColor, modifier = Modifier.weight(1f))
-        Text(text = value, style = PitakaAmountStyles.row, color = valueColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            text = value,
+            style = PitakaAmountStyles.row,
+            color = valueColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = if (masked) Modifier.semantics { contentDescription = "Amount hidden" } else Modifier,
+        )
     }
 }
 
@@ -2031,6 +2098,7 @@ private fun HomeWalletSlip(
                     color = cardColors.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = if (maskBalances) Modifier.semantics { contentDescription = "Amount hidden" } else Modifier,
                 )
             }
         }
@@ -2224,6 +2292,7 @@ private fun UpcomingRow(
                 style = PitakaAmountStyles.row,
                 color = if (isOverdue) extended.negative else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
+                modifier = if (maskBalances) Modifier.semantics { contentDescription = "Amount hidden" } else Modifier,
             )
         },
     )

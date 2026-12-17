@@ -134,8 +134,10 @@ interface SavingsGoalDao {
                 END
             ), 0) AS allocatedCentavos
         FROM savings_goals g
+        INNER JOIN wallets w ON w.id = g.walletId
         LEFT JOIN savings_goal_allocations a ON a.goalId = g.id
         WHERE g.isArchived = 0
+          AND w.isArchived = 0
           AND g.deadlineEpochDay IS NOT NULL
           AND g.deadlineEpochDay <= :maxEpochDay
         GROUP BY g.id

@@ -259,6 +259,22 @@ class PitakaPreferences(
         }.apply()
     }
 
+    fun getPendingUpdateInstallJson(): String? =
+        prefs.getString(KEY_PENDING_UPDATE_INSTALL_JSON, null)?.takeIf { it.isNotBlank() }
+
+    fun setPendingUpdateInstallJson(rawJson: String?) {
+        prefs.edit().apply {
+            if (rawJson.isNullOrBlank()) remove(KEY_PENDING_UPDATE_INSTALL_JSON)
+            else putString(KEY_PENDING_UPDATE_INSTALL_JSON, rawJson)
+        }.apply()
+    }
+
+    fun isStarterDataSeeded(): Boolean = prefs.getBoolean(KEY_STARTER_DATA_SEEDED, false)
+
+    fun markStarterDataSeeded() {
+        prefs.edit().putBoolean(KEY_STARTER_DATA_SEEDED, true).apply()
+    }
+
     private fun readStringSet(key: String): Set<String> =
         prefs.getStringSet(key, emptySet())
             ?.toSet()
@@ -335,6 +351,8 @@ class PitakaPreferences(
         private const val KEY_DISMISSED_ROUTINE_SUGGESTIONS = "dismissed_routine_suggestions"
         private const val KEY_LAST_UPDATE_CHECK_MILLIS = "last_update_check_millis"
         private const val KEY_DISMISSED_UPDATE_VERSION = "dismissed_update_version"
+        private const val KEY_PENDING_UPDATE_INSTALL_JSON = "pending_update_install_json"
+        private const val KEY_STARTER_DATA_SEEDED = "starter_data_seeded"
 
         val BACKUP_REMINDER_INTERVAL_MILLIS: Long = TimeUnit.DAYS.toMillis(14)
         val BACKUP_REMINDER_SNOOZE_MILLIS: Long = TimeUnit.DAYS.toMillis(3)

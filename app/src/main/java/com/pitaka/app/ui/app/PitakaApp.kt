@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -68,6 +69,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -80,6 +82,7 @@ import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -153,6 +156,7 @@ import com.pitaka.app.ui.wallets.OpeningBalancesSheet
 import com.pitaka.app.ui.wallets.WalletsScreen
 import com.pitaka.app.ui.wallets.WalletsViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -160,6 +164,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.YearMonth
 import kotlin.math.roundToInt
+
+val LocalSuppressNextAppLock = staticCompositionLocalOf<() -> Unit> { {} }
 
 enum class PitakaTab(
     val label: String,
@@ -219,7 +225,9 @@ fun PitakaApp(
     var lastAutoLaunchedApkPath by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(appViewModel) {
-        appViewModel.checkForUpdatesIfDue()
+        appViewModel.checkForUpdatesIfDue(
+            canInstallPackages = container.apkInstaller::canRequestPackageInstalls,
+        )
     }
 
     LaunchedEffect(updateState) {
@@ -227,8 +235,10 @@ fun PitakaApp(
             is AppUpdateState.ReadyToInstall -> {
                 if (lastAutoLaunchedApkPath != current.apkFilePath) {
                     lastAutoLaunchedApkPath = current.apkFilePath
+                    appViewModel.suppressNextAutoLock()
                     val launched = container.apkInstaller.launchInstall(File(current.apkFilePath))
                     if (launched.isFailure) {
+                        appViewModel.clearAutoLockSuppression()
                         appViewModel.postMessage(
                             launched.exceptionOrNull()?.message ?: "Could not open Android installer",
                         )
@@ -311,6 +321,7 @@ fun PitakaApp(
         val target = requestedNavTarget ?: return@LaunchedEffect
         pushedStackNames = emptyList()
         if (target.openInsights) {
+            insightsInitialSection = InsightsSection.CASHFLOW
             insightsInitialMonth = YearMonth.now()
             pushDestination(RootDestination.INSIGHTS)
         } else {
@@ -340,21 +351,30 @@ fun PitakaApp(
     }
 
     LaunchedEffect(appViewModel) {
+        var snackbarJob: Job? = null
         withContext(Dispatchers.Main.immediate) {
             appViewModel.feedbackEvents.collect { event ->
                 when (event) {
                     is FeedbackEvent.ShowMessage -> {
                         if (event.receiptSlip != null) {
+                            snackbarJob?.cancel()
+                            snackbarHostState.currentSnackbarData?.dismiss()
                             activeReceiptSlip = event.receiptSlip
                             activeReceiptUndo = event.undoAction
                         } else {
-                            val result = snackbarHostState.showSnackbar(
-                                message = event.message,
-                                actionLabel = if (event.undoAction != null) "Undo" else null,
-                                duration = SnackbarDuration.Short,
-                            )
-                            if (result == SnackbarResult.ActionPerformed && event.undoAction != null) {
-                                appViewModel.performUndo(event.undoAction)
+                            activeReceiptSlip = null
+                            activeReceiptUndo = null
+                            snackbarJob?.cancel()
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            snackbarJob = launch {
+                                val result = snackbarHostState.showSnackbar(
+                                    message = event.message,
+                                    actionLabel = if (event.undoAction != null) "Undo" else null,
+                                    duration = SnackbarDuration.Short,
+                                )
+                                if (result == SnackbarResult.ActionPerformed && event.undoAction != null) {
+                                    appViewModel.performUndo(event.undoAction)
+                                }
                             }
                         }
                     }
@@ -371,6 +391,9 @@ fun PitakaApp(
         popDestination()
     }
 
+    CompositionLocalProvider(
+        LocalSuppressNextAppLock provides appViewModel::suppressNextAutoLock,
+    ) {
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -678,6 +701,9 @@ fun PitakaApp(
     val quickAddMode = quickAddInitialMode
     if (quickAddMode != null) {
         val quickAddViewModel: QuickAddViewModel = viewModel(factory = factory)
+        LaunchedEffect(quickAddMode) {
+            quickAddViewModel.refreshMonth()
+        }
         val quickAddState by quickAddViewModel.uiState.collectAsStateWithLifecycle()
         QuickAddSheet(
             initialMode = quickAddMode,
@@ -688,7 +714,10 @@ fun PitakaApp(
             expenseTemplates = quickAddState.expenseTemplates,
             incomeTemplates = quickAddState.incomeTemplates,
             budgetsByCategoryId = quickAddState.budgetsByCategoryId,
-            onDismiss = { quickAddInitialMode = null },
+            onDismiss = {
+                quickAddViewModel.discardPendingReceipt(context)
+                quickAddInitialMode = null
+            },
             onSaveExpense = quickAddViewModel::saveExpense,
             onSaveExpenseWithKkbSplit = quickAddViewModel::saveExpenseWithKkbSplit,
             onSaveIncome = quickAddViewModel::saveIncome,
@@ -731,16 +760,20 @@ fun PitakaApp(
         },
         onCancelDownload = appViewModel::cancelUpdateDownload,
         onOpenInstallPermissionSettings = {
+            appViewModel.suppressNextAutoLock()
             runCatching {
                 context.startActivity(container.apkInstaller.createUnknownSourcesSettingsIntent())
             }.onFailure {
+                appViewModel.clearAutoLockSuppression()
                 appViewModel.postMessage("Open Android settings to allow installing updates for Pitaka")
             }
         },
         onInstallNow = {
             val ready = updateState as? AppUpdateState.ReadyToInstall ?: return@AppUpdateDialog
+            appViewModel.suppressNextAutoLock()
             val result = container.apkInstaller.launchInstall(File(ready.apkFilePath))
             if (result.isFailure) {
+                appViewModel.clearAutoLockSuppression()
                 appViewModel.postMessage(
                     result.exceptionOrNull()?.message ?: "Could not open Android installer",
                 )
@@ -748,7 +781,7 @@ fun PitakaApp(
         },
         onRetry = {
             val err = updateState as? AppUpdateState.Error
-            if (err?.update != null) {
+            if (err?.isDownloadError == true && err.update != null) {
                 appViewModel.startUpdateDownload(
                     canInstallPackages = container.apkInstaller::canRequestPackageInstalls,
                 )
@@ -758,6 +791,7 @@ fun PitakaApp(
         },
         onDismissError = appViewModel::dismissUpdateError,
     )
+    }
 }
 
 @Composable
@@ -773,11 +807,13 @@ private fun RootFeedbackOverlay(
     modifier: Modifier = Modifier,
 ) {
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val overlayBottomPadding = if (isMainDestination) {
+    val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+    val baseBottomPadding = if (isMainDestination) {
         (bottomBarHeightProvider() ?: (navInset + 76.dp)) + 12.dp
     } else {
         navInset + 16.dp
     }
+    val overlayBottomPadding = maxOf(baseBottomPadding, imeBottom + 12.dp)
 
     Box(
         modifier = modifier
@@ -1125,6 +1161,7 @@ private fun KeepAliveTabHost(
  * Hidden tabs skip background recompositions; upon returning, the latest snapshot is returned
  * synchronously on the first frame without triggering a backwards write.
  */
+@Suppress("StateFlowValueCalledInComposition")
 @Composable
 private fun <T> StateFlow<T>.collectAsStateWhenActive(isActive: Boolean): T {
     var latest by remember(this) { mutableStateOf(value) }

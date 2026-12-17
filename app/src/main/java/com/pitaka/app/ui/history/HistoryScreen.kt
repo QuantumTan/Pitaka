@@ -83,6 +83,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
@@ -511,6 +512,7 @@ fun HistoryScreen(
                             Text(
                                 text = "Clear",
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.clearAndSetSemantics {},
                             )
                         }
                     }
@@ -550,6 +552,7 @@ fun HistoryScreen(
                             Text(
                                 text = "Clear",
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.clearAndSetSemantics {},
                             )
                         }
                     }

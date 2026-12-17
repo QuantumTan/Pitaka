@@ -92,7 +92,7 @@ class RoutinesViewModel(
                     suggestions = suggestions,
                     starterPresets = presets,
                     wallets = activeWallets,
-                    expenseCategories = expenseCats,
+                    expenseCategories = expenseCats.filterNot { it.isSystem },
                     incomeCategories = incomeCats,
                     defaultWalletId = fallbackWalletId,
                     isLoading = false,

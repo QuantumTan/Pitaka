@@ -1,23 +1,37 @@
 package com.pitaka.app.domain.model
 
+import kotlinx.serialization.Serializable
 import java.util.Locale
 
 data class AppVersion(
     val major: Int,
     val minor: Int,
     val patch: Int,
+    val preRelease: String? = null,
 ) : Comparable<AppVersion> {
+
+    val isPreRelease: Boolean
+        get() = !preRelease.isNullOrEmpty()
 
     override fun compareTo(other: AppVersion): Int {
         if (major != other.major) return major.compareTo(other.major)
         if (minor != other.minor) return minor.compareTo(other.minor)
-        return patch.compareTo(other.patch)
+        if (patch != other.patch) return patch.compareTo(other.patch)
+        if (isPreRelease != other.isPreRelease) {
+            return if (isPreRelease) -1 else 1
+        }
+        return (preRelease ?: "").compareTo(other.preRelease ?: "", ignoreCase = true)
     }
 
-    override fun toString(): String = "$major.$minor.$patch"
+    override fun toString(): String = buildString {
+        append("$major.$minor.$patch")
+        if (!preRelease.isNullOrEmpty()) {
+            append("-$preRelease")
+        }
+    }
 
     companion object {
-        private val SEMVER_REGEX = Regex("""^[vV]?(\d+)\.(\d+)(?:\.(\d+))?(?:[-+].*)?$""")
+        private val SEMVER_REGEX = Regex("""^[vV]?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$""")
 
         fun parse(raw: String): AppVersion? {
             val trimmed = raw.trim()
@@ -26,11 +40,13 @@ data class AppVersion(
             val major = match.groupValues[1].toIntOrNull() ?: return null
             val minor = match.groupValues[2].toIntOrNull() ?: return null
             val patch = match.groupValues[3].ifEmpty { "0" }.toIntOrNull() ?: return null
-            return AppVersion(major = major, minor = minor, patch = patch)
+            val pre = match.groupValues[4].takeIf { it.isNotBlank() }
+            return AppVersion(major = major, minor = minor, patch = patch, preRelease = pre)
         }
     }
 }
 
+@Serializable
 data class AvailableUpdate(
     val versionName: String,
     val tagName: String,
@@ -38,6 +54,12 @@ data class AvailableUpdate(
     val apkDownloadUrl: String,
     val apkSizeBytes: Long,
     val assetName: String,
+)
+
+@Serializable
+data class PendingUpdateInstall(
+    val update: AvailableUpdate,
+    val apkFilePath: String,
 )
 
 sealed interface AppUpdateState {
@@ -83,6 +105,7 @@ sealed interface AppUpdateState {
     data class Error(
         val message: String,
         val update: AvailableUpdate? = null,
+        val isDownloadError: Boolean = false,
     ) : AppUpdateState
 }
 

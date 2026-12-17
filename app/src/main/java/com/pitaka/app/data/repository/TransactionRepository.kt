@@ -3,7 +3,9 @@ package com.pitaka.app.data.repository
 import androidx.room.withTransaction
 import com.pitaka.app.data.local.PitakaDatabase
 import com.pitaka.app.data.local.entity.BillOccurrenceEntity
+import com.pitaka.app.data.local.entity.DebtEntity
 import com.pitaka.app.data.local.entity.DebtPaymentEntity
+import com.pitaka.app.data.local.entity.PersonEntity
 import com.pitaka.app.data.local.entity.RoutineOccurrenceEntity
 import com.pitaka.app.data.local.entity.SavingsGoalAllocationEntity
 import com.pitaka.app.data.local.entity.TransactionEntity
@@ -13,6 +15,7 @@ import com.pitaka.app.domain.calculator.BillRecurrenceCalculator
 import com.pitaka.app.domain.model.BillOccurrenceStatus
 import com.pitaka.app.domain.model.BillRecurrence
 import com.pitaka.app.domain.model.CategorySpend
+import com.pitaka.app.domain.model.DebtDirection
 import com.pitaka.app.domain.model.DebtStatus
 import com.pitaka.app.domain.model.GoalAllocationDirection
 import com.pitaka.app.domain.model.MonthlySummary
@@ -29,6 +32,7 @@ import kotlinx.coroutines.flow.map
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -54,6 +58,7 @@ private const val MAX_UNDO_SNAPSHOTS = 20
 
 class TransactionRepository(
     private val database: PitakaDatabase,
+    private val onDeleteReceiptFile: (String) -> Unit = {},
 ) {
     private val walletDao = database.walletDao()
     private val savingsGoalDao = database.savingsGoalDao()
@@ -239,6 +244,11 @@ class TransactionRepository(
                 "Linked transfer or utang payment amounts must be edited via their dedicated flow"
             }
             transactionDao.updateAmount(transactionId, newAmountCentavos)
+            syncLinkedBillAndRoutine(
+                existing = existing,
+                newAmountCentavos = newAmountCentavos,
+                newOccurredAtMillis = existing.occurredAtMillis,
+            )
             savingsGuard.assertWithinBalance(existing.walletId)
         }
     }
@@ -272,11 +282,130 @@ class TransactionRepository(
                 note = note.trim(),
                 occurredAtMillis = occurredAtMillis,
             )
+            syncLinkedBillAndRoutine(
+                existing = existing,
+                newAmountCentavos = amountCentavos,
+                newOccurredAtMillis = occurredAtMillis,
+            )
             savingsGuard.assertWithinBalance(existing.walletId)
             if (walletId != existing.walletId) {
                 savingsGuard.assertWithinBalance(walletId)
             }
         }
+    }
+
+    private suspend fun syncLinkedBillAndRoutine(
+        existing: TransactionEntity,
+        newAmountCentavos: Long,
+        newOccurredAtMillis: Long,
+    ) {
+        val billOccurrenceId = existing.billOccurrenceId
+        if (billOccurrenceId != null) {
+            val occ = billDao.getOccurrenceById(billOccurrenceId)
+            if (occ != null && occ.status == BillOccurrenceStatus.PAID) {
+                billDao.updateOccurrenceStatusAndPayment(
+                    occurrenceId = occ.id,
+                    status = occ.status,
+                    paidAmountCentavos = newAmountCentavos,
+                    paidAtMillis = newOccurredAtMillis,
+                )
+            }
+        }
+        val routineOcc = routineDao.getOccurrenceByTransactionId(existing.id)
+        if (routineOcc != null && routineOcc.status == RoutineOccurrenceStatus.CONFIRMED) {
+            routineDao.updateOccurrenceResolution(
+                occurrenceId = routineOcc.id,
+                status = routineOcc.status,
+                confirmedAmountCentavos = newAmountCentavos,
+                confirmedAtMillis = newOccurredAtMillis,
+                transactionId = routineOcc.transactionId,
+            )
+        }
+    }
+
+    /**
+     * Atomically records an expense and its linked KKB ("Owed to me") debt inside a single Room
+     * transaction, returning (transactionId, debtId) so Undo can cleanly remove both.
+     */
+    suspend fun recordExpenseWithKkbSplit(
+        walletId: String,
+        categoryId: String,
+        amountCentavos: Long,
+        note: String,
+        occurredAtMillis: Long,
+        splitPersonName: String,
+        splitShareCentavos: Long,
+        debtNote: String,
+        receiptFileName: String? = null,
+        nowMillis: Long = occurredAtMillis,
+    ): Pair<String, String> {
+        val cleanPerson = splitPersonName.trim()
+        require(cleanPerson.isNotEmpty()) { "Enter who owes you for the KKB split" }
+        require(amountCentavos > 0L) { "Amount must be greater than zero" }
+        require(splitShareCentavos in 1L..amountCentavos) { "Split share must be within the total expense" }
+
+        val txId = newId()
+        val debtId = newId()
+        database.withTransaction {
+            transactionDao.insert(
+                TransactionEntity(
+                    id = txId,
+                    type = TransactionType.EXPENSE,
+                    amountCentavos = amountCentavos,
+                    walletId = walletId,
+                    categoryId = categoryId,
+                    transferGroupId = null,
+                    billOccurrenceId = null,
+                    debtPaymentId = null,
+                    note = note.trim(),
+                    occurredAtMillis = occurredAtMillis,
+                    createdAtMillis = nowMillis,
+                    receiptFileName = receiptFileName,
+                ),
+            )
+            savingsGuard.assertWithinBalance(walletId)
+
+            val normalizedName = cleanPerson.lowercase(Locale.US)
+            val existingPerson = debtDao.getPersonByNormalizedName(normalizedName)
+            val person = existingPerson ?: PersonEntity(
+                id = newId(),
+                name = cleanPerson,
+                normalizedName = normalizedName,
+            ).also {
+                debtDao.insertPerson(it)
+            }
+            debtDao.insertDebt(
+                DebtEntity(
+                    id = debtId,
+                    personId = person.id,
+                    direction = DebtDirection.OWED_TO_ME,
+                    principalCentavos = splitShareCentavos,
+                    dueEpochDay = null,
+                    originTransactionId = txId,
+                    note = debtNote.trim(),
+                    status = DebtStatus.OPEN,
+                    createdAtMillis = nowMillis,
+                ),
+            )
+        }
+        return txId to debtId
+    }
+
+    suspend fun deleteKkbExpense(transactionId: String, debtId: String) {
+        var deletedReceipt: String? = null
+        database.withTransaction {
+            val existing = transactionDao.getById(transactionId)
+            deletedReceipt = existing?.receiptFileName
+            val debt = debtDao.getDebtById(debtId)
+            if (debt != null) {
+                debtDao.deleteDebtById(debtId)
+            }
+            if (existing != null) {
+                transactionDao.deleteById(transactionId)
+                savingsGuard.assertWithinBalance(existing.walletId)
+            }
+        }
+        deletedReceipt?.let { onDeleteReceiptFile(it) }
     }
 
     suspend fun recordTransfer(
@@ -504,7 +633,12 @@ class TransactionRepository(
     }
 
     suspend fun deleteTransaction(transactionId: String) {
-        deleteTransactionWithUndo(transactionId)
+        val result = deleteTransactionWithUndo(transactionId)
+        val snapshotId = result.undoSnapshotId ?: return
+        val removed = undoSnapshots.remove(snapshotId)
+        removed?.deletedTransactions?.forEach { txn ->
+            txn.receiptFileName?.let { onDeleteReceiptFile(it) }
+        }
     }
 
     suspend fun deleteTransactionWithUndo(transactionId: String): DeleteTransactionResult {
@@ -522,6 +656,12 @@ class TransactionRepository(
                     val affectedWallets = txns.map { it.walletId }.distinct()
                     savingsGoalDao.deleteAllocationsByTransferGroup(transferGroupId)
                     transactionDao.deleteByTransferGroup(transferGroupId)
+                    allocations.map { it.goalId }.distinct().forEach { goalId ->
+                        val allocated = savingsGoalDao.getGoalAllocatedCentavos(goalId)
+                        require(allocated >= 0L) {
+                            "Cannot delete transfer: a linked savings goal would become negative"
+                        }
+                    }
                     affectedWallets.forEach { savingsGuard.assertWithinBalance(it) }
                     snapshot = DeletedEntrySnapshot(
                         deletedTransactions = txns,
@@ -665,6 +805,12 @@ class TransactionRepository(
             }
             if (snapshot.deletedAllocations.isNotEmpty()) {
                 savingsGoalDao.insertAllocations(snapshot.deletedAllocations)
+                snapshot.deletedAllocations.map { it.goalId }.distinct().forEach { goalId ->
+                    val allocated = savingsGoalDao.getGoalAllocatedCentavos(goalId)
+                    require(allocated >= 0L) {
+                        "Cannot restore entry: a linked savings goal would become negative"
+                    }
+                }
             }
             snapshot.deletedTransactions.map { it.walletId }.distinct().forEach {
                 savingsGuard.assertWithinBalance(it)
@@ -679,22 +825,34 @@ class TransactionRepository(
         undoSnapshotOrder.add(id)
         while (undoSnapshots.size > MAX_UNDO_SNAPSHOTS) {
             val oldest = undoSnapshotOrder.poll() ?: break
-            undoSnapshots.remove(oldest)
+            val evicted = undoSnapshots.remove(oldest)
+            evicted?.deletedTransactions?.forEach { txn ->
+                txn.receiptFileName?.let { onDeleteReceiptFile(it) }
+            }
         }
         return id
     }
 
     suspend fun deleteTransferGroup(transferGroupId: String) {
+        var deletedReceipts: List<String> = emptyList()
         database.withTransaction {
             val txns = transactionDao.getByTransferGroup(transferGroupId)
+            deletedReceipts = txns.mapNotNull { it.receiptFileName }
             val allocations = savingsGoalDao.getAllocationsByTransferGroup(transferGroupId)
             val affectedWallets = txns
                 .map { it.walletId }
                 .distinct()
             savingsGoalDao.deleteAllocationsByTransferGroup(transferGroupId)
             transactionDao.deleteByTransferGroup(transferGroupId)
+            allocations.map { it.goalId }.distinct().forEach { goalId ->
+                val allocated = savingsGoalDao.getGoalAllocatedCentavos(goalId)
+                require(allocated >= 0L) {
+                    "Cannot delete transfer: a linked savings goal would become negative"
+                }
+            }
             affectedWallets.forEach { savingsGuard.assertWithinBalance(it) }
         }
+        deletedReceipts.forEach { onDeleteReceiptFile(it) }
     }
 
     private fun newId(): String = UUID.randomUUID().toString()

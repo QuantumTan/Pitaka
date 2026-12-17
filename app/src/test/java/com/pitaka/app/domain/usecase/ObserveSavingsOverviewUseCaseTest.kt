@@ -114,4 +114,29 @@ class ObserveSavingsOverviewUseCaseTest {
             overview.growthHistory.map { it.yearMonth },
         )
     }
+
+    @Test
+    fun observeSavingsOverview_excludesInternalSavingsToSavingsTransfersFromMonthlyFlow() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_SAVINGS_ID, 500_000L)
+        val secondSavingsId = walletRepository.createWallet(
+            name = "MP2",
+            kind = com.pitaka.app.domain.model.WalletKind.SAVINGS,
+            openingBalanceCentavos = 100_000L,
+        )
+
+        transactionRepository.recordTransfer(
+            fromWalletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+            toWalletId = secondSavingsId,
+            amountCentavos = 200_000L,
+            feeCentavos = 0L,
+            note = "Move to MP2",
+            occurredAtMillis = utcMillis(2026, 12, 8),
+        )
+
+        val overview = observeSavingsOverview(dec2026, ZoneOffset.UTC).first()
+        assertEquals(600_000L, overview.totalSavingsCentavos)
+        assertEquals(0L, overview.thisMonthFlow.addedCentavos)
+        assertEquals(0L, overview.thisMonthFlow.withdrawnCentavos)
+    }
 }

@@ -29,6 +29,7 @@ import com.pitaka.app.domain.model.WalletKind
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
@@ -438,23 +439,8 @@ class PitakaBackupManager(
 
         val encodedData = compactJson.encodeToString(envelope.data)
         val expectedHash = sha256Hex(encodedData)
-        val preRoutineEncoded = encodedData
-            .replace(",\"routineRules\":[]", "")
-            .replace(",\"routineOccurrences\":[]", "")
-        val legacyEncoded = preRoutineEncoded
-            .replace(",\"categoryBudgets\":[]", "")
-            .replace(",\"entryTemplates\":[]", "")
-            .replace(",\"direction\":\"EXPENSE\"", "")
-            .replace(",\"receiptFileName\":null", "")
         val hashValid = envelope.sha256.equals(expectedHash, ignoreCase = true) ||
-            (envelope.data.routineRules.isEmpty() &&
-                envelope.data.routineOccurrences.isEmpty() &&
-                envelope.sha256.equals(sha256Hex(preRoutineEncoded), ignoreCase = true)) ||
-            (envelope.data.entryTemplates.isEmpty() &&
-                envelope.data.categoryBudgets.isEmpty() &&
-                envelope.data.routineRules.isEmpty() &&
-                envelope.data.routineOccurrences.isEmpty() &&
-                envelope.sha256.equals(sha256Hex(legacyEncoded), ignoreCase = true))
+            matchesRawDataElementHash(rawJson = rawJson, expectedSha256 = envelope.sha256)
         if (!hashValid) {
             throw BackupValidationException("Backup file is corrupted or was modified")
         }
@@ -870,6 +856,17 @@ class PitakaBackupManager(
         } else {
             value
         }
+    }
+
+    private fun matchesRawDataElementHash(
+        rawJson: String,
+        expectedSha256: String,
+    ): Boolean {
+        val root = runCatching { compactJson.parseToJsonElement(rawJson) as? JsonObject }.getOrNull()
+            ?: return false
+        val rawData = root["data"] ?: return false
+        val rawCompact = compactJson.encodeToString(rawData)
+        return expectedSha256.equals(sha256Hex(rawCompact), ignoreCase = true)
     }
 
     private fun sha256Hex(input: String): String {

@@ -265,4 +265,31 @@ class PitakaBackupManagerTest {
         assertEquals(1, restoredPending.size)
         assertEquals(15_00L, restoredPending.first().occurrence.expectedAmountCentavos)
     }
+
+    @Test
+    fun legacyBackupWithoutNewerOptionalFieldsPassesSha256VerificationEvenWithExpenseCategories() = runTest {
+        val legacyDataJson = """{"wallets":[{"id":"wallet_cash","name":"Cash","kind":"CASH","openingBalanceCentavos":50000,"isArchived":false,"sortOrder":0}],"categories":[{"id":"cat_expense_food","name":"Food","direction":"EXPENSE","iconKey":"restaurant","isSystem":false,"sortOrder":0}],"savingsGoals":[],"savingsGoalAllocations":[],"billRules":[{"id":"b1","title":"Rent","defaultAmountCentavos":100000,"categoryId":"cat_expense_food","defaultWalletId":"wallet_cash","recurrence":"MONTHLY","dayOfMonth":1,"secondDayOfMonth":null,"remindDaysBefore":2,"isActive":true}],"billOccurrences":[],"people":[],"debts":[],"debtPayments":[],"transactions":[{"id":"t1","type":"EXPENSE","amountCentavos":12000,"walletId":"wallet_cash","categoryId":"cat_expense_food","transferGroupId":null,"billOccurrenceId":null,"debtPaymentId":null,"note":"Kape","occurredAtMillis":1700000000000,"createdAtMillis":1700000000000}]}"""
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(legacyDataJson.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        val legacyBackupJson = """
+            {
+              "schemaVersion": 1,
+              "exportedAtMillis": 1700000000000,
+              "sha256": "$digest",
+              "data": $legacyDataJson
+            }
+        """.trimIndent()
+
+        backupManager.restoreFromJson(legacyBackupJson)
+
+        val wallets = walletRepository.observeWalletBalances().first()
+        assertEquals(1, wallets.size)
+        assertEquals(38_000L, wallets.single().balanceCentavos)
+
+        val tamperedLegacy = legacyBackupJson.replace("50000", "99999")
+        assertThrows(BackupValidationException::class.java) {
+            kotlinx.coroutines.runBlocking { backupManager.restoreFromJson(tamperedLegacy) }
+        }
+    }
 }

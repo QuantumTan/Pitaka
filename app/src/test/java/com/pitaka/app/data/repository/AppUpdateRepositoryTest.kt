@@ -25,6 +25,7 @@ class AppUpdateRepositoryTest {
     private class FakePrefs : UpdatePreferenceStore {
         override var lastUpdateCheckMillis: Long? = null
         override var dismissedUpdateVersion: String? = null
+        override var pendingUpdateInstallJson: String? = null
     }
 
     private class FakeReleaseSource(
@@ -183,5 +184,70 @@ class AppUpdateRepositoryTest {
         repo.markPermissionGrantedAndReady()
         val ready = repo.state.value as AppUpdateState.ReadyToInstall
         assertEquals(apkFile.absolutePath, ready.apkFilePath)
+    }
+
+    @Test
+    fun resumesPersistedDownloadedApkAfterProcessRestartAndDistinguishesErrorKinds() = runTest {
+        val apkFile = tempFolder.newFile("pitaka-restart.apk")
+        val prefs = FakePrefs()
+        val source = FakeReleaseSource(Result.success(update("0.2.0")))
+        val downloader = FakeDownloader(apkFile)
+        val firstSessionRepo = AppUpdateRepository(
+            currentVersionName = "0.1.0",
+            releaseSource = source,
+            apkDownloader = downloader,
+            preferenceStore = prefs,
+        )
+
+        firstSessionRepo.checkForUpdates(manual = true)
+        firstSessionRepo.startDownload(scope = this, canInstallPackages = { false })
+        advanceUntilIdle()
+        assertTrue(firstSessionRepo.state.value is AppUpdateState.NeedsInstallPermission)
+        assertTrue(prefs.pendingUpdateInstallJson != null)
+
+        // Simulate Android 11+ process restart after user enables "Allow from this source"
+        val restartedRepo = AppUpdateRepository(
+            currentVersionName = "0.1.0",
+            releaseSource = source,
+            apkDownloader = downloader,
+            preferenceStore = prefs,
+        )
+        val resumed = restartedRepo.resumePendingInstallIfAny(canInstallPackages = { true })
+        assertTrue(resumed)
+        val ready = restartedRepo.state.value as AppUpdateState.ReadyToInstall
+        assertEquals(apkFile.absolutePath, ready.apkFilePath)
+
+        // Manual check while ReadyToInstall does not clobber the downloaded APK state
+        restartedRepo.checkForUpdates(manual = true)
+        assertTrue(restartedRepo.state.value is AppUpdateState.ReadyToInstall)
+
+        // Once the app actually upgrades to 0.2.0, pending metadata is cleared
+        val upgradedRepo = AppUpdateRepository(
+            currentVersionName = "0.2.0",
+            releaseSource = source,
+            apkDownloader = downloader,
+            preferenceStore = prefs,
+        )
+        assertFalse(upgradedRepo.resumePendingInstallIfAny(canInstallPackages = { true }))
+        assertEquals(null, prefs.pendingUpdateInstallJson)
+
+        // Check errors vs download errors set isDownloadError appropriately
+        val errSource = FakeReleaseSource(Result.failure(IOException("Timeout")))
+        val errRepo = AppUpdateRepository(
+            currentVersionName = "0.1.0",
+            releaseSource = errSource,
+            apkDownloader = downloader.apply { shouldFail = true },
+            preferenceStore = FakePrefs(),
+        )
+        errRepo.checkForUpdates(manual = true)
+        val checkErr = errRepo.state.value as AppUpdateState.Error
+        assertFalse(checkErr.isDownloadError)
+
+        errSource.nextResult = Result.success(update("0.2.0"))
+        errRepo.checkForUpdates(manual = true)
+        errRepo.startDownload(scope = this, canInstallPackages = { true })
+        advanceUntilIdle()
+        val downloadErr = errRepo.state.value as AppUpdateState.Error
+        assertTrue(downloadErr.isDownloadError)
     }
 }

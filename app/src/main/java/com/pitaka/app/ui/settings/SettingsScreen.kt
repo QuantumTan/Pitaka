@@ -115,9 +115,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import com.pitaka.app.data.local.PitakaDatabase
 import com.pitaka.app.BuildConfig
+import com.pitaka.app.data.local.PitakaDatabase
 import com.pitaka.app.data.reminders.PitakaNotificationHelper
+import com.pitaka.app.ui.app.LocalSuppressNextAppLock
 import com.pitaka.app.domain.model.AppUpdateState
 import com.pitaka.app.domain.model.Category
 import com.pitaka.app.domain.model.CategoryDirection
@@ -135,6 +136,7 @@ import com.pitaka.app.ui.components.PitakaListRow
 import com.pitaka.app.ui.components.PitakaModalSheet
 import com.pitaka.app.ui.components.PitakaSlidingSegmentBar
 import com.pitaka.app.ui.components.PrimaryButton
+import com.pitaka.app.ui.components.clearFocusOnDone
 import com.pitaka.app.ui.components.ScreenPadding
 import com.pitaka.app.ui.components.ScreenTitle
 import com.pitaka.app.ui.components.SectionHeader
@@ -236,6 +238,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val suppressNextAppLock = LocalSuppressNextAppLock.current
     val scope = rememberCoroutineScope()
     val extended = PitakaThemeDefaults.colors
     val reducedMotion = rememberReducedMotionEnabled()
@@ -489,13 +492,16 @@ fun SettingsScreen(
                     onToggleHideInRecents = onToggleHideInRecents,
                     onSaveJsonBackup = {
                         val today = LocalDate.now().toString()
+                        suppressNextAppLock()
                         saveJsonLauncher.launch("pitaka-backup-$today.json")
                     },
                     onRestoreJsonBackup = {
+                        suppressNextAppLock()
                         openJsonLauncher.launch(arrayOf("application/json", "*/*"))
                     },
                     onExportCsv = {
                         val today = LocalDate.now().toString()
+                        suppressNextAppLock()
                         exportCsvLauncher.launch("pitaka-transactions-$today.csv")
                     },
                     appVersionName = appVersionName,
@@ -765,39 +771,7 @@ private fun MainSettingsPage(
                             .padding(start = 24.dp, end = 16.dp, top = 18.dp, bottom = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ProfileAvatarBadge(
-                                initials = initials,
-                                tone = avatarTone,
-                                isDark = extended.isDark,
-                                onDarkHero = true,
-                                size = 52.dp,
-                            )
-
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = displayTitle,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = hero.onSurface,
-                                    maxLines = if (largeFont) 2 else 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = displaySubtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = hero.onSurfaceMuted,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-
+                        val editProfileButton: @Composable () -> Unit = {
                             Box(
                                 modifier = Modifier
                                     .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -834,6 +808,83 @@ private fun MainSettingsPage(
                                         )
                                     }
                                 }
+                            }
+                        }
+
+                        if (largeFont) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    ProfileAvatarBadge(
+                                        initials = initials,
+                                        tone = avatarTone,
+                                        isDark = extended.isDark,
+                                        onDarkHero = true,
+                                        size = 52.dp,
+                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = displayTitle,
+                                            style = MaterialTheme.typography.titleLarge,
+                                            color = hero.onSurface,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = displaySubtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = hero.onSurfaceMuted,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                editProfileButton()
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                ProfileAvatarBadge(
+                                    initials = initials,
+                                    tone = avatarTone,
+                                    isDark = extended.isDark,
+                                    onDarkHero = true,
+                                    size = 52.dp,
+                                )
+
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = displayTitle,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = hero.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = displaySubtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = hero.onSurfaceMuted,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+
+                                editProfileButton()
                             }
                         }
 
@@ -1221,7 +1272,7 @@ private fun MainSettingsPage(
                 val extended = PitakaThemeDefaults.colors
                 val isCheckingUpdate = updateState is AppUpdateState.Checking && updateState.isManual
                 val updateSubtitle = when (updateState) {
-                    is AppUpdateState.Checking -> if (updateState.isManual) "Checking for updates…" else "Version v$appVersionName"
+                    is AppUpdateState.Checking -> if (updateState.isManual) "Checking for updates…" else "v$appVersionName"
                     is AppUpdateState.Available -> "v${updateState.update.versionName} available · Tap to update"
                     is AppUpdateState.Downloading -> "Downloading v${updateState.update.versionName}…"
                     is AppUpdateState.ReadyToInstall -> "v${updateState.update.versionName} ready to install"
@@ -1994,6 +2045,7 @@ private fun EditProfileSheet(
                     capitalization = KeyboardCapitalization.Sentences,
                     imeAction = ImeAction.Done,
                 ),
+                keyboardActions = clearFocusOnDone(),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -2359,6 +2411,7 @@ private fun CategoryEditorSheet(
                     capitalization = KeyboardCapitalization.Words,
                     imeAction = ImeAction.Done,
                 ),
+                keyboardActions = clearFocusOnDone(),
                 modifier = Modifier.fillMaxWidth(),
             )
 

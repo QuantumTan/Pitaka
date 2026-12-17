@@ -14,6 +14,7 @@ import com.pitaka.app.domain.model.RoutineRuleItem
 import com.pitaka.app.domain.model.TransactionType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.Locale
@@ -203,6 +204,18 @@ class RoutineRepository(
                 expectedAmountCentavos = amountCentavos,
                 triggerMinuteOfDay = triggerMinuteOfDay,
             )
+            val nowDate = now.toLocalDate()
+            val todayEpochDay = nowDate.toEpochDay()
+            val nowMinuteOfDay = now.hour * 60 + now.minute
+            val existingPending = routineDao.getPendingOccurrencesForRule(ruleId)
+            for (occ in existingPending) {
+                val occDate = LocalDate.ofEpochDay(occ.scheduledEpochDay)
+                val dayAllowed = RoutineScheduleCalculator.matchesDay(cleanMask, occDate.dayOfWeek)
+                val futureToday = occ.scheduledEpochDay == todayEpochDay && triggerMinuteOfDay > nowMinuteOfDay
+                if (!dayAllowed || futureToday) {
+                    routineDao.deleteOccurrenceById(occ.id)
+                }
+            }
             if (existing.isActive) {
                 val updatedRule = existing.copy(
                     title = cleanedTitle,
@@ -216,8 +229,8 @@ class RoutineRepository(
                 ).toDomain()
                 val dueDates = RoutineScheduleCalculator.dueOccurrenceDates(
                     rule = updatedRule,
-                    nowDate = now.toLocalDate(),
-                    nowMinuteOfDay = now.hour * 60 + now.minute,
+                    nowDate = nowDate,
+                    nowMinuteOfDay = nowMinuteOfDay,
                 )
                 for (date in dueDates) {
                     routineDao.insertOccurrenceIgnore(

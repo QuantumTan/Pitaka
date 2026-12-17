@@ -80,7 +80,7 @@ interface RoutineDao {
         INNER JOIN routine_rules r ON r.id = o.routineRuleId
         INNER JOIN categories c ON c.id = r.categoryId
         LEFT JOIN wallets w ON w.id = r.defaultWalletId
-        WHERE o.status = 'PENDING'
+        WHERE o.status = 'PENDING' AND r.isActive = 1
         ORDER BY o.scheduledEpochDay DESC, o.triggerMinuteOfDay ASC, r.title ASC
         """,
     )
@@ -101,8 +101,26 @@ interface RoutineDao {
     @Query("SELECT * FROM routine_occurrences WHERE transactionId = :transactionId LIMIT 1")
     suspend fun getOccurrenceByTransactionId(transactionId: String): RoutineOccurrenceEntity?
 
-    @Query("SELECT * FROM routine_occurrences WHERE status = 'PENDING' ORDER BY scheduledEpochDay ASC, triggerMinuteOfDay ASC")
+    @Query(
+        """
+        SELECT o.* FROM routine_occurrences o
+        INNER JOIN routine_rules r ON r.id = o.routineRuleId
+        WHERE o.status = 'PENDING' AND r.isActive = 1
+        ORDER BY o.scheduledEpochDay ASC, o.triggerMinuteOfDay ASC
+        """,
+    )
     suspend fun getPendingOccurrences(): List<RoutineOccurrenceEntity>
+
+    @Query(
+        """
+        SELECT * FROM routine_occurrences
+        WHERE routineRuleId = :ruleId AND status = 'PENDING'
+        """,
+    )
+    suspend fun getPendingOccurrencesForRule(ruleId: String): List<RoutineOccurrenceEntity>
+
+    @Query("DELETE FROM routine_occurrences WHERE id = :occurrenceId")
+    suspend fun deleteOccurrenceById(occurrenceId: String)
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertRule(rule: RoutineRuleEntity)

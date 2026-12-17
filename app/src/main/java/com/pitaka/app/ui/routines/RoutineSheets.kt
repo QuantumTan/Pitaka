@@ -66,6 +66,7 @@ import com.pitaka.app.ui.components.PitakaChip
 import com.pitaka.app.ui.components.PitakaModalSheet
 import com.pitaka.app.ui.components.PitakaSlidingSegmentBar
 import com.pitaka.app.ui.components.PrimaryButton
+import com.pitaka.app.ui.components.clearFocusOnDone
 import com.pitaka.app.ui.components.ScreenPadding
 import com.pitaka.app.ui.components.SecondaryButton
 import com.pitaka.app.ui.components.categoryVectorFor
@@ -175,7 +176,7 @@ fun ConfirmRoutineSheet(
                 singleLine = true,
                 shape = MaterialTheme.shapes.small,
                 keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Decimal,
+                    keyboardType = KeyboardType.Text,
                     imeAction = ImeAction.Next,
                 ),
                 textStyle = PitakaAmountStyles.row,
@@ -217,6 +218,7 @@ fun ConfirmRoutineSheet(
                     capitalization = KeyboardCapitalization.Sentences,
                     imeAction = ImeAction.Done,
                 ),
+                keyboardActions = clearFocusOnDone(),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -699,6 +701,7 @@ fun RoutineEditorSheet(
                     capitalization = KeyboardCapitalization.Sentences,
                     imeAction = ImeAction.Done,
                 ),
+                keyboardActions = clearFocusOnDone(),
                 modifier = Modifier.fillMaxWidth(),
             )
 

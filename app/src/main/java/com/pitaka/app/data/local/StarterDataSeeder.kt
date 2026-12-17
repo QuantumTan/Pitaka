@@ -3,6 +3,7 @@ package com.pitaka.app.data.local
 import androidx.room.withTransaction
 import com.pitaka.app.data.local.entity.CategoryEntity
 import com.pitaka.app.data.local.entity.WalletEntity
+import com.pitaka.app.data.preferences.PitakaPreferences
 import com.pitaka.app.domain.model.CategoryDirection
 import com.pitaka.app.domain.model.StarterIds
 import com.pitaka.app.domain.model.WalletKind
@@ -70,10 +71,34 @@ object StarterDataSeeder {
         CategoryEntity(CAT_INCOME_OTHER_ID, "Other income", CategoryDirection.INCOME, "add_circle_outline", false, 4),
     )
 
-    suspend fun seedIfNeeded(database: PitakaDatabase) {
+    suspend fun seedIfNeeded(
+        database: PitakaDatabase,
+        preferences: PitakaPreferences? = null,
+    ) {
+        if (preferences != null) {
+            if (preferences.isStarterDataSeeded()) {
+                database.withTransaction {
+                    database.categoryDao().insertIgnore(starterCategories.filter { it.isSystem })
+                }
+                return
+            }
+            database.withTransaction {
+                database.walletDao().insertIgnore(starterWallets)
+                database.categoryDao().insertIgnore(starterCategories)
+            }
+            preferences.markStarterDataSeeded()
+            return
+        }
+
         database.withTransaction {
-            database.walletDao().insertIgnore(starterWallets)
-            database.categoryDao().insertIgnore(starterCategories)
+            val isFreshDatabase = database.walletDao().getAll().isEmpty() &&
+                database.categoryDao().getAll().isEmpty()
+            if (isFreshDatabase) {
+                database.walletDao().insertIgnore(starterWallets)
+                database.categoryDao().insertIgnore(starterCategories)
+            } else {
+                database.categoryDao().insertIgnore(starterCategories.filter { it.isSystem })
+            }
         }
     }
 }
