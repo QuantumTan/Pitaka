@@ -103,6 +103,25 @@ class AuthRepositoryTest {
     }
 
     @Test
+    fun signInWithGoogle_marksOnboardingCompleteAndSeedsLocalProfile() = runTest {
+        val fakeSource = FakeAuthDataSource(
+            signInUser = AuthUser(uid = "g-1", email = "clara@gmail.com", displayName = "Clara Reyes"),
+        )
+        val repo = AuthRepository(
+            dataSource = fakeSource,
+            settingsRepository = settingsRepository,
+            scope = TestScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        val result = repo.signInWithGoogleIdToken("fake-id-token")
+        assertTrue(result.isSuccess)
+        assertTrue(settingsRepository.onboardingCompleted.value)
+        assertEquals("Clara Reyes", settingsRepository.profileDisplayName.value)
+        val session = repo.sessionState.value as AuthSessionState.SignedIn
+        assertEquals("clara@gmail.com", session.user.email)
+    }
+
+    @Test
     fun signInFailure_doesNotCompleteOnboarding() = runTest {
         val fakeSource = FakeAuthDataSource(shouldFail = true)
         val repo = AuthRepository(
@@ -140,6 +159,13 @@ class AuthRepositoryTest {
         ): Result<AuthUser> {
             if (shouldFail) return Result.failure(IllegalStateException("Email already in use."))
             val user = AuthUser(uid = "uid-new", email = email, displayName = displayName)
+            _currentUser.value = user
+            return Result.success(user)
+        }
+
+        override suspend fun signInWithGoogleIdToken(idToken: String): Result<AuthUser> {
+            if (shouldFail) return Result.failure(IllegalStateException("Google sign-in failed."))
+            val user = signInUser ?: AuthUser(uid = "uid-google", email = "google@pitaka.ph", displayName = "Google User")
             _currentUser.value = user
             return Result.success(user)
         }

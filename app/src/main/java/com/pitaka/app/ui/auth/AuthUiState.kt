@@ -14,6 +14,9 @@ data class AuthUiState(
     val formError: String? = null,
     val resetNotice: String? = null,
     val isSubmitting: Boolean = false,
+    val isGoogleSubmitting: Boolean = false,
     val isSendingReset: Boolean = false,
     val isAuthAvailable: Boolean = true,
-)
+) {
+    val isBusy: Boolean get() = isSubmitting || isGoogleSubmitting
+}

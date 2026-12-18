@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.pitaka.app.data.auth.AuthDataSource
+import com.pitaka.app.data.auth.GoogleSignInOutcome
 import com.pitaka.app.data.preferences.PitakaPreferences
 import com.pitaka.app.data.repository.AuthRepository
 import com.pitaka.app.data.repository.SettingsRepository
@@ -126,6 +127,34 @@ class AuthScreenTest {
         composeRule.onNodeWithText("Password reset link sent to reset@pitaka.ph.").assertIsDisplayed()
     }
 
+    @Test
+    fun googleSignInButton_authenticatesWithIdTokenAndCompletes() {
+        val fakeSource = FakeUiAuthDataSource()
+        val viewModel = AuthViewModel(
+            authRepository = AuthRepository(fakeSource, SettingsRepository(PitakaPreferences(context))),
+            feedbackBus = UiFeedbackBus(),
+        )
+        var authenticated = false
+
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                AuthScreen(
+                    viewModel = viewModel,
+                    showContinueOffline = true,
+                    onBack = {},
+                    onAuthSuccess = { authenticated = true },
+                    googleIdTokenProvider = { GoogleSignInOutcome.Success("google-test-token") },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("auth_google_button").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("google-test-token", fakeSource.lastGoogleToken)
+        assertTrue(authenticated)
+    }
+
     private class FakeUiAuthDataSource : AuthDataSource {
         override val isAvailable: Boolean = true
         private val _currentUser = MutableStateFlow<AuthUser?>(null)
@@ -133,6 +162,7 @@ class AuthScreenTest {
 
         var signUpCalls = 0
         var lastResetEmail: String? = null
+        var lastGoogleToken: String? = null
 
         override suspend fun signInWithEmail(email: String, password: String): Result<AuthUser> {
             val user = AuthUser(uid = "uid-1", email = email)
@@ -147,6 +177,13 @@ class AuthScreenTest {
         ): Result<AuthUser> {
             signUpCalls++
             val user = AuthUser(uid = "uid-2", email = email, displayName = displayName)
+            _currentUser.value = user
+            return Result.success(user)
+        }
+
+        override suspend fun signInWithGoogleIdToken(idToken: String): Result<AuthUser> {
+            lastGoogleToken = idToken
+            val user = AuthUser(uid = "uid-google", email = "google@pitaka.ph", displayName = "Google User")
             _currentUser.value = user
             return Result.success(user)
         }

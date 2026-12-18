@@ -47,6 +47,12 @@ class AuthRepository(
         }
     }
 
+    suspend fun signInWithGoogleIdToken(idToken: String): Result<AuthUser> {
+        return dataSource.signInWithGoogleIdToken(idToken).onSuccess { user ->
+            onAuthenticated(user = user, fallbackDisplayName = null)
+        }
+    }
+
     suspend fun sendPasswordResetEmail(email: String): Result<Unit> {
         val cleanEmail = AuthInputValidator.normalizeEmail(email)
         return dataSource.sendPasswordResetEmail(cleanEmail)

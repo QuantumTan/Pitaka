@@ -81,7 +81,7 @@ class AuthViewModel(
 
     fun submit(onAuthenticated: () -> Unit) {
         val snapshot = _uiState.value
-        if (snapshot.isSubmitting) return
+        if (snapshot.isBusy) return
 
         val emailError = AuthInputValidator.validateEmail(snapshot.email)
         val passwordError = AuthInputValidator.validatePassword(snapshot.password, snapshot.mode)
@@ -154,6 +154,68 @@ class AuthViewModel(
                     )
                 }
             }
+        }
+    }
+
+    fun onGoogleSignInStarted() {
+        _uiState.update {
+            it.copy(
+                isGoogleSubmitting = true,
+                formError = null,
+                resetNotice = null,
+            )
+        }
+    }
+
+    fun onGoogleSignInCancelled() {
+        _uiState.update { it.copy(isGoogleSubmitting = false) }
+    }
+
+    fun onGoogleSignInFailed(message: String) {
+        _uiState.update {
+            it.copy(
+                isGoogleSubmitting = false,
+                formError = message.takeIf { msg -> msg.isNotBlank() }
+                    ?: "Google sign-in could not be completed. Please try again.",
+            )
+        }
+    }
+
+    fun signInWithGoogleIdToken(
+        idToken: String,
+        onAuthenticated: () -> Unit,
+    ) {
+        _uiState.update {
+            it.copy(
+                isGoogleSubmitting = true,
+                formError = null,
+                resetNotice = null,
+            )
+        }
+        viewModelScope.launch {
+            authRepository.signInWithGoogleIdToken(idToken)
+                .onSuccess { user ->
+                    _uiState.update {
+                        it.copy(
+                            isGoogleSubmitting = false,
+                            password = "",
+                            confirmPassword = "",
+                            formError = null,
+                        )
+                    }
+                    val label = user.email.ifBlank { user.displayName ?: "your Google account" }
+                    feedbackBus.emit("Signed in as $label")
+                    onAuthenticated()
+                }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(
+                            isGoogleSubmitting = false,
+                            formError = error.message?.takeIf { msg -> msg.isNotBlank() }
+                                ?: "Google sign-in could not be completed. Please try again.",
+                        )
+                    }
+                }
         }
     }
 

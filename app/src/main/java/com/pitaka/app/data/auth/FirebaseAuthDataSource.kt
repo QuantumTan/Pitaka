@@ -6,6 +6,7 @@ import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.UserProfileChangeRequest
 import com.pitaka.app.domain.model.AuthUser
 import kotlinx.coroutines.CancellationException
@@ -85,6 +86,23 @@ class FirebaseAuthDataSource(
         }
     }
 
+    override suspend fun signInWithGoogleIdToken(idToken: String): Result<AuthUser> {
+        val auth = firebaseAuth
+            ?: return Result.failure(IllegalStateException(NoOpAuthDataSource.UNAVAILABLE_MESSAGE))
+        return try {
+            val credential = GoogleAuthProvider.getCredential(idToken, null)
+            val result = auth.signInWithCredential(credential).await()
+            val user = result.user?.toAuthUser()
+                ?: return Result.failure(IllegalStateException("Could not load your Google account. Please try again."))
+            _currentUser.value = user
+            Result.success(user)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(IllegalStateException(mapFirebaseAuthError(e), e))
+        }
+    }
+
     override suspend fun sendPasswordResetEmail(email: String): Result<Unit> {
         val auth = firebaseAuth
             ?: return Result.failure(IllegalStateException(NoOpAuthDataSource.UNAVAILABLE_MESSAGE))
@@ -124,6 +142,8 @@ class FirebaseAuthDataSource(
                 "ERROR_USER_NOT_FOUND",
                 "ERROR_INVALID_CREDENTIAL" -> "Incorrect email or password."
                 "ERROR_EMAIL_ALREADY_IN_USE" -> "An account with this email already exists. Try signing in instead."
+                "ERROR_ACCOUNT_EXISTS_WITH_DIFFERENT_CREDENTIAL" ->
+                    "An account already exists with this email using a different sign-in method."
                 "ERROR_WEAK_PASSWORD" -> "Choose a stronger password (at least 6 characters)."
                 "ERROR_TOO_MANY_REQUESTS" -> "Too many attempts. Please wait a moment and try again."
                 "ERROR_USER_DISABLED" -> "This account has been disabled."

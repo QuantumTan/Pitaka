@@ -17,6 +17,8 @@ interface AuthDataSource {
         displayName: String? = null,
     ): Result<AuthUser>
 
+    suspend fun signInWithGoogleIdToken(idToken: String): Result<AuthUser>
+
     suspend fun sendPasswordResetEmail(email: String): Result<Unit>
 
     suspend fun signOut(): Result<Unit>
@@ -36,6 +38,9 @@ class NoOpAuthDataSource(
         password: String,
         displayName: String?,
     ): Result<AuthUser> = Result.failure(IllegalStateException(UNAVAILABLE_MESSAGE))
+
+    override suspend fun signInWithGoogleIdToken(idToken: String): Result<AuthUser> =
+        Result.failure(IllegalStateException(UNAVAILABLE_MESSAGE))
 
     override suspend fun sendPasswordResetEmail(email: String): Result<Unit> =
         Result.failure(IllegalStateException(UNAVAILABLE_MESSAGE))

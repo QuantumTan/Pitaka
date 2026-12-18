@@ -45,7 +45,7 @@ class OnboardingFlowTest {
     }
 
     @Test
-    fun walksThroughThreeWelcomeSlidesToAccountAndContinuesOffline() {
+    fun walksThroughInteractiveSlidesToAccountWithGoogleAndContinuesOffline() {
         val viewModel = AuthViewModel(
             authRepository = AuthRepository(NoOpAuthDataSource(isAvailable = true), SettingsRepository(PitakaPreferences(context))),
             feedbackBus = UiFeedbackBus(),
@@ -62,22 +62,26 @@ class OnboardingFlowTest {
             }
         }
 
-        // Slide 1: Resibo
-        composeRule.onNodeWithText("Log every peso in seconds").assertIsDisplayed()
+        // Slide 1: Interactive Wallet Deck + Resibo
+        composeRule.onNodeWithText("Every peso, one glance.").assertIsDisplayed()
+        composeRule.onNodeWithTag("onboarding_stage_resibo").performClick()
         composeRule.onNodeWithTag("onboarding_next_button").performClick()
         composeRule.waitForIdle()
 
-        // Slide 2: Kwaderno
-        composeRule.onNodeWithText("Keep bills and utang clear").assertIsDisplayed()
+        // Slide 2: Interactive Kwaderno + BAYAD stamp
+        composeRule.onNodeWithText("Bills & utang, settled.").assertIsDisplayed()
+        composeRule.onNodeWithTag("onboarding_stage_kwaderno").performClick()
         composeRule.onNodeWithTag("onboarding_next_button").performClick()
         composeRule.waitForIdle()
 
-        // Slide 3: Alkansya
-        composeRule.onNodeWithText("Grow your Alkansya with purpose").assertIsDisplayed()
+        // Slide 3: Interactive Alkansya coin drop
+        composeRule.onNodeWithText("Fill your Alkansya.").assertIsDisplayed()
+        composeRule.onNodeWithTag("onboarding_stage_alkansya").performClick()
         composeRule.onNodeWithText("Get started").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
-        // Account stage
+        // Account stage displays Google Sign-In and Email Sign-In
+        composeRule.onNodeWithText("Continue with Google").assertIsDisplayed()
         composeRule.onNodeWithText("Sign in to Pitaka").assertIsDisplayed()
 
         // Back from Account stage returns to Welcome slides (does not exit)
@@ -86,7 +90,7 @@ class OnboardingFlowTest {
         }
         composeRule.waitForIdle()
         assertFalse(composeRule.activity.isFinishing)
-        composeRule.onNodeWithText("Grow your Alkansya with purpose").assertIsDisplayed()
+        composeRule.onNodeWithText("Fill your Alkansya.").assertIsDisplayed()
 
         // Skip jumps to Account stage, then Continue without an account finishes onboarding
         composeRule.onNodeWithTag("onboarding_skip_button").performClick()
@@ -114,9 +118,10 @@ class OnboardingFlowTest {
             }
         }
 
-        composeRule.onNodeWithText("Log every peso in seconds").assertIsDisplayed()
+        composeRule.onNodeWithText("Every peso, one glance.").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("onboarding_skip_button").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("auth_google_button").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("auth_continue_offline").performScrollTo().assertIsDisplayed()
     }
 }
