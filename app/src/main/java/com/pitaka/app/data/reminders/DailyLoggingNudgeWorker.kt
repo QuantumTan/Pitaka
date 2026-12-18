@@ -63,7 +63,7 @@ class DailyLoggingNudgeWorker(
                 channelDescription = "Optional evening reminder to log today's expenses",
                 notificationId = NOTIFICATION_ID,
                 title = "Log today's gastos?",
-                body = "No entries yet today · Tap to quick-add in seconds",
+                body = "No entries yet today. Tap to log in seconds.",
                 publicText = "Daily check-in reminder",
                 launchIntent = launchIntent,
             )

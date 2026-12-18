@@ -17,6 +17,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -51,6 +52,9 @@ class PitakaBottomBarTest {
                 )
             }
         }
+
+        assertEquals("Bills", PitakaTab.BILLS_UTANG.dockLabel)
+        assertEquals("Bills & Utang", PitakaTab.BILLS_UTANG.label)
 
         PitakaTab.entries.forEach { tab ->
             val node = composeRule.onNodeWithContentDescription(tab.label)
@@ -179,5 +183,63 @@ class PitakaBottomBarTest {
                 bounds[index].right <= bounds[index + 1].left + 1.dp,
             )
         }
+    }
+
+    @Test
+    fun overdueCountBadgeDisplaysCountAndTalkBackAnnouncement() {
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                PitakaBottomBar(
+                    selectedTab = PitakaTab.HOME,
+                    reducedMotion = true,
+                    overdueCount = 3,
+                    onSelectTab = {},
+                    onOpenQuickAdd = {},
+                    onOpenQuickTransfer = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("pitaka_overdue_badge", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("3").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Bills & Utang, 3 overdue items").assertIsDisplayed()
+    }
+
+    @Test
+    fun overdueCountBadgeCapsVisualLabelAtNinePlusWhileAnnouncingExactCount() {
+        composeRule.setContent {
+            PitakaTheme(darkTheme = true) {
+                PitakaBottomBar(
+                    selectedTab = PitakaTab.BILLS_UTANG,
+                    reducedMotion = true,
+                    overdueCount = 12,
+                    onSelectTab = {},
+                    onOpenQuickAdd = {},
+                    onOpenQuickTransfer = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("9+").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Bills & Utang, 12 overdue items").assertIsDisplayed()
+    }
+
+    @Test
+    fun legacyHasOverdueDuesFlagMapsToSingularOverdueAnnouncement() {
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                PitakaBottomBar(
+                    selectedTab = PitakaTab.HOME,
+                    reducedMotion = true,
+                    hasOverdueDues = true,
+                    onSelectTab = {},
+                    onOpenQuickAdd = {},
+                    onOpenQuickTransfer = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("1").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Bills & Utang, 1 overdue item").assertIsDisplayed()
     }
 }

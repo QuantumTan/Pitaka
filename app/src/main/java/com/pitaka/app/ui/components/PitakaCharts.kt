@@ -13,6 +13,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -25,9 +26,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -51,7 +54,13 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -258,7 +267,6 @@ fun IncomeExpenseBarChart(
                             val baselineY = topPad + usableHeight
                             val revealProgress = revealAnim.value
 
-                            // Gliding highlight column tracks active month smoothly.
                             val pillPad = 3.dp.toPx()
                             val glidingLeft = animatedSelectedIdx * slotWidth + pillPad
                             drawRoundRect(
@@ -301,14 +309,14 @@ fun IncomeExpenseBarChart(
 
                                 val pairLeft = slotCenter - pairWidth / 2f
                                 val incomeAlpha = when {
-                                    point.incomeCentavos == 0L -> 0.24f
+                                    point.incomeCentavos == 0L -> 0.34f
                                     isSelected -> 1f
-                                    else -> 0.62f
+                                    else -> 0.80f
                                 }
                                 val expenseAlpha = when {
-                                    point.expenseCentavos == 0L -> 0.24f
-                                    isSelected -> 0.94f
-                                    else -> 0.52f
+                                    point.expenseCentavos == 0L -> 0.34f
+                                    isSelected -> 0.96f
+                                    else -> 0.76f
                                 }
 
                                 drawRoundRect(
@@ -498,12 +506,15 @@ fun CategoryPieChart(
     val hasSelection = selectedSlice != null
 
     val sweepAnim = remember { Animatable(if (reducedMotion) 1f else 0f) }
-    LaunchedEffect(totalExpenseCentavos, slices.size, reducedMotion) {
-        if (reducedMotion) {
+    var hasRevealed by remember { mutableStateOf(reducedMotion) }
+    LaunchedEffect(reducedMotion) {
+        if (reducedMotion || hasRevealed) {
             sweepAnim.snapTo(1f)
+            hasRevealed = true
         } else {
             sweepAnim.snapTo(0f)
             sweepAnim.animateTo(1f, tween(220, easing = PitakaMotion.EaseOutExpo))
+            hasRevealed = true
         }
     }
 
@@ -549,13 +560,13 @@ fun CategoryPieChart(
         "Spending pie chart. Selected ${selectedSlice.label}, $amtLabel, ${selectedSlice.percentage} percent."
     } else {
         val totalLabel = if (maskBalances) "hidden amount" else Money.formatPhp(totalExpenseCentavos)
-        "Spending pie chart. Total spent $totalLabel across ${slices.size} slices."
+        "Spending pie chart. Total expenses $totalLabel across ${slices.size} slices."
     }
 
     val summaryLabel = if (selectedSlice != null) {
-        "${selectedSlice.label} · ${selectedSlice.percentage}%"
+        "${selectedSlice.label} (${selectedSlice.percentage}%)"
     } else {
-        "Total spent"
+        "Total expenses"
     }
     val summaryAmount = when {
         maskBalances -> "••••"
@@ -682,7 +693,7 @@ fun CategoryPieChart(
 
                     slices.forEach { slice ->
                         val isSelected = slice.id == selectedCategoryId
-                        val alpha = if (hasSelection && !isSelected) 0.42f else 1f
+                        val alpha = if (hasSelection && !isSelected) 0.72f else 1f
                         val animatedSweep = slice.sweepAngle * sweepProgress
                         if (animatedSweep > 0.2f) {
                             val midRad = (slice.startAngle + slice.sweepAngle * 0.5f) * (PI / 180.0)
@@ -788,8 +799,9 @@ fun CategoryPieChart(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
+                                .width(4.dp)
+                                .height(16.dp)
+                                .clip(RoundedCornerShape(2.dp))
                                 .background(slice.color),
                         )
                         Column(
@@ -803,13 +815,24 @@ fun CategoryPieChart(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
-                                text = "$amountText · ${slice.percentage}%",
-                                style = PitakaAmountStyles.compact,
-                                color = metaColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = amountText,
+                                    style = PitakaAmountStyles.compact,
+                                    color = metaColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${slice.percentage}%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = metaColor,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                 }
@@ -870,12 +893,15 @@ fun CategoryDonutChart(
     val hasSelection = selectedCategoryId != null
 
     val sweepAnim = remember { Animatable(if (reducedMotion) 1f else 0f) }
-    LaunchedEffect(totalExpenseCentavos, activeCategories.size, reducedMotion) {
-        if (reducedMotion) {
+    var hasRevealed by remember { mutableStateOf(reducedMotion) }
+    LaunchedEffect(reducedMotion) {
+        if (reducedMotion || hasRevealed) {
             sweepAnim.snapTo(1f)
+            hasRevealed = true
         } else {
             sweepAnim.snapTo(0f)
             sweepAnim.animateTo(1f, tween(220, easing = PitakaMotion.EaseOutExpo))
+            hasRevealed = true
         }
     }
 
@@ -1003,7 +1029,7 @@ fun CategoryDonutChart(
 
                 slices.forEach { slice ->
                     val isSelected = slice.category.categoryId == selectedCategoryId
-                    val alpha = if (hasSelection && !isSelected) 0.34f else 1f
+                    val alpha = if (hasSelection && !isSelected) 0.72f else 1f
                     val strokeWidth = if (isSelected) activeStroke else baseStroke
                     val animatedSweep = slice.sweepAngle * sweepProgress
                     if (animatedSweep > 0.2f) {
@@ -1046,7 +1072,7 @@ fun CategoryDonutChart(
                         if (focused != null) {
                             val pct = ((focused.totalCentavos.toDouble() / totalExpenseCentavos.toDouble()) * 100.0).roundToInt()
                             Text(
-                                text = "$pct% of spent",
+                                text = "$pct% of expenses",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 maxLines = 1,
@@ -1060,7 +1086,7 @@ fun CategoryDonutChart(
                             )
                         } else {
                             Text(
-                                text = "Total spent",
+                                text = "Total expenses",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -1088,7 +1114,7 @@ fun CategoryDonutChart(
                 if (selectedCategory != null) {
                     val pct = ((selectedCategory.totalCentavos.toDouble() / totalExpenseCentavos.toDouble()) * 100.0).roundToInt()
                     Text(
-                        text = "$pct% of spent",
+                        text = "$pct% of expenses",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -1099,7 +1125,7 @@ fun CategoryDonutChart(
                     )
                 } else {
                     Text(
-                        text = "Total spent",
+                        text = "Total expenses",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1154,6 +1180,10 @@ fun DailySpendBarChart(
     val maxExpense = remember(points) {
         (points.maxOfOrNull { it.expenseCentavos } ?: 0L).coerceAtLeast(100L)
     }
+    val averageActiveExpense = remember(points) {
+        val activeDays = points.filter { it.expenseCentavos > 0L }
+        if (activeDays.isEmpty()) 0L else activeDays.sumOf { it.expenseCentavos } / activeDays.size
+    }
     val revealAnim = remember { Animatable(if (reducedMotion) 1f else 0f) }
     LaunchedEffect(points.firstOrNull()?.date, points.size, reducedMotion) {
         if (reducedMotion) {
@@ -1170,8 +1200,9 @@ fun DailySpendBarChart(
     )
 
     val primaryColor = MaterialTheme.colorScheme.primary
-    val inactiveBarColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-    val emptyTickColor = extended.control
+    val inactiveBarColor = extended.chartMutedInk
+    val emptyTickColor = extended.divider
+    val averageLineColor = MaterialTheme.colorScheme.outline
     val gridColor = extended.divider
 
     val activeDateLabel = activePoint.date.format(DayShortFormatter)
@@ -1251,12 +1282,20 @@ fun DailySpendBarChart(
                     )
                 }
                 Text(
-                    text = "Out $activeOutText",
+                    text = "Spent $activeOutText",
                     style = PitakaAmountStyles.row,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (averageActiveExpense > 0L) {
+                    Text(
+                        text = "Avg ${formatCompactPesoAxis(averageActiveExpense)}/day",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
             }
         } else {
             Row(
@@ -1266,14 +1305,27 @@ fun DailySpendBarChart(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = activeDateLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
+                Row(
                     modifier = Modifier.weight(1f, fill = false),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = activeDateLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (averageActiveExpense > 0L) {
+                        Text(
+                            text = "Avg ${formatCompactPesoAxis(averageActiveExpense)}/d",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1287,7 +1339,7 @@ fun DailySpendBarChart(
                         )
                     }
                     Text(
-                        text = "Out $activeOutText",
+                        text = "Spent $activeOutText",
                         style = PitakaAmountStyles.row,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -1301,6 +1353,33 @@ fun DailySpendBarChart(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(84.dp)
+                .focusable()
+                .onPreviewKeyEvent { keyEvent ->
+                    if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (keyEvent.key) {
+                        Key.DirectionLeft -> if (safeIndex > 0) {
+                            val nextIdx = safeIndex - 1
+                            inspectedIndex = nextIdx
+                            if (currentSelectedEpochDay != null) {
+                                currentOnToggleDay?.invoke(points[nextIdx].date.toEpochDay())
+                            }
+                            true
+                        } else false
+                        Key.DirectionRight -> if (safeIndex < points.lastIndex) {
+                            val nextIdx = safeIndex + 1
+                            inspectedIndex = nextIdx
+                            if (currentSelectedEpochDay != null) {
+                                currentOnToggleDay?.invoke(points[nextIdx].date.toEpochDay())
+                            }
+                            true
+                        } else false
+                        Key.Enter, Key.Spacebar -> {
+                            currentOnToggleDay?.invoke(points[safeIndex].date.toEpochDay())
+                            true
+                        }
+                        else -> false
+                    }
+                }
                 .semantics {
                     contentDescription = activeDesc
                     customActions = dailyActions
@@ -1356,14 +1435,25 @@ fun DailySpendBarChart(
                 val baselineY = topPad + usableHeight
                 val revealProgress = revealAnim.value
 
-                // Gliding hairline scrubber guide.
                 val guideX = animatedIdx * slotWidth + slotWidth * 0.5f
                 drawLine(
-                    color = primaryColor.copy(alpha = 0.22f),
+                    color = primaryColor.copy(alpha = 0.48f),
                     start = Offset(guideX, topPad),
                     end = Offset(guideX, baselineY),
                     strokeWidth = 1.5.dp.toPx(),
                 )
+
+                if (averageActiveExpense > 0L) {
+                    val avgRatio = (averageActiveExpense.toFloat() / maxExpense.toFloat()).coerceIn(0f, 1f)
+                    val avgY = baselineY - usableHeight * avgRatio
+                    drawLine(
+                        color = averageLineColor,
+                        start = Offset(0f, avgY),
+                        end = Offset(size.width, avgY),
+                        strokeWidth = 1.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())),
+                    )
+                }
 
                 drawLine(
                     color = gridColor,
@@ -1402,21 +1492,85 @@ fun DailySpendBarChart(
 
         val lastDay = points.last().date.dayOfMonth
         val axisTicks = remember(lastDay) { listOf(1, 10, 20, lastDay).distinct() }
-        Row(
+        val pointCount = points.size
+        // Position each tick directly beneath its exact bar center rather than uniform SpaceBetween.
+        Layout(
+            content = {
+                axisTicks.forEach { day ->
+                    Text(
+                        text = day.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (activePoint.date.dayOfMonth == day) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+            },
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            axisTicks.forEach { day ->
-                Text(
-                    text = day.toString(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (activePoint.date.dayOfMonth == day) {
-                        MaterialTheme.colorScheme.primary
+        ) { measurables, constraints ->
+            val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0)) }
+            val height = placeables.maxOfOrNull { it.height } ?: 0
+            val totalW = constraints.maxWidth
+            layout(totalW, height) {
+                placeables.forEachIndexed { idx, placeable ->
+                    val day = axisTicks[idx]
+                    val dayIdx = points.indexOfFirst { it.date.dayOfMonth == day }.coerceAtLeast(0)
+                    val centerX = if (pointCount > 0) {
+                        ((dayIdx + 0.5f) / pointCount.toFloat()) * totalW
                     } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
+                        0f
+                    }
+                    val x = (centerX - placeable.width / 2f)
+                        .roundToInt()
+                        .coerceIn(0, (totalW - placeable.width).coerceAtLeast(0))
+                    placeable.placeRelative(x, 0)
+                }
             }
+        }
+    }
+}
+
+/** Compact horizontal proportion ribbon showing relative category share without duplicating a donut chart. */
+@Composable
+fun CategoryProportionRibbon(
+    categories: List<CategorySpend>,
+    totalExpenseCentavos: Long,
+    selectedCategoryId: String?,
+    modifier: Modifier = Modifier,
+) {
+    val active = remember(categories) { categories.filter { it.totalCentavos > 0L } }
+    if (active.isEmpty() || totalExpenseCentavos <= 0L) return
+    val extended = PitakaThemeDefaults.colors
+    val hasSelection = selectedCategoryId != null
+    val total = active.sumOf { it.totalCentavos }.coerceAtLeast(1L)
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(10.dp)
+            .clip(MaterialTheme.shapes.extraSmall),
+    ) {
+        val gapPx = 2.dp.toPx()
+        val usableWidth = (size.width - gapPx * (active.size - 1).coerceAtLeast(0)).coerceAtLeast(1f)
+        var cursorX = 0f
+        active.forEachIndexed { index, item ->
+            val share = item.totalCentavos.toFloat() / total.toFloat()
+            val segW = if (index == active.lastIndex) {
+                (size.width - cursorX).coerceAtLeast(1f)
+            } else {
+                (usableWidth * share).coerceAtLeast(2.dp.toPx())
+            }
+            val color = extended.categoryToneFor(item.categoryName).content
+            val alpha = if (hasSelection && item.categoryId != selectedCategoryId) 0.45f else 1f
+            drawRoundRect(
+                color = color.copy(alpha = alpha),
+                topLeft = Offset(cursorX, 0f),
+                size = Size(segW.coerceAtMost((size.width - cursorX).coerceAtLeast(0f)), size.height),
+                cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+            )
+            cursorX += segW + gapPx
         }
     }
 }
@@ -1485,8 +1639,9 @@ fun CategorySpendBarList(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
+                                    .width(4.dp)
+                                    .height(16.dp)
+                                    .clip(RoundedCornerShape(2.dp))
                                     .background(barHue),
                             )
                             Text(
@@ -1497,13 +1652,24 @@ fun CategorySpendBarList(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Text(
-                            text = "${Money.formatPhp(item.totalCentavos)} · $pctOfTotal%",
-                            style = PitakaAmountStyles.row,
-                            color = textColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = Money.formatPhp(item.totalCentavos),
+                                style = PitakaAmountStyles.row,
+                                color = textColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "$pctOfTotal%",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isSelected) textColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
                     } else {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1519,8 +1685,9 @@ fun CategorySpendBarList(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
+                                        .width(4.dp)
+                                        .height(16.dp)
+                                        .clip(RoundedCornerShape(2.dp))
                                         .background(barHue),
                                 )
                                 Text(
@@ -1531,13 +1698,24 @@ fun CategorySpendBarList(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            Text(
-                                text = "${Money.formatPhp(item.totalCentavos)} · $pctOfTotal%",
-                                style = PitakaAmountStyles.row,
-                                color = textColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = Money.formatPhp(item.totalCentavos),
+                                    style = PitakaAmountStyles.row,
+                                    color = textColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "$pctOfTotal%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isSelected) textColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                     // Defer animated fill fraction to Draw phase to avoid per-frame relayout.
@@ -1576,8 +1754,9 @@ private fun ChartLegendDot(
     ) {
         Box(
             modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
+                .width(10.dp)
+                .height(4.dp)
+                .clip(RoundedCornerShape(2.dp))
                 .background(color),
         )
         Text(

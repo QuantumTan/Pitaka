@@ -33,6 +33,26 @@ plugins {
     alias(libs.plugins.room)
 }
 
+val googleServicesFile = file("google-services.json")
+val debugGoogleServicesFile = file("src/debug/google-services.json")
+if (googleServicesFile.exists() || debugGoogleServicesFile.exists()) {
+    apply(plugin = "com.google.gms.google-services")
+    val hasDebugClient = debugGoogleServicesFile.exists() ||
+        (googleServicesFile.exists() && googleServicesFile.readText().contains("\"com.pitaka.app.debug\""))
+    if (!hasDebugClient) {
+        logger.warn(
+            "app/google-services.json does not include package 'com.pitaka.app.debug'; " +
+                "skipping processDebugGoogleServices. Add com.pitaka.app.debug in Firebase Console " +
+                "and re-download google-services.json to enable Firebase Auth in debug builds."
+        )
+        tasks.configureEach {
+            if (name == "processDebugGoogleServices") {
+                enabled = false
+            }
+        }
+    }
+}
+
 android {
     namespace = "com.pitaka.app"
     compileSdk = 36
@@ -43,10 +63,11 @@ android {
         targetSdk = 36
         // Increment whenever PitakaDatabase.DATABASE_VERSION bumps or a new APK is distributed
         // so Android blocks accidental downgrades to an older schema.
-        versionCode = 3
-        versionName = "0.1.1"
+        versionCode = 4
+        versionName = "0.2.0"
 
         buildConfigField("String", "UPDATE_GITHUB_REPO", "\"$updateGithubRepo\"")
+        manifestPlaceholders["appLabel"] = "Pitaka"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -68,6 +89,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["appLabel"] = "Pitaka Debug"
+        }
         release {
             isMinifyEnabled = false
             signingConfigs.findByName("release")?.let { signingConfig = it }
@@ -126,9 +151,13 @@ dependencies {
     ksp(libs.androidx.room.compiler)
 
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.work.runtime.ktx)
+
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

@@ -63,9 +63,8 @@ import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
-import androidx.compose.material.icons.rounded.AttachMoney
 import androidx.compose.material.icons.rounded.CardGiftcard
-import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checkroom
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsBus
@@ -85,6 +84,7 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -95,6 +95,7 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -115,6 +116,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -126,6 +128,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -133,10 +136,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -151,6 +157,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -169,6 +176,7 @@ import com.pitaka.app.ui.theme.CategoryTone
 import com.pitaka.app.ui.theme.PitakaAmountStyles
 import com.pitaka.app.ui.theme.PitakaThemeDefaults
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -451,7 +459,6 @@ fun rememberReducedMotionEnabled(): Boolean {
     return observeReducedMotionSetting()
 }
 
-/** Thin 1dp divider between rows and sections. */
 @Composable
 fun PitakaDivider(
     modifier: Modifier = Modifier,
@@ -464,7 +471,6 @@ fun PitakaDivider(
     )
 }
 
-/** Large bold screen title. Pass [onBack] for pushed screens (Wallets, Settings, Insights). */
 @Composable
 fun ScreenTitle(
     title: String,
@@ -501,7 +507,6 @@ fun ScreenTitle(
     }
 }
 
-/** Bold section title with an optional text action on the right. */
 @Composable
 fun SectionHeader(
     title: String,
@@ -556,6 +561,7 @@ fun LabelValueRow(
                     .clip(MaterialTheme.shapes.small)
                     .heightIn(min = 48.dp)
                     .clickable(role = Role.Button, onClick = onClick)
+                    .padding(horizontal = 8.dp)
             } else {
                 Modifier
             },
@@ -603,7 +609,6 @@ fun LabelValueRow(
     }
 }
 
-/** Standard list row: optional leading icon, title + subtitle, optional trailing content. */
 @Composable
 fun PitakaListRow(
     title: String,
@@ -673,7 +678,6 @@ fun PitakaListRow(
     }
 }
 
-/** Honest empty state naming what is missing and offering the next step. */
 @Composable
 fun EmptyState(
     title: String,
@@ -681,25 +685,53 @@ fun EmptyState(
     body: String? = null,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
+    icon: ImageVector? = null,
 ) {
     val extended = PitakaThemeDefaults.colors
+    val ruleColor = extended.divider.copy(alpha = 0.55f)
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
-        color = extended.fill,
-        border = BorderStroke(1.dp, extended.divider),
+        color = extended.resiboPaper,
+        border = BorderStroke(1.dp, extended.resiboBorder),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .drawBehind {
+                    val step = 28.dp.toPx()
+                    var y = step
+                    while (y < size.height - 12.dp.toPx()) {
+                        drawLine(
+                            color = ruleColor,
+                            start = Offset(18.dp.toPx(), y),
+                            end = Offset(size.width - 18.dp.toPx(), y),
+                            strokeWidth = 0.75.dp.toPx(),
+                        )
+                        y += step
+                    }
+                }
                 .padding(horizontal = 18.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (icon != null) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
             if (!body.isNullOrBlank()) {
                 Text(
                     text = body,
@@ -708,9 +740,17 @@ fun EmptyState(
                 )
             }
             if (actionLabel != null && onAction != null) {
-                TextButton(
+                FilledTonalButton(
                     onClick = onAction,
-                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp),
+                    shape = MaterialTheme.shapes.small,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .heightIn(min = 48.dp),
                 ) {
                     Text(actionLabel, style = MaterialTheme.typography.labelLarge)
                 }
@@ -755,6 +795,7 @@ fun PrimaryButton(
             )
             .semantics {
                 if (isLoading) {
+                    disabled()
                     contentDescription = "Loading, $text"
                     stateDescription = "Loading"
                     liveRegion = LiveRegionMode.Polite
@@ -878,7 +919,6 @@ fun PitakaModalSheet(
     }
 }
 
-/** Coloured icon inside a rounded squircle with a tinted border. */
 @Composable
 fun ToneIcon(
     icon: ImageVector,
@@ -972,13 +1012,47 @@ data class CategoryIconOption(
     val icon: ImageVector,
 )
 
+val PitakaPesoIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "PitakaPeso",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2.1f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(7.5f, 19.5f)
+            lineTo(7.5f, 4.5f)
+            lineTo(13.2f, 4.5f)
+            curveTo(16.1f, 4.5f, 17.8f, 6.1f, 17.8f, 8.6f)
+            curveTo(17.8f, 11.1f, 16.1f, 12.7f, 13.2f, 12.7f)
+            lineTo(7.5f, 12.7f)
+        }
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+        ) {
+            moveTo(5.2f, 7.6f)
+            lineTo(19.2f, 7.6f)
+            moveTo(5.2f, 10.2f)
+            lineTo(19.2f, 10.2f)
+        }
+    }.build()
+}
+
 val CATEGORY_ICON_OPTIONS: List<CategoryIconOption> = listOf(
     CategoryIconOption("restaurant", "Food", Icons.Rounded.Restaurant),
     CategoryIconOption("coffee", "Coffee", Icons.Rounded.LocalCafe),
     CategoryIconOption("bus", "Commute", Icons.Rounded.DirectionsBus),
     CategoryIconOption("grocery", "Grocery", Icons.Rounded.LocalGroceryStore),
     CategoryIconOption("smart", "Load & Data", Icons.Rounded.Smartphone),
-    CategoryIconOption("bill", "Utilities", Icons.Rounded.ElectricBolt),
+    CategoryIconOption("bill", "Utilities", Icons.AutoMirrored.Rounded.ReceiptLong),
     CategoryIconOption("home", "Home", Icons.Rounded.Home),
     CategoryIconOption("shopping", "Shopping", Icons.Rounded.ShoppingBag),
     CategoryIconOption("clothes", "Clothing", Icons.Rounded.Checkroom),
@@ -1001,7 +1075,9 @@ fun categoryVectorFor(iconHint: String?, name: String): ImageVector {
         "bus" in key || "fare" in key || "transport" in key || "commute" in key || "grab" in key -> Icons.Rounded.DirectionsBus
         "grocery" in key || "grocer" in key || "market" in key || "palengke" in key -> Icons.Rounded.LocalGroceryStore
         "smart" in key || "load" in key || "data" in key || "internet" in key -> Icons.Rounded.Smartphone
-        "bill" in key || "electric" in key || "water" in key || "meralco" in key || "receipt" in key -> Icons.Rounded.ElectricBolt
+        "electric" in key || "meralco" in key || "kuryente" in key -> Icons.Rounded.ElectricBolt
+        "water" in key || "tubig" in key || "maynilad" in key || "manila water" in key -> Icons.Rounded.WaterDrop
+        "bill" in key || "receipt" in key || "util" in key -> Icons.AutoMirrored.Rounded.ReceiptLong
         "rent" in key || "home" in key || "house" in key -> Icons.Rounded.Home
         "shop" in key || "bag" in key || "online" in key -> Icons.Rounded.ShoppingBag
         "cloth" in key || "apparel" in key -> Icons.Rounded.Checkroom
@@ -1014,7 +1090,7 @@ fun categoryVectorFor(iconHint: String?, name: String): ImageVector {
         "allowance" in key || "baon" in key || "wallet" in key -> Icons.Rounded.AccountBalanceWallet
         "gift" in key || "bonus" in key || "raket" in key -> Icons.Rounded.CardGiftcard
         "save" in key || "alkansya" in key -> Icons.Rounded.Savings
-        else -> Icons.Rounded.AttachMoney
+        else -> PitakaPesoIcon
     }
 }
 
@@ -1044,6 +1120,7 @@ fun DebtPersonRow(
 ) {
     val extended = PitakaThemeDefaults.colors
     val initial = leftTitle.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+    val personTone = extended.categoryToneFor(leftTitle)
     PitakaListRow(
         title = leftTitle,
         subtitle = leftSubtitle,
@@ -1051,21 +1128,25 @@ fun DebtPersonRow(
         onClick = onClick,
         modifier = modifier,
         leading = {
-            Box(
+            Surface(
                 modifier = Modifier
                     .sizeIn(minWidth = 40.dp, minHeight = 40.dp)
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(extended.control)
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
                     .clearAndSetSemantics {},
-                contentAlignment = Alignment.Center,
+                shape = CircleShape,
+                color = personTone.container,
+                border = BorderStroke(1.dp, personTone.content.copy(alpha = 0.24f)),
             ) {
-                Text(
-                    text = initial,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                )
+                Box(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = initial,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = personTone.content,
+                        maxLines = 1,
+                    )
+                }
             }
         },
         trailing = {
@@ -1096,12 +1177,14 @@ fun SavedEntryBar(
     onUndo: () -> Unit,
     modifier: Modifier = Modifier,
     onDismiss: () -> Unit = {},
+    onDragStateChange: (Boolean) -> Unit = {},
 ) {
     val extended = PitakaThemeDefaults.colors
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val currentOnDismiss by rememberUpdatedState(onDismiss)
+    val currentOnDragStateChange by rememberUpdatedState(onDragStateChange)
     val dismissThresholdPx = with(density) { 48.dp.toPx() }
     val fadeRangePx = with(density) { 160.dp.toPx() }
     val largeFont = density.fontScale >= 1.3f
@@ -1111,7 +1194,9 @@ fun SavedEntryBar(
     if (slip != null) {
         lastSlip = slip
     }
-    val dragOffsetY = remember(lastSlip?.id) { Animatable(0f) }
+    var isDragging by remember(lastSlip?.id) { mutableStateOf(false) }
+    var rawDragY by remember(lastSlip?.id) { mutableFloatStateOf(0f) }
+    val settledDragY = remember(lastSlip?.id) { Animatable(0f) }
 
     AnimatedVisibility(
         visible = slip != null,
@@ -1141,64 +1226,86 @@ fun SavedEntryBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer {
-                    val drag = dragOffsetY.value
+                    val drag = if (isDragging) rawDragY else settledDragY.value
                     translationY = drag
                     rotationZ = if (reducedMotion) 0f else (drag / fadeRangePx).coerceIn(0f, 1f) * 2.5f
                     alpha = 1f - (drag / fadeRangePx).coerceIn(0f, 0.72f)
                 }
+                .shadow(
+                    elevation = if (extended.isDark) 6.dp else 4.dp,
+                    shape = RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp, bottomStart = 14.dp, bottomEnd = 14.dp),
+                    clip = false,
+                )
                 .pointerInput(displayed.id, dismissThresholdPx, reducedMotion) {
                     var crossedThreshold = false
                     detectVerticalDragGestures(
-                        onDragStart = { crossedThreshold = false },
+                        onDragStart = {
+                            crossedThreshold = false
+                            rawDragY = settledDragY.value
+                            isDragging = true
+                            currentOnDragStateChange(true)
+                        },
                         onDragEnd = {
+                            val finalY = rawDragY
+                            isDragging = false
+                            currentOnDragStateChange(false)
                             scope.launch {
-                                if (dragOffsetY.value > dismissThresholdPx) {
+                                settledDragY.snapTo(finalY)
+                                if (finalY > dismissThresholdPx) {
                                     currentOnDismiss()
                                 } else if (reducedMotion) {
-                                    dragOffsetY.snapTo(0f)
+                                    settledDragY.snapTo(0f)
                                 } else {
-                                    dragOffsetY.animateTo(0f, PitakaMotion.TactileSpring)
+                                    settledDragY.animateTo(0f, PitakaMotion.TactileSpring)
                                 }
                             }
                         },
                         onDragCancel = {
+                            val finalY = rawDragY
+                            isDragging = false
+                            currentOnDragStateChange(false)
                             scope.launch {
+                                settledDragY.snapTo(finalY)
                                 if (reducedMotion) {
-                                    dragOffsetY.snapTo(0f)
+                                    settledDragY.snapTo(0f)
                                 } else {
-                                    dragOffsetY.animateTo(0f, PitakaMotion.TactileSpring)
+                                    settledDragY.animateTo(0f, PitakaMotion.TactileSpring)
                                 }
                             }
                         },
                         onVerticalDrag = { _, dragAmount ->
-                            val next = (dragOffsetY.value + dragAmount).coerceAtLeast(0f)
+                            val next = (rawDragY + dragAmount).coerceAtLeast(0f)
                             if (!crossedThreshold && next > dismissThresholdPx) {
                                 crossedThreshold = true
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
-                            scope.launch { dragOffsetY.snapTo(next) }
+                            rawDragY = next
                         },
                     )
                 }
                 .drawWithCache {
-                    val toothW = 10.dp.toPx()
+                    val halfStroke = 0.5.dp.toPx()
+                    val targetToothW = 10.dp.toPx()
+                    val usableWidth = (size.width - halfStroke * 2f).coerceAtLeast(1f)
+                    val toothCount = (usableWidth / targetToothW).roundToInt().coerceAtLeast(1)
+                    val toothW = usableWidth / toothCount.toFloat()
                     val toothH = 5.dp.toPx()
                     val corner = 14.dp.toPx()
                     val stroke = Stroke(width = 1.dp.toPx())
+                    val left = halfStroke
+                    val right = size.width - halfStroke
+                    val bottom = size.height - halfStroke
                     val path = Path().apply {
-                        moveTo(0f, toothH)
-                        var x = 0f
-                        while (x < size.width) {
-                            val mid = (x + toothW * 0.5f).coerceAtMost(size.width)
-                            val next = (x + toothW).coerceAtMost(size.width)
-                            lineTo(mid, 0f)
-                            lineTo(next, toothH)
-                            x += toothW
+                        moveTo(left, toothH + halfStroke)
+                        for (i in 0 until toothCount) {
+                            val startX = left + i * toothW
+                            lineTo(startX + toothW * 0.5f, halfStroke)
+                            lineTo(startX + toothW, toothH + halfStroke)
                         }
-                        lineTo(size.width, size.height - corner)
-                        quadraticTo(size.width, size.height, size.width - corner, size.height)
-                        lineTo(corner, size.height)
-                        quadraticTo(0f, size.height, 0f, size.height - corner)
+                        lineTo(right, bottom - corner)
+                        quadraticTo(right, bottom, right - corner, bottom)
+                        lineTo(left + corner, bottom)
+                        quadraticTo(left, bottom, left, bottom - corner)
                         close()
                     }
                     onDrawBehind {
@@ -1229,12 +1336,20 @@ fun SavedEntryBar(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = "Saved",
-                            tint = extended.positive,
-                            modifier = Modifier.size(20.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(MaterialTheme.shapes.extraSmall)
+                                .background(extended.positiveContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Saved",
+                                tint = extended.positive,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = displayed.title,
@@ -1294,7 +1409,7 @@ fun SavedEntryBar(
                         .heightIn(min = 58.dp)
                         .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(
                         modifier = Modifier
@@ -1303,12 +1418,20 @@ fun SavedEntryBar(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = "Saved",
-                            tint = extended.positive,
-                            modifier = Modifier.size(20.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(MaterialTheme.shapes.extraSmall)
+                                .background(extended.positiveContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Saved",
+                                tint = extended.positive,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = displayed.title,
@@ -1334,6 +1457,21 @@ fun SavedEntryBar(
                         )
                     }
                     if (hasUndo) {
+                        Spacer(
+                            modifier = Modifier
+                                .height(30.dp)
+                                .padding(horizontal = 2.dp)
+                                .drawBehind {
+                                    val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
+                                    drawLine(
+                                        color = borderColor,
+                                        start = Offset(0f, 0f),
+                                        end = Offset(0f, size.height),
+                                        strokeWidth = 1.dp.toPx(),
+                                        pathEffect = dash,
+                                    )
+                                },
+                        )
                         TextButton(onClick = onUndo) {
                             Text(
                                 text = "Undo",
@@ -1409,7 +1547,10 @@ fun ThemeModeDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text("Close") }
         },
     )
 }

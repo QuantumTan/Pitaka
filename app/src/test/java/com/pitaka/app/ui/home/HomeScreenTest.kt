@@ -322,6 +322,201 @@ class HomeScreenTest {
     }
 
     @Test
+    fun homeScreen_swipeToDeleteRecentRow_slowSwipeTriggersDeleteAndResetsFully() {
+        var deletedId: String? = null
+        val row = RecentTransaction(
+            id = "tx_swipe_slow",
+            type = TransactionType.EXPENSE,
+            amountCentavos = 10_000L,
+            walletId = "w_cash",
+            walletName = "Cash",
+            categoryName = "Coffee",
+            transferGroupId = null,
+            note = "Latte",
+            occurredAtMillis = 1_765_000_000_000L,
+        )
+        val state = HomeUiState(
+            currentMonth = YearMonth.of(2026, 12),
+            overview = LedgerOverview(
+                totalMoneyCentavos = 100_000L,
+                everydayTotalCentavos = 100_000L,
+                totalSavingsCentavos = 0L,
+                monthlySummary = MonthlySummary(0L, 10_000L, emptyList()),
+            ),
+            wallets = listOf(
+                WalletWithBalance(Wallet("w_cash", "Cash", WalletKind.CASH, 100_000L), 100_000L),
+            ),
+            recentTransactions = listOf(row),
+        )
+
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                HomeScreen(
+                    state = state,
+                    contentPadding = PaddingValues(),
+                    onOpenWallets = {},
+                    onOpenSavingsTab = {},
+                    onOpenBillsUtangTab = {},
+                    onOpenHistoryTab = {},
+                    onOpenSetupBalances = {},
+                    onOpenQuickAddExpense = {},
+                    onDeleteTransaction = { deletedId = it },
+                )
+            }
+        }
+
+        val initialLeft = composeRule.onNodeWithText("Coffee").fetchSemanticsNode().boundsInRoot.left
+        composeRule.onNodeWithText("Coffee").performTouchInput {
+            swipeLeft(startX = right * 0.9f, endX = right * 0.1f, durationMillis = 450L)
+        }
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitForIdle()
+
+        assertEquals("tx_swipe_slow", deletedId)
+        val finalLeft = composeRule.onNodeWithText("Coffee").fetchSemanticsNode().boundsInRoot.left
+        assertEquals(
+            "Expected row to reset to initial x=$initialLeft, but stuck at x=$finalLeft",
+            initialLeft,
+            finalLeft,
+            2f,
+        )
+    }
+
+    @Test
+    fun homeScreen_swipeToDeleteRecentRow_mediumFlingTriggersDeleteWithoutSticking() {
+        var deletedId: String? = null
+        val row = RecentTransaction(
+            id = "tx_swipe_fling",
+            type = TransactionType.EXPENSE,
+            amountCentavos = 10_000L,
+            walletId = "w_cash",
+            walletName = "Cash",
+            categoryName = "Coffee",
+            transferGroupId = null,
+            note = "Latte",
+            occurredAtMillis = 1_765_000_000_000L,
+        )
+        val state = HomeUiState(
+            currentMonth = YearMonth.of(2026, 12),
+            overview = LedgerOverview(
+                totalMoneyCentavos = 100_000L,
+                everydayTotalCentavos = 100_000L,
+                totalSavingsCentavos = 0L,
+                monthlySummary = MonthlySummary(0L, 10_000L, emptyList()),
+            ),
+            wallets = listOf(
+                WalletWithBalance(Wallet("w_cash", "Cash", WalletKind.CASH, 100_000L), 100_000L),
+            ),
+            recentTransactions = listOf(row),
+        )
+
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                HomeScreen(
+                    state = state,
+                    contentPadding = PaddingValues(),
+                    onOpenWallets = {},
+                    onOpenSavingsTab = {},
+                    onOpenBillsUtangTab = {},
+                    onOpenHistoryTab = {},
+                    onOpenSetupBalances = {},
+                    onOpenQuickAddExpense = {},
+                    onDeleteTransaction = { deletedId = it },
+                )
+            }
+        }
+
+        val initialLeft = composeRule.onNodeWithText("Coffee").fetchSemanticsNode().boundsInRoot.left
+        composeRule.onNodeWithText("Coffee").performTouchInput {
+            swipeLeft(startX = right * 0.85f, endX = right * 0.50f, durationMillis = 120L)
+        }
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitForIdle()
+
+        assertEquals("tx_swipe_fling", deletedId)
+        val finalLeft = composeRule.onNodeWithText("Coffee").fetchSemanticsNode().boundsInRoot.left
+        assertEquals(
+            "Expected row to reset to initial x=$initialLeft, but stuck at x=$finalLeft",
+            initialLeft,
+            finalLeft,
+            2f,
+        )
+    }
+
+    @Test
+    fun homeScreen_swipeToDeleteRecentRow_undoRestoresRowInSettledPosition() {
+        val row = RecentTransaction(
+            id = "tx_swipe_undo",
+            type = TransactionType.EXPENSE,
+            amountCentavos = 10_000L,
+            walletId = "w_cash",
+            walletName = "Cash",
+            categoryName = "Coffee",
+            transferGroupId = null,
+            note = "Latte",
+            occurredAtMillis = 1_765_000_000_000L,
+        )
+        var deleteCount = 0
+        var rows by mutableStateOf(listOf(row))
+
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                HomeScreen(
+                    state = HomeUiState(
+                        currentMonth = YearMonth.of(2026, 12),
+                        overview = LedgerOverview(
+                            totalMoneyCentavos = 100_000L,
+                            everydayTotalCentavos = 100_000L,
+                            totalSavingsCentavos = 0L,
+                            monthlySummary = MonthlySummary(0L, 10_000L, emptyList()),
+                        ),
+                        wallets = listOf(
+                            WalletWithBalance(Wallet("w_cash", "Cash", WalletKind.CASH, 100_000L), 100_000L),
+                        ),
+                        recentTransactions = rows,
+                    ),
+                    contentPadding = PaddingValues(),
+                    onOpenWallets = {},
+                    onOpenSavingsTab = {},
+                    onOpenBillsUtangTab = {},
+                    onOpenHistoryTab = {},
+                    onOpenSetupBalances = {},
+                    onOpenQuickAddExpense = {},
+                    onDeleteTransaction = { id ->
+                        deleteCount++
+                        rows = rows.filterNot { it.id == id }
+                    },
+                )
+            }
+        }
+
+        val initialLeft = composeRule.onNodeWithText("Coffee").fetchSemanticsNode().boundsInRoot.left
+        composeRule.onNodeWithText("Coffee").performTouchInput {
+            swipeLeft(startX = right * 0.9f, endX = right * 0.1f, durationMillis = 300L)
+        }
+        composeRule.waitForIdle()
+        assertEquals(1, deleteCount)
+        assertEquals(0, composeRule.onAllNodesWithText("Coffee").fetchSemanticsNodes().size)
+
+        // Simulate Undo restoring the exact same transaction ID back into the list.
+        rows = listOf(row)
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitForIdle()
+
+        assertEquals(1, deleteCount)
+        val restoredLeft = composeRule.onNodeWithText("Coffee").fetchSemanticsNode().boundsInRoot.left
+        assertEquals(
+            "Expected restored row at x=$initialLeft, but found x=$restoredLeft",
+            initialLeft,
+            restoredLeft,
+            2f,
+        )
+    }
+
+    @Test
     fun homeScreen_rendersCashflowPreviewAndInsightsActions() {
         var insightsOpened = 0
         val state = HomeUiState(
@@ -356,7 +551,7 @@ class HomeScreenTest {
         }
 
         composeRule.onNodeWithContentDescription("Open insights").assertDoesNotExist()
-        composeRule.onNodeWithText("Cashflow").assertIsDisplayed()
+        composeRule.onNodeWithText("Month snapshot").assertIsDisplayed()
         composeRule.onNodeWithText("Insights").performClick()
         assertEquals(1, insightsOpened)
     }
@@ -414,14 +609,14 @@ class HomeScreenTest {
         }
 
         composeRule.onNodeWithContentDescription(
-            "Logging streak: 2 days, open today. Open check-in passbook",
+            "Logging streak: 2 days, not checked in yet today. Open check-in passbook",
         ).assertIsDisplayed().performClick()
 
         composeRule.onNodeWithText("Check-in passbook").assertIsDisplayed()
         composeRule.onNodeWithText("2 days").assertIsDisplayed()
-        composeRule.onNodeWithText("4d").assertIsDisplayed()
+        composeRule.onNodeWithText("Best: 4d").assertIsDisplayed()
         composeRule.onNodeWithText("3 / 7").assertIsDisplayed()
-        composeRule.onNodeWithText("OPEN TODAY").assertIsDisplayed()
+        composeRule.onNodeWithText("Unstamped").assertIsDisplayed()
 
         // Toggle No-Gastos inside the open sheet and verify live stamp + counter update.
         composeRule.onNode(
@@ -431,6 +626,7 @@ class HomeScreenTest {
         composeRule.onNodeWithText("NO GASTOS").assertIsDisplayed()
         composeRule.onNodeWithText("3 days").assertIsDisplayed()
         composeRule.onNodeWithText("4 / 7").assertIsDisplayed()
+        composeRule.onNodeWithText("Recorded as a no-spend day.").assertIsDisplayed()
         composeRule.onNodeWithText("Undo no gastos check-in").assertIsDisplayed()
 
         composeRule.onNodeWithText("Log today's gastos").performClick()
@@ -474,7 +670,7 @@ class HomeScreenTest {
         }
 
         composeRule.onNodeWithContentDescription(
-            "Logging streak: 0 days, open today. Open check-in passbook",
+            "Logging streak: 0 days, not checked in yet today. Open check-in passbook",
         ).assertDoesNotExist()
     }
 
@@ -523,10 +719,11 @@ class HomeScreenTest {
         }
 
         val list = composeRule.onNode(hasScrollAction())
-        list.performScrollToNode(hasText("Spending · Dec"))
-        composeRule.onNodeWithText("Spending · Dec").assertIsDisplayed()
+        list.performScrollToNode(hasText("Month snapshot"))
+        composeRule.onNodeWithText("Month snapshot").assertIsDisplayed()
+        composeRule.onNodeWithText("Spending").assertIsDisplayed().performClick()
         composeRule.onNodeWithContentDescription(
-            "Spending pie chart. Total spent ₱2,000.00 across 2 slices.",
+            "Spending pie chart. Total expenses ₱2,000.00 across 2 slices.",
         ).assertIsDisplayed()
 
         composeRule.onNodeWithContentDescription("Food: ₱1,400.00, 70 percent").performClick()
@@ -596,7 +793,7 @@ class HomeScreenTest {
             suggestedTriggerMinuteOfDay = 12 * 60,
             matchedDaysCount = 4,
             confidenceScore = 0.8f,
-            reasonSummary = "Logged 4 days on weekdays around 12:00 PM · ₱80.00",
+            reasonSummary = "Logged 4 days on weekdays around 12:00 PM (₱80.00)",
         )
 
         val state = HomeUiState(
@@ -647,9 +844,9 @@ class HomeScreenTest {
         }
 
         val list = composeRule.onAllNodes(hasScrollAction()).onFirst()
-        list.performScrollToNode(hasText("Routines to confirm (2)"))
-        composeRule.onNodeWithText("Routines to confirm (2)").assertIsDisplayed()
-        composeRule.onNodeWithText("Skip old (1)").performClick()
+        list.performScrollToNode(hasText("Due routines (2)"))
+        composeRule.onNodeWithText("Due routines (2)").assertIsDisplayed()
+        composeRule.onNodeWithText("Skip missed (1)").performClick()
         assertEquals(1, skipOldClicked)
 
         composeRule.onNodeWithText("Confirm all (2)").performClick()
@@ -657,6 +854,7 @@ class HomeScreenTest {
 
         composeRule.onAllNodesWithText("Morning fare").onFirst().assertIsDisplayed()
         list.performScrollToNode(hasText("Set up routine"))
+        composeRule.onNodeWithText("Lunch").assertIsDisplayed()
         composeRule.onAllNodesWithText("Set up routine").onFirst().performClick()
         assertEquals("Lunch", setupSuggestionTitle)
     }

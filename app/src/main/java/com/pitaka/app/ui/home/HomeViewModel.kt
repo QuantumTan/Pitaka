@@ -153,10 +153,19 @@ class HomeViewModel(
             initialValue = todayEpochDay,
         )
 
-    val hasOverdueDues: StateFlow<Boolean> = uiState
+    val overdueDuesCount: StateFlow<Int> = uiState
         .map { state ->
-            state.upcomingItems.any { !it.isIncome && it.dueEpochDay < state.todayEpochDay }
+            state.upcomingItems.count { !it.isIncome && it.dueEpochDay < state.todayEpochDay }
         }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = 0,
+        )
+
+    val hasOverdueDues: StateFlow<Boolean> = overdueDuesCount
+        .map { it > 0 }
         .distinctUntilChanged()
         .stateIn(
             scope = viewModelScope,
@@ -208,7 +217,7 @@ class HomeViewModel(
             receiptSlip = PrintedReceiptSlip(
                 id = receiptIdSeq.getAndIncrement(),
                 title = title,
-                subtitle = "${item?.categoryName ?: "Routine"} · $walletName",
+                subtitle = "${item?.categoryName ?: "Routine"}, $walletName",
                 amountText = amountText,
                 isPositive = isIncome,
             ),

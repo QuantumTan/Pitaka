@@ -21,12 +21,12 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -36,16 +36,30 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Handshake
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,8 +76,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,11 +96,11 @@ import com.pitaka.app.domain.calculator.Money
 import com.pitaka.app.domain.model.PersonUtangGroup
 import com.pitaka.app.domain.model.PlannedFlowDirection
 import com.pitaka.app.domain.model.WalletWithBalance
+import com.pitaka.app.ui.components.BayadStamp
 import com.pitaka.app.ui.components.DebtPersonRow
 import com.pitaka.app.ui.components.EmptyState
 import com.pitaka.app.ui.components.LabelValueRow
 import com.pitaka.app.ui.components.PaidLabel
-import com.pitaka.app.ui.components.PitakaChip
 import com.pitaka.app.ui.components.PitakaDivider
 import com.pitaka.app.ui.components.PitakaListRow
 import com.pitaka.app.ui.components.PitakaLoadingState
@@ -95,7 +112,6 @@ import com.pitaka.app.ui.components.ScreenTitle
 import com.pitaka.app.ui.components.SectionHeader
 import com.pitaka.app.ui.components.ToneIcon
 import com.pitaka.app.ui.components.billIcon
-import com.pitaka.app.ui.components.passbookSpineCraft
 import com.pitaka.app.ui.components.pitakaScreenContentPadding
 import com.pitaka.app.ui.components.rememberReducedMotionEnabled
 import com.pitaka.app.ui.components.tactilePress
@@ -236,6 +252,7 @@ fun BillsUtangScreen(
     var showPaidBills by rememberSaveable { mutableStateOf(false) }
     var showSettledUtang by rememberSaveable { mutableStateOf(false) }
 
+    var showScheduleMenu by remember { mutableStateOf(false) }
     var showCreateBillSheet by rememberSaveable { mutableStateOf(false) }
     var showCreateIncomeSheet by rememberSaveable { mutableStateOf(false) }
     var editingBillOccurrenceId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -365,118 +382,208 @@ fun BillsUtangScreen(
 
         if (section == BillsUtangSection.TIMELINE) {
             item(key = "timeline_forecast_hero", contentType = "hero") {
-                val hero = extended.brandHero
-                val mintOnBlue = hero.positiveAccent
-                val amberOnBlue = hero.warningAccent
-                val subtleRule = hero.onSurface.copy(alpha = 0.16f)
                 val paydayDateLabel = remember(paydayForecast.nextPaydayEpochDay) {
                     LocalDate.ofEpochDay(paydayForecast.nextPaydayEpochDay).format(MonthDayFormatter)
                 }
+                val totalCommittedBeforePayday = (
+                    paydayForecast.billsDueBeforePaydayCentavos +
+                        paydayForecast.iOweDueBeforePaydayCentavos
+                    ).coerceAtLeast(0L)
+                val everydayPositive = paydayForecast.everydayBalanceCentavos.coerceAtLeast(0L)
+                val runwayDenominator = maxOf(everydayPositive, totalCommittedBeforePayday, 1L)
+                val committedFraction = (totalCommittedBeforePayday.toFloat() / runwayDenominator.toFloat()).coerceIn(0f, 1f)
+                val remainingBeforePayday = (everydayPositive - totalCommittedBeforePayday).coerceAtLeast(0L)
+                val remainingFraction = (remainingBeforePayday.toFloat() / runwayDenominator.toFloat()).coerceIn(0f, 1f)
+                val isShortfall = paydayForecast.projectedLeftBeforePaydayCentavos < 0L
+                val committedColor = if (isShortfall) extended.negative else extended.warning
+                val remainingColor = extended.positive
+                val trackColor = extended.control
+
                 Spacer(modifier = Modifier.height(14.dp))
                 Surface(
                     shape = MaterialTheme.shapes.large,
-                    color = hero.surface,
-                    border = BorderStroke(1.dp, hero.border),
+                    color = extended.fill,
+                    border = BorderStroke(1.dp, extended.divider),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth().passbookSpineCraft()) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 24.dp, end = 20.dp, top = 18.dp, bottom = 18.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                .padding(horizontal = 20.dp, vertical = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
                                 text = "Projected before $paydayDateLabel ${paydayForecast.nextPaydayTitle.lowercase(Locale.US)}",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = hero.onSurfaceMuted,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             RollingPesoText(
                                 text = Money.formatPhp(paydayForecast.projectedLeftBeforePaydayCentavos),
                                 style = PitakaAmountStyles.hero,
-                                color = if (paydayForecast.projectedLeftBeforePaydayCentavos < 0L) {
-                                    amberOnBlue
+                                color = if (isShortfall) {
+                                    extended.negative
                                 } else {
-                                    hero.onSurface
+                                    MaterialTheme.colorScheme.onSurface
                                 },
                                 reducedMotion = reducedMotion,
                                 modifier = Modifier.fillMaxWidth(),
                             )
+                            if (everydayPositive > 0L || totalCommittedBeforePayday > 0L) {
+                                val runwayDescription = buildString {
+                                    append("Cash runway: Everyday wallets ")
+                                    append(Money.formatPhp(paydayForecast.everydayBalanceCentavos))
+                                    if (totalCommittedBeforePayday > 0L) {
+                                        append(", upcoming dues ")
+                                        append(Money.formatPhp(totalCommittedBeforePayday))
+                                    }
+                                    append(", projected left ")
+                                    append(Money.formatPhp(paydayForecast.projectedLeftBeforePaydayCentavos))
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(MaterialTheme.shapes.extraSmall)
+                                        .semantics { contentDescription = runwayDescription }
+                                        .drawBehind {
+                                            val radius = CornerRadius(size.height / 2f, size.height / 2f)
+                                            drawRoundRect(color = trackColor, cornerRadius = radius)
+                                            val gapPx = if (committedFraction > 0f && remainingFraction > 0f) 2.dp.toPx() else 0f
+                                            val usableW = (size.width - gapPx).coerceAtLeast(1f)
+                                            val committedW = usableW * committedFraction
+                                            val remainingW = usableW * remainingFraction
+                                            if (committedW > 0.5f) {
+                                                drawRoundRect(
+                                                    color = committedColor,
+                                                    topLeft = Offset.Zero,
+                                                    size = Size(committedW, size.height),
+                                                    cornerRadius = radius,
+                                                )
+                                            }
+                                            if (remainingW > 0.5f) {
+                                                drawRoundRect(
+                                                    color = remainingColor,
+                                                    topLeft = Offset(committedW + gapPx, 0f),
+                                                    size = Size(remainingW, size.height),
+                                                    cornerRadius = radius,
+                                                )
+                                            }
+                                        },
+                                )
+                            }
                         }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(1.dp)
-                                .background(subtleRule),
-                        )
+                        PitakaDivider()
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(hero.footerSurface)
-                                .padding(start = 24.dp, end = 20.dp, top = 14.dp, bottom = 14.dp),
+                                .background(extended.control.copy(alpha = 0.45f))
+                                .padding(horizontal = 20.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             LabelValueRow(
                                 label = "Everyday wallets",
                                 value = Money.formatPhp(paydayForecast.everydayBalanceCentavos),
-                                labelColor = hero.onSurfaceMuted,
-                                valueColor = hero.onSurface,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                valueColor = MaterialTheme.colorScheme.onSurface,
                             )
                             if (paydayForecast.billsDueBeforePaydayCentavos > 0L) {
                                 LabelValueRow(
                                     label = "Bills due before $paydayDateLabel",
                                     value = Money.formatPhp(-paydayForecast.billsDueBeforePaydayCentavos),
-                                    labelColor = hero.onSurfaceMuted,
-                                    valueColor = hero.onSurface,
+                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    valueColor = MaterialTheme.colorScheme.onSurface,
                                 )
                             }
                             if (paydayForecast.iOweDueBeforePaydayCentavos > 0L) {
                                 LabelValueRow(
                                     label = "Utang due before $paydayDateLabel",
                                     value = Money.formatPhp(-paydayForecast.iOweDueBeforePaydayCentavos),
-                                    labelColor = hero.onSurfaceMuted,
-                                    valueColor = hero.onSurface,
+                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    valueColor = MaterialTheme.colorScheme.onSurface,
                                 )
                             }
                             if (paydayForecast.expectedIncomeOnPaydayCentavos > 0L) {
                                 LabelValueRow(
                                     label = "Expected on $paydayDateLabel",
                                     value = Money.formatPhp(paydayForecast.expectedIncomeOnPaydayCentavos, showSign = true),
-                                    labelColor = hero.onSurfaceMuted,
-                                    valueColor = mintOnBlue,
+                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    valueColor = extended.positive,
                                 )
                             }
                         }
                     }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    PitakaChip(
-                        label = "+ Bill",
-                        selected = false,
-                        onClick = { showCreateBillSheet = true },
-                        reducedMotion = reducedMotion,
-                    )
-                    if (incomeCategories.isNotEmpty()) {
-                        PitakaChip(
-                            label = "+ Planned income",
-                            selected = false,
-                            onClick = { showCreateIncomeSheet = true },
-                            reducedMotion = reducedMotion,
+                    Box {
+                        FilledTonalButton(
+                            onClick = { showScheduleMenu = true },
+                            shape = MaterialTheme.shapes.small,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Schedule",
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showScheduleMenu,
+                            onDismissRequest = { showScheduleMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Add bill") },
+                                onClick = {
+                                    showScheduleMenu = false
+                                    showCreateBillSheet = true
+                                },
+                            )
+                            if (incomeCategories.isNotEmpty()) {
+                                DropdownMenuItem(
+                                    text = { Text("Add planned income") },
+                                    onClick = {
+                                        showScheduleMenu = false
+                                        showCreateIncomeSheet = true
+                                    },
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Add utang") },
+                                onClick = {
+                                    showScheduleMenu = false
+                                    prefilledPersonName = ""
+                                    showAddUtangSheet = true
+                                },
+                            )
+                        }
+                    }
+                    if (timelineItems.isNotEmpty()) {
+                        Text(
+                            text = if (timelineItems.size == 1) "1 upcoming item" else "${timelineItems.size} upcoming items",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    PitakaChip(
-                        label = "+ Utang",
-                        selected = false,
-                        onClick = {
-                            prefilledPersonName = ""
-                            showAddUtangSheet = true
-                        },
-                        reducedMotion = reducedMotion,
-                    )
                 }
             }
 
@@ -486,6 +593,9 @@ fun BillsUtangScreen(
                     EmptyState(
                         title = "Timeline is clear",
                         body = "Add a recurring bill, planned payday income, or dated utang to preview what's coming.",
+                        icon = Icons.Rounded.CalendarToday,
+                        actionLabel = "Add bill",
+                        onAction = { showCreateBillSheet = true },
                     )
                 }
             } else {
@@ -529,6 +639,11 @@ fun BillsUtangScreen(
                     val paydayLabel = remember(paydayForecast.nextPaydayEpochDay) {
                         LocalDate.ofEpochDay(paydayForecast.nextPaydayEpochDay).format(MonthDayFormatter)
                     }
+                    val countdownText = when (daysLeft) {
+                        0L -> "Today ($paydayLabel)"
+                        1L -> "1 day to $paydayLabel"
+                        else -> "$daysLeft days to $paydayLabel"
+                    }
                     Spacer(modifier = Modifier.height(12.dp))
                     Surface(
                         shape = MaterialTheme.shapes.medium,
@@ -547,9 +662,11 @@ fun BillsUtangScreen(
                                     text = "Days until ${paydayForecast.nextPaydayTitle.lowercase(Locale.US)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = if (daysLeft == 0L) "Today" else "$daysLeft days · $paydayLabel",
+                                    text = countdownText,
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 )
@@ -577,11 +694,15 @@ fun BillsUtangScreen(
                                         text = "Days until ${paydayForecast.nextPaydayTitle.lowercase(Locale.US)}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = if (daysLeft == 0L) "Today" else "$daysLeft days · $paydayLabel",
+                                        text = countdownText,
                                         style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                                 if (paydayForecast.expectedIncomeOnPaydayCentavos > 0L) {
@@ -604,65 +725,70 @@ fun BillsUtangScreen(
                     EmptyState(
                         title = "No bills yet",
                         body = "Track recurring or one-time bills so due dates don't sneak up.",
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    PrimaryButton(
-                        text = "Add bill",
-                        onClick = { showCreateBillSheet = true },
+                        icon = billIcon(),
+                        actionLabel = "Add bill",
+                        onAction = { showCreateBillSheet = true },
                     )
                 }
             } else {
                 item(key = "bills_hero", contentType = "hero") {
-                    val hero = extended.vaultHero
-                    val coralOnVault = hero.negativeAccent
+                    val dashColor = extended.divider
                     Spacer(modifier = Modifier.height(14.dp))
                     Surface(
                         shape = MaterialTheme.shapes.large,
-                        color = hero.surface,
-                        border = BorderStroke(1.dp, hero.border),
+                        color = extended.fill,
+                        border = BorderStroke(1.dp, extended.divider),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = "Unpaid bills",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = hero.onSurfaceMuted,
-                            )
-                            RollingPesoText(
-                                text = Money.formatPhp(unpaidBillsTotal),
-                                style = PitakaAmountStyles.hero,
-                                color = hero.onSurface,
-                                reducedMotion = reducedMotion,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            if (overdueBillsTotal > 0L) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
                                 Text(
-                                    text = "Includes ${Money.formatPhp(overdueBillsTotal)} overdue",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = coralOnVault,
-                                    modifier = Modifier
-                                        .clip(MaterialTheme.shapes.extraSmall)
-                                        .background(hero.chipSurface)
-                                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                                    text = "Unpaid bills",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                RollingPesoText(
+                                    text = Money.formatPhp(unpaidBillsTotal),
+                                    style = PitakaAmountStyles.hero,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    reducedMotion = reducedMotion,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                if (overdueBillsTotal > 0L) {
+                                    Text(
+                                        text = "Includes ${Money.formatPhp(overdueBillsTotal)} overdue",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = extended.negative,
+                                        modifier = Modifier
+                                            .clip(MaterialTheme.shapes.extraSmall)
+                                            .background(extended.negativeContainer)
+                                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                            DashedPerforationRule(color = dashColor)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                            ) {
+                                PrimaryButton(
+                                    text = "Add bill",
+                                    onClick = { showCreateBillSheet = true },
                                 )
                             }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            PrimaryButton(
-                                text = "Add bill",
-                                onClick = { showCreateBillSheet = true },
-                            )
                         }
                     }
                 }
 
                 if (overdueBills.isNotEmpty()) {
                     item(key = "overdue_header", contentType = "section_header") {
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
                         SectionHeader(title = "Overdue (${overdueBills.size})")
                     }
                     itemsIndexed(
@@ -678,14 +804,14 @@ fun BillsUtangScreen(
                             onEdit = { editingBillOccurrenceId = item.occurrence.id },
                         )
                         if (index < overdueBills.lastIndex) {
-                            PitakaDivider(startIndent = 54.dp)
+                            Spacer(modifier = Modifier.height(10.dp))
                         }
                     }
                 }
 
                 if (upcomingBills.isNotEmpty()) {
                     item(key = "upcoming_header", contentType = "section_header") {
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
                         SectionHeader(title = "Upcoming (${upcomingBills.size})")
                     }
                     itemsIndexed(
@@ -701,14 +827,14 @@ fun BillsUtangScreen(
                             onEdit = { editingBillOccurrenceId = item.occurrence.id },
                         )
                         if (index < upcomingBills.lastIndex) {
-                            PitakaDivider(startIndent = 54.dp)
+                            Spacer(modifier = Modifier.height(10.dp))
                         }
                     }
                 }
 
                 if (paidBills.isNotEmpty()) {
                     item(key = "paid_toggle", contentType = "toggle") {
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
                         CollapsibleSectionBar(
                             title = "Paid (${paidBills.size})",
                             expanded = showPaidBills,
@@ -738,47 +864,60 @@ fun BillsUtangScreen(
                 val activeTotal = if (debtDirection == DebtDirection.I_OWE) iOweTotal else owedToMeTotal
                 val otherLabel = if (debtDirection == DebtDirection.I_OWE) "Owed to me" else "I owe"
                 val otherTotal = if (debtDirection == DebtDirection.I_OWE) owedToMeTotal else iOweTotal
-                val hero = extended.vaultHero
-                val mintOnVault = hero.positiveAccent
-                val subtleRule = hero.onSurface.copy(alpha = 0.14f)
+                val ruleColor = extended.divider.copy(alpha = 0.55f)
+                val marginRuleColor = extended.negative.copy(alpha = 0.24f)
 
                 Spacer(modifier = Modifier.height(14.dp))
                 Surface(
                     shape = MaterialTheme.shapes.large,
-                    color = hero.surface,
-                    border = BorderStroke(1.dp, hero.border),
+                    color = extended.resiboPaper,
+                    border = BorderStroke(1.dp, extended.resiboBorder),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        FlowRow(
-                            modifier = Modifier.selectableGroup(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(extended.control.copy(alpha = 0.5f))
+                                .selectableGroup(),
                         ) {
                             listOf(
                                 DebtDirection.I_OWE to "I owe",
                                 DebtDirection.OWED_TO_ME to "Owed to me",
                             ).forEach { (dirOption, label) ->
                                 val isSelected = debtDirection == dirOption
-                                val pillInteraction = remember { MutableInteractionSource() }
+                                val tabInteraction = remember { MutableInteractionSource() }
+                                val primaryColor = MaterialTheme.colorScheme.primary
                                 Box(
                                     modifier = Modifier
+                                        .weight(1f)
                                         .heightIn(min = 48.dp)
                                         .tactilePress(
-                                            interactionSource = pillInteraction,
-                                            pressedScale = 0.96f,
+                                            interactionSource = tabInteraction,
+                                            pressedScale = 0.98f,
                                             reducedMotion = reducedMotion,
                                         )
-                                        .clip(MaterialTheme.shapes.small)
-                                        .background(if (isSelected) hero.onSurface else hero.chipSurface)
+                                        .background(if (isSelected) extended.resiboPaper else extended.control.copy(alpha = 0.45f))
+                                        .drawBehind {
+                                            if (isSelected) {
+                                                drawLine(
+                                                    color = primaryColor,
+                                                    start = Offset(0f, 0f),
+                                                    end = Offset(size.width, 0f),
+                                                    strokeWidth = 3.dp.toPx(),
+                                                )
+                                            } else {
+                                                drawLine(
+                                                    color = extended.resiboBorder,
+                                                    start = Offset(0f, size.height),
+                                                    end = Offset(size.width, size.height),
+                                                    strokeWidth = 1.dp.toPx(),
+                                                )
+                                            }
+                                        }
                                         .selectable(
                                             selected = isSelected,
-                                            interactionSource = pillInteraction,
+                                            interactionSource = tabInteraction,
                                             indication = androidx.compose.material3.ripple(),
                                             role = Role.Tab,
                                             onClick = {
@@ -788,64 +927,91 @@ fun BillsUtangScreen(
                                                 }
                                             },
                                         )
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        .padding(horizontal = 12.dp, vertical = 12.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
                                         text = label,
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = if (isSelected) hero.surface else hero.onSurface,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
                                         maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
                         }
 
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = if (debtDirection == DebtDirection.I_OWE) "Total you owe" else "Total owed to you",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = hero.onSurfaceMuted,
-                            )
-                            RollingPesoText(
-                                text = Money.formatPhp(activeTotal),
-                                style = PitakaAmountStyles.hero,
-                                color = if (debtDirection == DebtDirection.OWED_TO_ME && activeTotal > 0L) {
-                                    mintOnVault
-                                } else {
-                                    hero.onSurface
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .drawBehind {
+                                    val marginX = 16.dp.toPx()
+                                    drawLine(
+                                        color = marginRuleColor,
+                                        start = Offset(marginX, 0f),
+                                        end = Offset(marginX, size.height),
+                                        strokeWidth = 1.dp.toPx(),
+                                    )
+                                    val step = 28.dp.toPx()
+                                    var y = step
+                                    while (y < size.height - 10.dp.toPx()) {
+                                        drawLine(
+                                            color = ruleColor,
+                                            start = Offset(0f, y),
+                                            end = Offset(size.width, y),
+                                            strokeWidth = 0.75.dp.toPx(),
+                                        )
+                                        y += step
+                                    }
+                                }
+                                .padding(start = 26.dp, end = 20.dp, top = 18.dp, bottom = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = if (debtDirection == DebtDirection.I_OWE) "Total you owe" else "Total owed to you",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                RollingPesoText(
+                                    text = Money.formatPhp(activeTotal),
+                                    style = PitakaAmountStyles.hero,
+                                    color = if (debtDirection == DebtDirection.OWED_TO_ME && activeTotal > 0L) {
+                                        extended.positive
+                                    } else {
+                                        extended.resiboInk
+                                    },
+                                    reducedMotion = reducedMotion,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+
+                            if (otherTotal > 0L) {
+                                PitakaDivider()
+                                LabelValueRow(
+                                    label = otherLabel,
+                                    value = Money.formatPhp(otherTotal),
+                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    valueColor = if (debtDirection == DebtDirection.I_OWE) {
+                                        extended.positive
+                                    } else {
+                                        extended.resiboInk
+                                    },
+                                )
+                            }
+
+                            PrimaryButton(
+                                text = "Add utang",
+                                onClick = {
+                                    prefilledPersonName = ""
+                                    showAddUtangSheet = true
                                 },
-                                reducedMotion = reducedMotion,
-                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
-
-                        if (otherTotal > 0L) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(1.dp)
-                                    .background(subtleRule),
-                            )
-                            LabelValueRow(
-                                label = otherLabel,
-                                value = Money.formatPhp(otherTotal),
-                                labelColor = hero.onSurfaceMuted,
-                                valueColor = if (debtDirection == DebtDirection.I_OWE) {
-                                    mintOnVault
-                                } else {
-                                    hero.onSurface
-                                },
-                            )
-                        }
-
-                        PrimaryButton(
-                            text = "Add utang",
-                            onClick = {
-                                prefilledPersonName = ""
-                                showAddUtangSheet = true
-                            },
-                        )
                     }
                 }
             }
@@ -859,6 +1025,12 @@ fun BillsUtangScreen(
                     EmptyState(
                         title = if (debtDirection == DebtDirection.I_OWE) "Nothing owed" else "Nothing to collect",
                         body = "Log personal utang or store tabs and track partial repayments.",
+                        icon = Icons.Rounded.Handshake,
+                        actionLabel = "Add utang",
+                        onAction = {
+                            prefilledPersonName = ""
+                            showAddUtangSheet = true
+                        },
                     )
                 }
             } else {
@@ -875,6 +1047,7 @@ fun BillsUtangScreen(
                         UtangGroupRow(
                             group = group,
                             todayEpochDay = todayEpochDay,
+                            animateSettledSlam = group.debts.any { it.debt.id in justSettledDebtIds },
                             onClick = {
                                 selectedPersonId = group.personId
                                 selectedPersonDirectionName = group.direction.name
@@ -899,6 +1072,7 @@ fun BillsUtangScreen(
                         UtangGroupRow(
                             group = group,
                             todayEpochDay = todayEpochDay,
+                            animateSettledSlam = group.debts.any { it.debt.id in justSettledDebtIds },
                             onClick = {
                                 selectedPersonId = group.personId
                                 selectedPersonDirectionName = group.direction.name
@@ -935,6 +1109,7 @@ fun BillsUtangScreen(
                             UtangGroupRow(
                                 group = group,
                                 todayEpochDay = todayEpochDay,
+                                animateSettledSlam = group.debts.any { it.debt.id in justSettledDebtIds },
                                 onClick = {
                                     selectedPersonId = group.personId
                                     selectedPersonDirectionName = group.direction.name
@@ -1060,7 +1235,10 @@ fun BillsUtangScreen(
                         isSkippingBill = true
                         scope.launch {
                             try {
-                                onSkipBill(item.occurrence.id)
+                                val res = onSkipBill(item.occurrence.id)
+                                if (res.isFailure) {
+                                    onNotify(res.exceptionOrNull()?.message ?: "Could not skip schedule.")
+                                }
                             } finally {
                                 isSkippingBill = false
                                 pendingSkipBillOccurrenceId = null
@@ -1147,6 +1325,29 @@ fun BillsUtangScreen(
     }
 }
 
+@Composable
+private fun DashedPerforationRule(
+    color: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier,
+) {
+    Spacer(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .drawBehind {
+                val dash = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))
+                drawLine(
+                    color = color,
+                    start = Offset(0f, size.height / 2f),
+                    end = Offset(size.width, size.height / 2f),
+                    strokeWidth = 1.dp.toPx(),
+                    pathEffect = dash,
+                    cap = StrokeCap.Round,
+                )
+            },
+    )
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TimelineRailRow(
@@ -1162,24 +1363,18 @@ private fun TimelineRailRow(
     val isIncome = item.rule.direction == PlannedFlowDirection.INCOME
     val diff = item.occurrence.dueEpochDay - todayEpochDay
     val isOverdue = !isIncome && diff < 0L
-    val isSoon = !isIncome && diff in 0L..2L
+    val isToday = !isIncome && diff == 0L
     val date = remember(item.occurrence.dueEpochDay) { LocalDate.ofEpochDay(item.occurrence.dueEpochDay) }
     val monthShort = remember(date) { date.format(MonthShortFormatter) }
     val dayNum = date.dayOfMonth.toString()
-    val badgeText = formatDueBadge(item.occurrence.dueEpochDay, todayEpochDay)
+    val urgencyText = when {
+        isOverdue -> formatDueBadge(item.occurrence.dueEpochDay, todayEpochDay)
+        isToday -> "Due today"
+        else -> null
+    }
+    val urgencyBg = if (isOverdue) extended.negativeContainer else extended.warningContainer
+    val urgencyFg = if (isOverdue) extended.negative else extended.warning
 
-    val pillBg = when {
-        isIncome -> extended.positiveContainer
-        isOverdue -> extended.negativeContainer
-        isSoon -> extended.warningContainer
-        else -> extended.control
-    }
-    val pillFg = when {
-        isIncome -> extended.positive
-        isOverdue -> extended.negative
-        isSoon -> extended.warning
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
     val amountText = if (isIncome) {
         Money.formatPhp(item.occurrence.expectedAmountCentavos, showSign = true)
     } else {
@@ -1239,10 +1434,11 @@ private fun TimelineRailRow(
             onClick = onEdit,
             shape = MaterialTheme.shapes.medium,
             color = extended.fill,
-            border = BorderStroke(1.dp, extended.divider),
+            border = BorderStroke(1.dp, if (isOverdue) extended.negative.copy(alpha = 0.45f) else extended.divider),
             modifier = Modifier
                 .weight(1f)
-                .padding(bottom = 6.dp),
+                .padding(bottom = 6.dp)
+                .semantics { onClick(label = "Edit ${item.rule.title}", action = null) },
         ) {
             Column(
                 modifier = Modifier
@@ -1264,21 +1460,24 @@ private fun TimelineRailRow(
                             style = PitakaAmountStyles.row,
                             color = amountColor,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = badgeText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = pillFg,
-                                modifier = Modifier
-                                    .clip(MaterialTheme.shapes.extraSmall)
-                                    .background(pillBg)
-                                    .padding(horizontal = 8.dp, vertical = 2.dp),
-                            )
+                            if (urgencyText != null) {
+                                Text(
+                                    text = urgencyText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = urgencyFg,
+                                    modifier = Modifier
+                                        .clip(MaterialTheme.shapes.extraSmall)
+                                        .background(urgencyBg)
+                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
                             Text(
                                 text = item.categoryName,
                                 style = MaterialTheme.typography.bodySmall,
@@ -1311,15 +1510,17 @@ private fun TimelineRailRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    text = badgeText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = pillFg,
-                                    modifier = Modifier
-                                        .clip(MaterialTheme.shapes.extraSmall)
-                                        .background(pillBg)
-                                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                                )
+                                if (urgencyText != null) {
+                                    Text(
+                                        text = urgencyText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = urgencyFg,
+                                        modifier = Modifier
+                                            .clip(MaterialTheme.shapes.extraSmall)
+                                            .background(urgencyBg)
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                }
                                 Text(
                                     text = item.categoryName,
                                     style = MaterialTheme.typography.bodySmall,
@@ -1334,6 +1535,7 @@ private fun TimelineRailRow(
                             style = PitakaAmountStyles.row,
                             color = amountColor,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -1372,26 +1574,20 @@ private fun TimelineUtangRailRow(
     val isOwedToMe = debt.debt.direction == DebtDirection.OWED_TO_ME
     val diff = dueDay - todayEpochDay
     val isOverdue = diff < 0L
-    val isSoon = diff in 0L..2L
+    val isToday = diff == 0L
     val date = remember(dueDay) { LocalDate.ofEpochDay(dueDay) }
     val monthShort = remember(date) { date.format(MonthShortFormatter) }
     val dayNum = date.dayOfMonth.toString()
-    val badgeText = formatDueBadge(dueDay, todayEpochDay)
+    val urgencyText = when {
+        isOverdue -> formatDueBadge(dueDay, todayEpochDay)
+        isToday -> "Due today"
+        else -> null
+    }
+    val urgencyBg = if (isOverdue) extended.negativeContainer else extended.warningContainer
+    val urgencyFg = if (isOverdue) extended.negative else extended.warning
     val directionLabel = if (isOwedToMe) "Owed to me" else "I owe"
-    val detailSubtitle = if (debt.debt.note.isNotBlank()) "$directionLabel · ${debt.debt.note}" else directionLabel
+    val detailSubtitle = if (debt.debt.note.isNotBlank()) "$directionLabel, ${debt.debt.note}" else directionLabel
 
-    val pillBg = when {
-        isOverdue -> extended.negativeContainer
-        isSoon -> extended.warningContainer
-        isOwedToMe -> extended.positiveContainer
-        else -> extended.control
-    }
-    val pillFg = when {
-        isOverdue -> extended.negative
-        isSoon -> extended.warning
-        isOwedToMe -> extended.positive
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
     val amountText = if (isOwedToMe) {
         Money.formatPhp(debt.remainingCentavos, showSign = true)
     } else {
@@ -1451,10 +1647,11 @@ private fun TimelineUtangRailRow(
             onClick = onInspectPerson,
             shape = MaterialTheme.shapes.medium,
             color = extended.fill,
-            border = BorderStroke(1.dp, extended.divider),
+            border = BorderStroke(1.dp, if (isOverdue) extended.negative.copy(alpha = 0.45f) else extended.divider),
             modifier = Modifier
                 .weight(1f)
-                .padding(bottom = 6.dp),
+                .padding(bottom = 6.dp)
+                .semantics { onClick(label = "View ${debt.personName} utang", action = null) },
         ) {
             Column(
                 modifier = Modifier
@@ -1476,21 +1673,24 @@ private fun TimelineUtangRailRow(
                             style = PitakaAmountStyles.row,
                             color = amountColor,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = badgeText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = pillFg,
-                                modifier = Modifier
-                                    .clip(MaterialTheme.shapes.extraSmall)
-                                    .background(pillBg)
-                                    .padding(horizontal = 8.dp, vertical = 2.dp),
-                            )
+                            if (urgencyText != null) {
+                                Text(
+                                    text = urgencyText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = urgencyFg,
+                                    modifier = Modifier
+                                        .clip(MaterialTheme.shapes.extraSmall)
+                                        .background(urgencyBg)
+                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
                             Text(
                                 text = detailSubtitle,
                                 style = MaterialTheme.typography.bodySmall,
@@ -1523,15 +1723,17 @@ private fun TimelineUtangRailRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    text = badgeText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = pillFg,
-                                    modifier = Modifier
-                                        .clip(MaterialTheme.shapes.extraSmall)
-                                        .background(pillBg)
-                                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                                )
+                                if (urgencyText != null) {
+                                    Text(
+                                        text = urgencyText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = urgencyFg,
+                                        modifier = Modifier
+                                            .clip(MaterialTheme.shapes.extraSmall)
+                                            .background(urgencyBg)
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                }
                                 Text(
                                     text = detailSubtitle,
                                     style = MaterialTheme.typography.bodySmall,
@@ -1546,6 +1748,7 @@ private fun TimelineUtangRailRow(
                             style = PitakaAmountStyles.row,
                             color = amountColor,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -1559,12 +1762,6 @@ private fun TimelineUtangRailRow(
                             text = if (isOwedToMe) "Collect" else "Pay",
                             color = MaterialTheme.colorScheme.primary,
                         )
-                    }
-                    TextButton(
-                        onClick = onInspectPerson,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Text("Details", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -1587,6 +1784,7 @@ private fun BillOccurrenceRow(
     val isOverdue = !isIncome && diff < 0L
     val isSoon = !isIncome && diff in 0L..2L
     val dueText = formatDueBadge(item.occurrence.dueEpochDay, todayEpochDay)
+    val amountFormatted = Money.formatPhp(item.occurrence.expectedAmountCentavos)
 
     val tone = when {
         isIncome -> CategoryTone(extended.positive, extended.positiveContainer)
@@ -1601,72 +1799,102 @@ private fun BillOccurrenceRow(
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = extended.fill,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isOverdue) extended.negative.copy(alpha = 0.45f) else extended.divider,
+        ),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        PitakaListRow(
-            title = item.rule.title,
-            subtitle = "$dueText · ${item.rule.recurrence.shortLabel()} · ${item.categoryName}",
-            subtitleColor = subtitleColor,
-            onClick = onEdit,
-            onClickLabel = "Edit ${item.rule.title}",
-            contentPadding = PaddingValues(vertical = 6.dp),
-            leading = { ToneIcon(icon = billIcon(), tone = tone) },
-            trailing = {
-                Text(
-                    text = if (isIncome) {
-                        Money.formatPhp(item.occurrence.expectedAmountCentavos, showSign = true)
-                    } else {
-                        Money.formatPhp(item.occurrence.expectedAmountCentavos)
-                    },
-                    style = PitakaAmountStyles.row,
-                    color = when {
-                        isIncome -> extended.positive
-                        isOverdue -> extended.negative
-                        else -> MaterialTheme.colorScheme.onSurface
-                    },
-                    maxLines = 1,
-                )
-            },
-        )
+        Column(modifier = Modifier.fillMaxWidth()) {
+            PitakaListRow(
+                title = item.rule.title,
+                subtitle = "$dueText, ${item.rule.recurrence.shortLabel().lowercase(Locale.US)} (${item.categoryName})",
+                subtitleColor = subtitleColor,
+                onClick = onEdit,
+                onClickLabel = "Edit ${item.rule.title}",
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                leading = { ToneIcon(icon = billIcon(), tone = tone) },
+                trailing = {
+                    Text(
+                        text = if (isIncome) {
+                            Money.formatPhp(item.occurrence.expectedAmountCentavos, showSign = true)
+                        } else {
+                            amountFormatted
+                        },
+                        style = PitakaAmountStyles.row,
+                        color = when {
+                            isIncome -> extended.positive
+                            isOverdue -> extended.negative
+                            else -> MaterialTheme.colorScheme.onSurface
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+            )
 
-        FlowRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 42.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            TextButton(
-                onClick = onPay,
-                modifier = Modifier.heightIn(min = 48.dp),
+            DashedPerforationRule(
+                color = extended.divider,
+                modifier = Modifier.padding(horizontal = 14.dp),
+            )
+
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(if (isIncome) "Receive" else "Pay", color = MaterialTheme.colorScheme.primary)
-            }
-            TextButton(
-                onClick = onSkip,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Text("Skip", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FilledTonalButton(
+                    onClick = onPay,
+                    shape = MaterialTheme.shapes.small,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = if (isIncome) extended.positiveContainer else MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = if (isIncome) extended.positive else MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        text = if (isIncome) "Receive $amountFormatted" else "Pay $amountFormatted",
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                TextButton(
+                    onClick = onSkip,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Skip", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun PaidBillRow(
+internal fun PaidBillRow(
     item: BillOccurrenceItem,
     onClick: () -> Unit,
 ) {
     val extended = PitakaThemeDefaults.colors
     val isIncome = item.rule.direction == PlannedFlowDirection.INCOME
     val paidAmount = item.occurrence.paidAmountCentavos ?: item.occurrence.expectedAmountCentavos
-    val paidDateLabel = item.occurrence.paidAtMillis?.let { formatShortDate(it) } ?: if (isIncome) "Received" else "Paid"
+    val paidDateLabel = item.occurrence.paidAtMillis?.let { formatShortDate(it) }
+    val statusLine = if (isIncome) {
+        if (paidDateLabel != null) "Received $paidDateLabel, ${item.categoryName}" else "Received, ${item.categoryName}"
+    } else {
+        if (paidDateLabel != null) "Paid $paidDateLabel, ${item.categoryName}" else "Paid, ${item.categoryName}"
+    }
 
     PitakaListRow(
         title = item.rule.title,
-        subtitle = "${if (isIncome) "Received" else "Paid"} $paidDateLabel · ${item.categoryName}",
+        subtitle = statusLine,
         onClick = onClick,
         onClickLabel = "Edit ${item.rule.title}",
         leading = {
@@ -1682,8 +1910,26 @@ private fun PaidBillRow(
                     style = PitakaAmountStyles.row,
                     color = if (isIncome) extended.positive else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                PaidLabel()
+                if (isIncome) {
+                    Surface(
+                        shape = MaterialTheme.shapes.extraSmall,
+                        color = extended.positiveContainer,
+                        border = BorderStroke(1.dp, extended.positive.copy(alpha = 0.35f)),
+                        modifier = Modifier.clearAndSetSemantics { contentDescription = "Received" },
+                    ) {
+                        Text(
+                            text = "Received",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extended.positive,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                } else {
+                    PaidLabel()
+                }
             }
         },
     )
@@ -1693,6 +1939,7 @@ private fun PaidBillRow(
 private fun UtangGroupRow(
     group: PersonUtangGroup,
     todayEpochDay: Long,
+    animateSettledSlam: Boolean,
     onClick: () -> Unit,
 ) {
     val extended = PitakaThemeDefaults.colors
@@ -1704,9 +1951,9 @@ private fun UtangGroupRow(
         group.allSettled -> "Paid ${Money.formatPhp(group.totalPrincipalCentavos)}"
         earliestDue != null -> {
             val due = formatDueBadge(earliestDue, todayEpochDay)
-            if (openCount > 1) "$due · $openCount items" else due
+            if (openCount > 1) "$due ($openCount items)" else due
         }
-        else -> if (openCount > 1) "No due date · $openCount items" else "No due date"
+        else -> if (openCount > 1) "No due date ($openCount items)" else "No due date"
     }
     val subtitleColor = when {
         group.allSettled -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -1715,14 +1962,48 @@ private fun UtangGroupRow(
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    DebtPersonRow(
-        leftTitle = group.personName,
-        leftSubtitle = subtitle,
-        rightAmount = Money.formatPhp(group.totalRemainingCentavos),
-        isSettled = group.allSettled,
-        subtitleColor = subtitleColor,
-        onClick = onClick,
-    )
+    if (group.allSettled && animateSettledSlam) {
+        val initial = group.personName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+        val personTone = extended.categoryToneFor(group.personName)
+        PitakaListRow(
+            title = group.personName,
+            subtitle = subtitle,
+            subtitleColor = subtitleColor,
+            onClick = onClick,
+            onClickLabel = "Open ${group.personName} utang",
+            leading = {
+                Surface(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clearAndSetSemantics {},
+                    shape = CircleShape,
+                    color = personTone.container,
+                    border = BorderStroke(1.dp, personTone.content.copy(alpha = 0.24f)),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = initial,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = personTone.content,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            },
+            trailing = {
+                BayadStamp(compact = true, animateSlam = true)
+            },
+        )
+    } else {
+        DebtPersonRow(
+            leftTitle = group.personName,
+            leftSubtitle = subtitle,
+            rightAmount = Money.formatPhp(group.totalRemainingCentavos),
+            isSettled = group.allSettled,
+            subtitleColor = subtitleColor,
+            onClick = onClick,
+        )
+    }
 }
 
 @Composable
@@ -1741,7 +2022,11 @@ private fun CollapsibleSectionBar(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clickable(role = Role.Button, onClick = onToggle)
+            .clickable(
+                role = Role.Button,
+                onClickLabel = if (expanded) "Collapse $title" else "Expand $title",
+                onClick = onToggle,
+            )
             .semantics(mergeDescendants = true) {
                 heading()
                 stateDescription = if (expanded) "Expanded" else "Collapsed"
@@ -1778,10 +2063,13 @@ internal fun BillRecurrence.shortLabel(): String = when (this) {
 internal fun formatDueBadge(dueEpochDay: Long, todayEpochDay: Long): String {
     val diff = dueEpochDay - todayEpochDay
     return when {
-        diff < 0L -> "Overdue ${-diff}d"
+        diff < 0L -> {
+            val days = -diff
+            if (days == 1L) "1 day overdue" else "$days days overdue"
+        }
         diff == 0L -> "Due today"
         diff == 1L -> "Due tomorrow"
-        diff <= 7L -> "Due in ${diff}d"
+        diff <= 7L -> "Due in $diff days"
         else -> {
             val date = LocalDate.ofEpochDay(dueEpochDay)
             "Due ${date.format(MonthDayFormatter)}"

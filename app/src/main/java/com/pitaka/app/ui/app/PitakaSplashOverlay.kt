@@ -4,19 +4,16 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -31,7 +28,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
@@ -43,17 +39,16 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.text
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.pitaka.app.R
@@ -74,14 +69,6 @@ import kotlin.math.hypot
 
 private val OvershootOutEasing = CubicBezierEasing(0.18f, 1.25f, 0.32f, 1f)
 
-/**
- * Cold-launch choreography continuing from ic_splash_icon.xml:
- * 1. A spinning Peso coin drops into the bifold wallet slot; the wallet catches it with
- *    squash-and-stretch recoil while banknotes peek out and the upper flap unfolds.
- * 2. The clasp snaps shut with a single clean shockwave ring and diagonal sheen.
- * 3. Each character of "Pitaka" rises in a staggered kinetic wave above an expanding accent rule.
- * 4. A radial iris portal opens from the wallet center to reveal the live app underneath.
- */
 @Composable
 fun PitakaSplashOverlay(
     onFinished: () -> Unit,
@@ -105,104 +92,75 @@ fun PitakaSplashOverlay(
     val tileOffsetDp = remember { Animatable(0f) }
     val billPeek = remember { Animatable(0f) }
     val flapProgress = remember { Animatable(0f) }
-
     val dotScale = remember { Animatable(0f) }
-    val ripplePrimary = remember { Animatable(0f) }
-    val sheenProgress = remember { Animatable(0f) }
-
-    val wordmarkWave = remember { Animatable(0f) }
-    val accentRule = remember { Animatable(0f) }
-    val taglineProgress = remember { Animatable(0f) }
+    val wordmarkProgress = remember { Animatable(0f) }
 
     val contentExitAlpha = remember { Animatable(1f) }
     val contentExitScale = remember { Animatable(1f) }
     val irisProgress = remember { Animatable(0f) }
     var skipped by remember { mutableStateOf(false) }
+    var overlayOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+    var logoCenterInRoot by remember { mutableStateOf<Offset?>(null) }
     val reusableCoinPath = remember { Path() }
+    val skipInteractionSource = remember { MutableInteractionSource() }
 
     LaunchedEffect(Unit) {
         coroutineScope {
-            // Peso coin drops into wallet slot.
             launch {
-                coinDrop.animateTo(1f, tween(durationMillis = 200, easing = FastOutLinearInEasing))
+                coinDrop.animateTo(1f, tween(durationMillis = 150, easing = FastOutLinearInEasing))
             }
             launch {
-                coinSpin.animateTo(1.5f, tween(durationMillis = 200, easing = LinearEasing))
+                coinSpin.animateTo(1.25f, tween(durationMillis = 150, easing = LinearEasing))
             }
-
-            // Wallet catches coin with squash-and-stretch and banknote peek.
             launch {
-                delay(170L)
+                delay(120L)
                 coroutineScope {
                     launch {
-                        tileScaleX.animateTo(1.12f, tween(70, easing = PitakaMotion.EaseOutExpo))
-                        tileScaleX.animateTo(1f, spring(dampingRatio = 0.48f, stiffness = Spring.StiffnessMedium))
+                        tileScaleX.animateTo(1.10f, tween(50, easing = PitakaMotion.EaseOutExpo))
+                        tileScaleX.animateTo(1f, spring(dampingRatio = 0.65f, stiffness = 700f))
                     }
                     launch {
-                        tileScaleY.animateTo(0.88f, tween(70, easing = PitakaMotion.EaseOutExpo))
-                        tileScaleY.animateTo(1f, spring(dampingRatio = 0.48f, stiffness = Spring.StiffnessMedium))
+                        tileScaleY.animateTo(0.90f, tween(50, easing = PitakaMotion.EaseOutExpo))
+                        tileScaleY.animateTo(1f, spring(dampingRatio = 0.65f, stiffness = 700f))
                     }
                     launch {
-                        tileTiltDeg.animateTo(-3.8f, tween(75, easing = PitakaMotion.EaseOutExpo))
-                        tileTiltDeg.animateTo(0f, spring(dampingRatio = 0.54f, stiffness = Spring.StiffnessMedium))
+                        tileTiltDeg.animateTo(-3.2f, tween(50, easing = PitakaMotion.EaseOutExpo))
+                        tileTiltDeg.animateTo(0f, spring(dampingRatio = 0.68f, stiffness = 700f))
                     }
                     launch {
-                        tileOffsetDp.animateTo(6f, tween(70, easing = PitakaMotion.EaseOutExpo))
-                        tileOffsetDp.animateTo(-12f, spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMediumLow))
+                        tileOffsetDp.animateTo(4f, tween(50, easing = PitakaMotion.EaseOutExpo))
+                        tileOffsetDp.animateTo(0f, spring(dampingRatio = 0.75f, stiffness = 650f))
                     }
                     launch {
-                        billPeek.animateTo(1f, tween(135, easing = OvershootOutEasing))
-                        billPeek.animateTo(0f, tween(160, easing = PitakaMotion.EaseOutExpo))
+                        billPeek.animateTo(1f, tween(105, easing = OvershootOutEasing))
+                        billPeek.animateTo(0f, tween(115, easing = PitakaMotion.EaseOutExpo))
                     }
                     launch {
-                        delay(40L)
-                        flapProgress.animateTo(1f, spring(dampingRatio = 0.64f, stiffness = Spring.StiffnessMedium))
+                        delay(25L)
+                        flapProgress.animateTo(1f, tween(140, easing = PitakaMotion.EaseOutExpo))
                     }
                 }
             }
-
-            // Magnetic clasp snap + single crisp ripple + sheen sweep.
             launch {
-                delay(280L)
-                dotScale.animateTo(1f, spring(dampingRatio = 0.44f, stiffness = 440f))
+                delay(190L)
+                dotScale.animateTo(1f, spring(dampingRatio = 0.58f, stiffness = 750f))
             }
             launch {
-                delay(285L)
-                ripplePrimary.animateTo(1f, tween(420, easing = PitakaMotion.EaseOutExpo))
-            }
-            launch {
-                delay(320L)
-                sheenProgress.animateTo(1f, tween(340, easing = PitakaMotion.EaseOutExpo))
-            }
-
-            // Staggered kinetic wordmark wave + accent rule + tagline.
-            launch {
-                delay(380L)
-                wordmarkWave.animateTo(1f, tween(360, easing = LinearEasing))
-            }
-            launch {
-                delay(540L)
-                accentRule.animateTo(1f, tween(240, easing = PitakaMotion.EaseOutExpo))
-            }
-            launch {
-                delay(590L)
-                taglineProgress.animateTo(1f, tween(240, easing = PitakaMotion.EaseOutExpo))
+                delay(145L)
+                wordmarkProgress.animateTo(1f, tween(175, easing = PitakaMotion.EaseOutExpo))
             }
         }
 
-        delay(150L)
-
-        // Radial iris portal unveils the live app underneath.
         coroutineScope {
             launch {
-                contentExitAlpha.animateTo(0f, tween(durationMillis = 180, easing = PitakaMotion.EaseOutExpo))
+                contentExitAlpha.animateTo(0f, tween(durationMillis = 120, easing = PitakaMotion.EaseOutExpo))
             }
             launch {
-                contentExitScale.animateTo(1.06f, tween(durationMillis = 200, easing = PitakaMotion.EaseOutExpo))
+                contentExitScale.animateTo(1.04f, tween(durationMillis = 130, easing = PitakaMotion.EaseOutExpo))
             }
             launch {
-                delay(35L)
-                irisProgress.animateTo(1f, tween(durationMillis = 320, easing = PitakaMotion.EaseOutExpo))
+                delay(20L)
+                irisProgress.animateTo(1f, tween(durationMillis = 190, easing = PitakaMotion.EaseOutExpo))
             }
         }
 
@@ -214,24 +172,29 @@ fun PitakaSplashOverlay(
 
     val density = LocalDensity.current
     val appName = stringResource(R.string.app_name)
-    val tagline = stringResource(R.string.splash_tagline)
     val colorScheme = MaterialTheme.colorScheme
     val extended = PitakaThemeDefaults.colors
 
     Box(
         modifier = modifier
             .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                overlayOriginInRoot = coords.positionInRoot()
+            }
             .testTag("pitaka_splash_overlay")
             .semantics {
                 isTraversalGroup = true
                 contentDescription = "$appName launch screen"
             }
-            .pointerInput(Unit) {
-                detectTapGestures {
-                    if (!skipped) {
-                        skipped = true
-                        currentOnFinished()
-                    }
+            .clickable(
+                interactionSource = skipInteractionSource,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = "Skip launch screen",
+            ) {
+                if (!skipped) {
+                    skipped = true
+                    currentOnFinished()
                 }
             },
         contentAlignment = Alignment.Center,
@@ -240,7 +203,7 @@ fun PitakaSplashOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    // Only allocate an offscreen compositing buffer when the BlendMode.Clear iris portal is active.
+                    // Allocate an offscreen compositing buffer only while the BlendMode.Clear iris portal is active.
                     compositingStrategy = if (irisProgress.value > 0.001f) {
                         CompositingStrategy.Offscreen
                     } else {
@@ -248,24 +211,14 @@ fun PitakaSplashOverlay(
                     }
                 },
         ) {
-            val walletCenterY = center.y - 30.dp.toPx() + tileOffsetDp.value.dp.toPx()
-            val walletCenter = Offset(center.x, walletCenterY)
+            val measuredCenter = logoCenterInRoot?.let { it - overlayOriginInRoot }
+            val walletCenter = measuredCenter ?: center
 
             drawRect(color = colorScheme.background)
 
-            drawRippleRing(
-                progress = ripplePrimary.value,
-                center = walletCenter,
-                startRadius = 38.dp.toPx(),
-                endRadius = 136.dp.toPx(),
-                maxStroke = 2.4.dp.toPx(),
-                color = colorScheme.primary,
-                peakAlpha = if (extended.isDark) 0.42f else 0.30f,
-            )
-
             val iris = irisProgress.value
             if (iris > 0.001f) {
-                val maxRadius = hypot(size.width.toDouble(), size.height.toDouble()).toFloat() * 0.65f
+                val maxRadius = hypot(size.width.toDouble(), size.height.toDouble()).toFloat() * 0.72f
                 val portalRadius = iris * maxRadius
                 drawCircle(
                     color = Color.Transparent,
@@ -273,13 +226,13 @@ fun PitakaSplashOverlay(
                     center = walletCenter,
                     blendMode = BlendMode.Clear,
                 )
-                val ringAlpha = (1f - iris).coerceIn(0f, 1f) * 0.48f
+                val ringAlpha = (1f - iris).coerceIn(0f, 1f) * 0.44f
                 if (ringAlpha > 0.01f) {
                     drawCircle(
                         color = colorScheme.primary.copy(alpha = ringAlpha),
                         radius = portalRadius,
                         center = walletCenter,
-                        style = Stroke(width = (3.5.dp.toPx() * (1f - iris * 0.7f)).coerceAtLeast(1f)),
+                        style = Stroke(width = (3.dp.toPx() * (1f - iris * 0.7f)).coerceAtLeast(1f)),
                     )
                 }
             }
@@ -336,101 +289,36 @@ fun PitakaSplashOverlay(
                     flapProgressProvider = { flapProgress.value },
                     dotScaleProvider = { dotScale.value },
                     billPeekProgressProvider = { billPeek.value },
-                    billAccentPrimary = extended.positive,
-                    billAccentSecondary = extended.warning,
-                    sheenProgressProvider = { sheenProgress.value },
-                    modifier = Modifier.graphicsLayer {
-                        scaleX = tileScaleX.value
-                        scaleY = tileScaleY.value
-                        rotationZ = tileTiltDeg.value
-                        translationY = with(density) { tileOffsetDp.value.dp.toPx() }
-                    },
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .testTag("pitaka_splash_wordmark")
-                    .clearAndSetSemantics { text = AnnotatedString(appName) },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val charCount = appName.length.coerceAtLeast(1)
-                val stagger = 0.085f
-                val charSpan = (1f - stagger * (charCount - 1)).coerceAtLeast(0.35f)
-                val risePx = with(density) { 18.dp.toPx() }
-
-                appName.forEachIndexed { index, ch ->
-                    Text(
-                        text = ch.toString(),
-                        style = PitakaAmountStyles.brandWordmark,
-                        color = colorScheme.onBackground,
-                        modifier = Modifier.graphicsLayer {
-                            val rawT = ((wordmarkWave.value - index * stagger) / charSpan).coerceIn(0f, 1f)
-                            val eased = OvershootOutEasing.transform(rawT)
-                            alpha = rawT.coerceIn(0f, 1f)
-                            translationY = (1f - eased) * risePx
-                            rotationZ = (1f - eased) * 6f
-                            val s = 0.86f + 0.14f * eased
-                            scaleX = s
-                            scaleY = s
+                    billAccentPrimary = extended.brandHero.positiveAccent,
+                    billAccentSecondary = extended.brandHero.warningAccent,
+                    sheenProgressProvider = { 0f },
+                    modifier = Modifier
+                        .onGloballyPositioned { coords ->
+                            logoCenterInRoot = coords.boundsInRoot().center
+                        }
+                        .graphicsLayer {
+                            scaleX = tileScaleX.value
+                            scaleY = tileScaleY.value
+                            rotationZ = tileTiltDeg.value
+                            translationY = with(density) { tileOffsetDp.value.dp.toPx() }
                         },
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Canvas(
-                modifier = Modifier
-                    .size(width = 40.dp, height = 3.dp)
-                    .graphicsLayer {
-                        val t = accentRule.value
-                        scaleX = t
-                        alpha = t
-                    },
-            ) {
-                drawRoundRect(
-                    color = colorScheme.primary,
-                    cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
                 )
             }
-
-            Spacer(modifier = Modifier.height(10.dp))
 
             Text(
-                text = tagline,
-                style = MaterialTheme.typography.bodySmall,
-                color = colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.graphicsLayer {
-                    val t = taglineProgress.value
-                    alpha = t
-                    translationY = with(density) { ((1f - t) * 8f).dp.toPx() }
-                },
+                text = appName,
+                style = PitakaAmountStyles.brandWordmark,
+                color = colorScheme.onBackground,
+                modifier = Modifier
+                    .testTag("pitaka_splash_wordmark")
+                    .graphicsLayer {
+                        val t = wordmarkProgress.value
+                        alpha = t
+                        translationY = with(density) { ((1f - t) * 10f).dp.toPx() }
+                    },
             )
         }
     }
-}
-
-private fun DrawScope.drawRippleRing(
-    progress: Float,
-    center: Offset,
-    startRadius: Float,
-    endRadius: Float,
-    maxStroke: Float,
-    color: Color,
-    peakAlpha: Float,
-) {
-    if (progress !in 0.005f..0.995f) return
-    val radius = startRadius + (endRadius - startRadius) * progress
-    val alpha = (1f - progress) * (1f - progress) * peakAlpha
-    val stroke = (maxStroke * (1f - progress * 0.72f)).coerceAtLeast(1f)
-    drawCircle(
-        color = color.copy(alpha = alpha),
-        radius = radius,
-        center = center,
-        style = Stroke(width = stroke),
-    )
 }
 
 private fun DrawScope.drawPesoCoin(

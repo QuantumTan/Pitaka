@@ -1,12 +1,12 @@
 package com.pitaka.app.ui.app
 
+import android.app.Activity
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColor
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -16,11 +16,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,6 +38,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -46,6 +50,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -53,11 +58,11 @@ import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Savings
-import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.filled.WatchLater
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Savings
+import androidx.compose.material.icons.outlined.WatchLater
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -86,17 +91,25 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -107,6 +120,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -124,6 +138,8 @@ import com.pitaka.app.domain.model.ReminderKind
 import com.pitaka.app.domain.model.RoutineDraft
 import com.pitaka.app.domain.model.RoutineSuggestion
 import com.pitaka.app.domain.usecase.UndoAction
+import com.pitaka.app.ui.auth.AuthScreen
+import com.pitaka.app.ui.auth.AuthViewModel
 import com.pitaka.app.ui.components.AdaptiveMaxContentWidth
 import com.pitaka.app.ui.components.PitakaDivider
 import com.pitaka.app.ui.components.PitakaMotion
@@ -161,7 +177,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.time.YearMonth
 import kotlin.math.roundToInt
 
@@ -174,8 +189,8 @@ enum class PitakaTab(
     val filledIcon: ImageVector,
 ) {
     HOME("Home", "Home", Icons.Outlined.Home, Icons.Filled.Home),
-    HISTORY("History", "History", Icons.Outlined.History, Icons.Rounded.History),
-    BILLS_UTANG("Bills & Utang", "Dues", Icons.AutoMirrored.Outlined.ReceiptLong, Icons.AutoMirrored.Filled.ReceiptLong),
+    HISTORY("History", "History", Icons.Outlined.WatchLater, Icons.Filled.WatchLater),
+    BILLS_UTANG("Bills & Utang", "Bills", Icons.AutoMirrored.Outlined.ReceiptLong, Icons.AutoMirrored.Filled.ReceiptLong),
     SAVINGS("Savings", "Savings", Icons.Outlined.Savings, Icons.Filled.Savings),
 }
 
@@ -183,9 +198,15 @@ private enum class RootDestination {
     MAIN,
     WALLETS,
     SETTINGS,
+    AUTH,
     INSIGHTS,
     ROUTINES,
 }
+
+private data class RootNavState(
+    val destination: RootDestination,
+    val depth: Int,
+)
 
 @Composable
 fun PitakaApp(
@@ -201,6 +222,7 @@ fun PitakaApp(
     val snackbarHostState = remember { SnackbarHostState() }
     val reducedMotion = rememberReducedMotionEnabled()
     val context = LocalContext.current
+    val accessibilityManager = LocalAccessibilityManager.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val saveableStateHolder = rememberSaveableStateHolder()
@@ -222,6 +244,7 @@ fun PitakaApp(
     }
 
     val updateState by appViewModel.updateState.collectAsStateWithLifecycle()
+    val pendingInstallConfirmIntent by appViewModel.pendingInstallConfirmIntent.collectAsStateWithLifecycle()
     var lastAutoLaunchedApkPath by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(appViewModel) {
@@ -235,14 +258,7 @@ fun PitakaApp(
             is AppUpdateState.ReadyToInstall -> {
                 if (lastAutoLaunchedApkPath != current.apkFilePath) {
                     lastAutoLaunchedApkPath = current.apkFilePath
-                    appViewModel.suppressNextAutoLock()
-                    val launched = container.apkInstaller.launchInstall(File(current.apkFilePath))
-                    if (launched.isFailure) {
-                        appViewModel.clearAutoLockSuppression()
-                        appViewModel.postMessage(
-                            launched.exceptionOrNull()?.message ?: "Could not open Android installer",
-                        )
-                    }
+                    appViewModel.installReadyUpdate(container.apkInstaller)
                 }
             }
             is AppUpdateState.Downloading,
@@ -250,6 +266,23 @@ fun PitakaApp(
                 lastAutoLaunchedApkPath = null
             }
             else -> Unit
+        }
+    }
+
+    LaunchedEffect(pendingInstallConfirmIntent) {
+        val confirmIntent = pendingInstallConfirmIntent ?: return@LaunchedEffect
+        appViewModel.consumePendingInstallConfirmIntent()
+        appViewModel.suppressNextAutoLock()
+        val launchIntent = Intent(confirmIntent).apply {
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        runCatching {
+            context.startActivity(launchIntent)
+        }.onFailure { error ->
+            appViewModel.clearAutoLockSuppression()
+            appViewModel.reportInstallLaunchFailure(error)
         }
     }
 
@@ -291,6 +324,7 @@ fun PitakaApp(
 
     var activeReceiptSlip by remember { mutableStateOf<PrintedReceiptSlip?>(null) }
     var activeReceiptUndo by remember { mutableStateOf<UndoAction?>(null) }
+    var isDraggingReceiptSlip by remember(activeReceiptSlip?.id) { mutableStateOf(false) }
     var mainBottomBarHeight by remember { mutableStateOf<Dp?>(null) }
 
     fun pushDestination(destination: RootDestination) {
@@ -340,11 +374,18 @@ fun PitakaApp(
         onNavTargetConsumed()
     }
 
-    LaunchedEffect(activeReceiptSlip?.id, activeReceiptUndo != null) {
+    LaunchedEffect(activeReceiptSlip?.id, activeReceiptUndo != null, isDraggingReceiptSlip) {
         val currentId = activeReceiptSlip?.id ?: return@LaunchedEffect
-        val dwellMs = if (activeReceiptUndo != null) 4_500L else 3_600L
+        if (isDraggingReceiptSlip) return@LaunchedEffect
+        val baseDwellMs = if (activeReceiptUndo != null) 4_500L else 3_600L
+        val dwellMs = accessibilityManager?.calculateRecommendedTimeoutMillis(
+            originalTimeoutMillis = baseDwellMs,
+            containsIcons = true,
+            containsText = true,
+            containsControls = activeReceiptUndo != null,
+        ) ?: baseDwellMs
         delay(dwellMs)
-        if (activeReceiptSlip?.id == currentId) {
+        if (activeReceiptSlip?.id == currentId && !isDraggingReceiptSlip) {
             activeReceiptSlip = null
             activeReceiptUndo = null
         }
@@ -386,6 +427,10 @@ fun PitakaApp(
     val rootDestination = pushedStackNames.lastOrNull()
         ?.let { name -> runCatching { RootDestination.valueOf(name) }.getOrNull() }
         ?: RootDestination.MAIN
+    val rootNavState = RootNavState(
+        destination = rootDestination,
+        depth = pushedStackNames.size,
+    )
 
     BackHandler(enabled = pushedStackNames.isNotEmpty() || selectedTab != PitakaTab.HOME) {
         popDestination()
@@ -400,30 +445,31 @@ fun PitakaApp(
             .background(MaterialTheme.colorScheme.background),
     ) {
         AnimatedContent(
-            targetState = rootDestination,
+            targetState = rootNavState,
+            contentKey = { it.destination },
             transitionSpec = {
                 if (reducedMotion) {
                     EnterTransition.None togetherWith ExitTransition.None
                 } else {
-                    val enteringOverlay = targetState != RootDestination.MAIN
+                    val isForward = targetState.depth >= initialState.depth
                     val enter = slideInHorizontally(
-                        animationSpec = tween(150, easing = FastOutSlowInEasing),
+                        animationSpec = tween(PitakaMotion.EnterMs, easing = PitakaMotion.EaseOutExpo),
                         initialOffsetX = { full ->
-                            if (enteringOverlay) (full * 0.08f).roundToInt() else -(full * 0.04f).roundToInt()
+                            if (isForward) (full * 0.08f).roundToInt() else -(full * 0.04f).roundToInt()
                         },
-                    ) + fadeIn(tween(120))
+                    ) + fadeIn(tween(140, easing = PitakaMotion.EaseOutExpo))
                     val exit = slideOutHorizontally(
-                        animationSpec = tween(100, easing = FastOutSlowInEasing),
+                        animationSpec = tween(PitakaMotion.ExitMs, easing = PitakaMotion.EaseOutExpo),
                         targetOffsetX = { full ->
-                            if (enteringOverlay) -(full * 0.04f).roundToInt() else (full * 0.08f).roundToInt()
+                            if (isForward) -(full * 0.04f).roundToInt() else (full * 0.08f).roundToInt()
                         },
-                    ) + fadeOut(tween(90))
+                    ) + fadeOut(tween(110, easing = PitakaMotion.EaseOutExpo))
                     enter togetherWith exit
                 }
             },
             label = "rootDestinationTransition",
-        ) { destination ->
-            when (destination) {
+        ) { navState ->
+            when (navState.destination) {
                 RootDestination.SETTINGS -> {
                     val settingsViewModel: SettingsViewModel = viewModel(factory = factory)
                     val settingsState by settingsViewModel.uiState.collectAsStateWithLifecycle()
@@ -507,6 +553,20 @@ fun PitakaApp(
                         appVersionName = settingsState.appVersionName,
                         updateState = settingsState.updateState,
                         onCheckForUpdates = settingsViewModel::checkForUpdates,
+                        authSessionState = settingsState.authSessionState,
+                        isAuthAvailable = settingsState.isAuthAvailable,
+                        onOpenAuth = { pushDestination(RootDestination.AUTH) },
+                        onSignOut = settingsViewModel::signOut,
+                    )
+                }
+
+                RootDestination.AUTH -> {
+                    val authViewModel: AuthViewModel = viewModel(factory = factory)
+                    AuthScreen(
+                        viewModel = authViewModel,
+                        showContinueOffline = false,
+                        onBack = ::popDestination,
+                        onAuthSuccess = ::popDestination,
                     )
                 }
 
@@ -686,6 +746,7 @@ fun PitakaApp(
                 val undo = activeReceiptUndo
                 activeReceiptSlip = null
                 activeReceiptUndo = null
+                isDraggingReceiptSlip = false
                 if (undo != null) {
                     scope.launch { appViewModel.performUndo(undo) }
                 }
@@ -693,6 +754,10 @@ fun PitakaApp(
             onDismiss = {
                 activeReceiptSlip = null
                 activeReceiptUndo = null
+                isDraggingReceiptSlip = false
+            },
+            onDragStateChange = { dragging ->
+                isDraggingReceiptSlip = dragging
             },
             modifier = Modifier.align(Alignment.BottomCenter),
         )
@@ -752,6 +817,7 @@ fun PitakaApp(
                 is AppUpdateState.Available -> current.update.versionName
                 is AppUpdateState.NeedsInstallPermission -> current.update.versionName
                 is AppUpdateState.ReadyToInstall -> current.update.versionName
+                is AppUpdateState.Installing -> current.update.versionName
                 else -> null
             }
             if (versionToDismiss != null) {
@@ -769,19 +835,21 @@ fun PitakaApp(
             }
         },
         onInstallNow = {
-            val ready = updateState as? AppUpdateState.ReadyToInstall ?: return@AppUpdateDialog
-            appViewModel.suppressNextAutoLock()
-            val result = container.apkInstaller.launchInstall(File(ready.apkFilePath))
-            if (result.isFailure) {
-                appViewModel.clearAutoLockSuppression()
-                appViewModel.postMessage(
-                    result.exceptionOrNull()?.message ?: "Could not open Android installer",
-                )
-            }
+            appViewModel.installReadyUpdate(container.apkInstaller)
+        },
+        onCancelInstall = {
+            appViewModel.cancelInstallingUpdate(container.apkInstaller)
+        },
+        onRetryInstall = {
+            appViewModel.installReadyUpdate(container.apkInstaller)
+        },
+        onOpenBackup = {
+            appViewModel.dismissUpdateError()
+            pushDestination(RootDestination.SETTINGS)
         },
         onRetry = {
             val err = updateState as? AppUpdateState.Error
-            if (err?.isDownloadError == true && err.update != null) {
+            if (err?.canRetryDownload == true) {
                 appViewModel.startUpdateDownload(
                     canInstallPackages = container.apkInstaller::canRequestPackageInstalls,
                 )
@@ -804,6 +872,7 @@ private fun RootFeedbackOverlay(
     reducedMotion: Boolean,
     onUndo: () -> Unit,
     onDismiss: () -> Unit,
+    onDragStateChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -830,6 +899,7 @@ private fun RootFeedbackOverlay(
             hasUndo = hasUndo,
             onUndo = onUndo,
             onDismiss = onDismiss,
+            onDragStateChange = onDragStateChange,
         )
     }
 }
@@ -873,7 +943,7 @@ private fun MainTabShell(
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val hasOverdueDues by homeViewModel.hasOverdueDues.collectAsStateWithLifecycle()
+    val overdueDuesCount by homeViewModel.overdueDuesCount.collectAsStateWithLifecycle()
 
     fun scrollTabToTop(tab: PitakaTab) {
         val listState = when (tab) {
@@ -901,7 +971,7 @@ private fun MainTabShell(
             PitakaBottomBar(
                 selectedTab = selectedTab,
                 reducedMotion = reducedMotion,
-                hasOverdueDues = hasOverdueDues,
+                overdueCount = overdueDuesCount,
                 onSelectTab = onSelectTab,
                 onReselectTab = ::scrollTabToTop,
                 onOpenQuickAdd = onOpenQuickAdd,
@@ -914,7 +984,6 @@ private fun MainTabShell(
     ) { tabContentPadding ->
         KeepAliveTabHost(
             selectedTab = selectedTab,
-            reducedMotion = reducedMotion,
             modifier = Modifier.fillMaxSize(),
         ) { tab, isActive ->
             saveableStateHolder.SaveableStateProvider("tab_${tab.name}") {
@@ -1090,7 +1159,6 @@ private class TabRef(var value: PitakaTab)
 @Composable
 private fun KeepAliveTabHost(
     selectedTab: PitakaTab,
-    reducedMotion: Boolean,
     modifier: Modifier = Modifier,
     tabContent: @Composable (tab: PitakaTab, isActive: Boolean) -> Unit,
 ) {
@@ -1103,20 +1171,6 @@ private fun KeepAliveTabHost(
         SideEffect {
             lastTabRef.value = selectedTab
             focusManager.clearFocus(force = false)
-        }
-    }
-
-    val enterAlpha = remember { Animatable(1f) }
-    val firstComposeRef = remember { booleanArrayOf(true) }
-    LaunchedEffect(selectedTab, reducedMotion) {
-        if (firstComposeRef[0]) {
-            firstComposeRef[0] = false
-            enterAlpha.snapTo(1f)
-        } else if (reducedMotion) {
-            enterAlpha.snapTo(1f)
-        } else {
-            enterAlpha.snapTo(0.84f)
-            enterAlpha.animateTo(1f, tween(durationMillis = 80, easing = FastOutSlowInEasing))
         }
     }
 
@@ -1133,7 +1187,7 @@ private fun KeepAliveTabHost(
                                 .fillMaxSize()
                                 .then(
                                     if (isActive) {
-                                        Modifier.graphicsLayer { alpha = enterAlpha.value }
+                                        Modifier
                                     } else {
                                         Modifier
                                             .focusProperties { canFocus = false }
@@ -1192,6 +1246,7 @@ internal fun PitakaBottomBar(
     onOpenQuickTransfer: () -> Unit,
     modifier: Modifier = Modifier,
     hasOverdueDues: Boolean = false,
+    overdueCount: Int = if (hasOverdueDues) 1 else 0,
     onReselectTab: (PitakaTab) -> Unit = {},
 ) {
     val extended = PitakaThemeDefaults.colors
@@ -1205,7 +1260,7 @@ internal fun PitakaBottomBar(
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shadowElevation = if (extended.isDark) 0.dp else 3.dp,
+        shadowElevation = 0.dp,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             PitakaDivider()
@@ -1214,7 +1269,8 @@ internal fun PitakaBottomBar(
                     .fillMaxWidth()
                     .windowInsetsPadding(dockInsets)
                     .padding(horizontal = 8.dp, vertical = 6.dp)
-                    .heightIn(min = 60.dp),
+                    .heightIn(min = 60.dp)
+                    .selectableGroup(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 leftTabs.forEach { tab ->
@@ -1261,7 +1317,7 @@ internal fun PitakaBottomBar(
                         tab = tab,
                         isSelected = isSelected,
                         reducedMotion = reducedMotion,
-                        showAttentionDot = tab == PitakaTab.BILLS_UTANG && hasOverdueDues,
+                        overdueCount = if (tab == PitakaTab.BILLS_UTANG) overdueCount.coerceAtLeast(0) else 0,
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             if (isSelected) {
@@ -1287,13 +1343,16 @@ private fun PitakaDockAddButton(
     onOpenQuickTransfer: () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
     val shape = RoundedCornerShape(16.dp)
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
 
     Surface(
         shape = shape,
         color = MaterialTheme.colorScheme.primary,
-        contentColor = MaterialTheme.colorScheme.onPrimary,
-        shadowElevation = if (isDark) 0.dp else 2.dp,
+        contentColor = onPrimary,
+        shadowElevation = if (isDark) 0.dp else 3.dp,
+        border = if (isFocused) BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface) else null,
         modifier = Modifier
             .width(52.dp)
             .height(48.dp)
@@ -1301,32 +1360,50 @@ private fun PitakaDockAddButton(
                 interactionSource = interactionSource,
                 pressedScale = 0.91f,
                 reducedMotion = reducedMotion,
-            )
-            .clip(shape)
-            .combinedClickable(
-                interactionSource = interactionSource,
-                indication = ripple(color = MaterialTheme.colorScheme.onPrimary),
-                role = Role.Button,
-                onClickLabel = "Add expense or income",
-                onLongClickLabel = "Quick transfer",
-                onClick = onOpenQuickAdd,
-                onLongClick = onOpenQuickTransfer,
-            )
-            .semantics {
-                contentDescription = "Add entry"
-                customActions = listOf(
-                    CustomAccessibilityAction("Quick transfer") {
-                        onOpenQuickTransfer()
-                        true
-                    },
-                )
-            },
+            ),
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = ripple(color = onPrimary),
+                    role = Role.Button,
+                    onClickLabel = "Add expense or income",
+                    onLongClickLabel = "Quick transfer",
+                    onClick = onOpenQuickAdd,
+                    onLongClick = onOpenQuickTransfer,
+                )
+                .semantics {
+                    contentDescription = "Add entry"
+                    customActions = listOf(
+                        CustomAccessibilityAction("Quick transfer") {
+                            onOpenQuickTransfer()
+                            true
+                        },
+                    )
+                }
+                .drawBehind {
+                    val inset = 3.5.dp.toPx()
+                    val corner = 12.5.dp.toPx()
+                    val dash = 3.dp.toPx()
+                    drawRoundRect(
+                        color = onPrimary.copy(alpha = 0.28f),
+                        topLeft = Offset(inset, inset),
+                        size = Size(size.width - inset * 2f, size.height - inset * 2f),
+                        cornerRadius = CornerRadius(corner, corner),
+                        style = Stroke(
+                            width = 0.85.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, dash), 0f),
+                        ),
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
             Icon(
                 imageVector = Icons.Rounded.Add,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimary,
+                tint = onPrimary,
                 modifier = Modifier.size(26.dp),
             )
         }
@@ -1340,10 +1417,11 @@ private fun PitakaNavBarItem(
     reducedMotion: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    showAttentionDot: Boolean = false,
+    overdueCount: Int = 0,
 ) {
     val extended = PitakaThemeDefaults.colors
     val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
     val indicatorColor = MaterialTheme.colorScheme.secondaryContainer
     val transition = updateTransition(targetState = isSelected, label = "navTabSelection")
 
@@ -1399,26 +1477,26 @@ private fun PitakaNavBarItem(
         }
     }
 
-    val iconScale by transition.animateFloat(
-        transitionSpec = {
-            when {
-                reducedMotion -> snap()
-                targetState -> PitakaMotion.TactileSpring
-                else -> tween(140)
-            }
-        },
-        label = "navIconScale",
-    ) { selected ->
-        if (selected) 1.06f else 1f
-    }
+    val itemShape = RoundedCornerShape(14.dp)
 
     Column(
         modifier = modifier
             .heightIn(min = 56.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(itemShape)
+            .then(
+                if (isFocused) {
+                    Modifier.border(
+                        width = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                        shape = itemShape,
+                    )
+                } else {
+                    Modifier
+                },
+            )
             .tactilePress(
                 interactionSource = interactionSource,
-                pressedScale = 0.94f,
+                pressedScale = 0.96f,
                 reducedMotion = reducedMotion,
             )
             .selectable(
@@ -1429,7 +1507,11 @@ private fun PitakaNavBarItem(
                 onClick = onClick,
             )
             .semantics(mergeDescendants = true) {
-                contentDescription = if (showAttentionDot) "${tab.label}, overdue items" else tab.label
+                contentDescription = if (overdueCount > 0) {
+                    "${tab.label}, $overdueCount overdue ${if (overdueCount == 1) "item" else "items"}"
+                } else {
+                    tab.label
+                }
             }
             .padding(horizontal = 2.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1452,30 +1534,41 @@ private fun PitakaNavBarItem(
                     .clip(RoundedCornerShape(16.dp))
                     .background(indicatorColor),
             )
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = if (isSelected) tab.filledIcon else tab.outlinedIcon,
-                    contentDescription = null,
-                    tint = iconColor,
+            Icon(
+                imageVector = if (isSelected) tab.filledIcon else tab.outlinedIcon,
+                contentDescription = null,
+                tint = iconColor,
+                modifier = Modifier.size(22.dp),
+            )
+            if (overdueCount > 0) {
+                val badgeText = if (overdueCount > 9) "9+" else overdueCount.toString()
+                Box(
                     modifier = Modifier
-                        .size(22.dp)
-                        .graphicsLayer {
-                            scaleX = iconScale
-                            scaleY = iconScale
-                        },
-                )
-                if (showAttentionDot) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(extended.negative)
-                            .border(
-                                width = 1.5.dp,
-                                color = if (isSelected) indicatorColor else MaterialTheme.colorScheme.surfaceContainerLow,
-                                shape = CircleShape,
-                            ),
+                        .align(Alignment.TopEnd)
+                        .offset(x = 0.dp, y = (-2).dp)
+                        .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
+                        .testTag("pitaka_overdue_badge")
+                        .clip(CircleShape)
+                        .background(extended.negative)
+                        .border(
+                            width = 1.5.dp,
+                            color = if (isSelected) indicatorColor else MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = CircleShape,
+                        )
+                        .padding(horizontal = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = MaterialTheme.colorScheme.onError,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }

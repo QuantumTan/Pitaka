@@ -221,7 +221,7 @@ class RoutinesViewModel(
             receiptSlip = PrintedReceiptSlip(
                 id = receiptIdSeq.getAndIncrement(),
                 title = title,
-                subtitle = "${item?.categoryName ?: "Routine"} · $walletName",
+                subtitle = "${item?.categoryName ?: "Routine"}, $walletName",
                 amountText = amountText,
                 isPositive = isIncome,
             ),

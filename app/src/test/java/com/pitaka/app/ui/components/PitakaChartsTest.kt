@@ -7,6 +7,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -83,7 +85,7 @@ class PitakaChartsTest {
             }
         }
 
-        composeRule.onNodeWithText("75% of spent").assertIsDisplayed()
+        composeRule.onNodeWithText("75% of expenses").assertIsDisplayed()
         composeRule.onNodeWithText("₱1,500.00").assertIsDisplayed()
         composeRule.onNodeWithContentDescription(
             "Category donut chart. Filtering Food, ₱1,500.00, 75 percent.",
@@ -112,20 +114,20 @@ class PitakaChartsTest {
             }
         }
 
-        composeRule.onNodeWithText("Total spent").assertIsDisplayed()
+        composeRule.onNodeWithText("Total expenses").assertIsDisplayed()
         composeRule.onNodeWithText("₱2,000.00").assertIsDisplayed()
         composeRule.onNodeWithContentDescription(
-            "Spending pie chart. Total spent ₱2,000.00 across 2 slices.",
+            "Spending pie chart. Total expenses ₱2,000.00 across 2 slices.",
         ).assertIsDisplayed()
 
         composeRule.onNodeWithContentDescription("Food: ₱1,500.00, 75 percent").performClick()
         assertEquals("cat_food", selectedId)
-        composeRule.onNodeWithText("Food · 75%").assertIsDisplayed()
+        composeRule.onNodeWithText("Food (75%)").assertIsDisplayed()
         composeRule.onNodeWithText("₱1,500.00").assertIsDisplayed()
 
         masked = true
-        composeRule.onNodeWithText("Food · 75%").assertIsDisplayed()
-        composeRule.onNodeWithText("••••").assertIsDisplayed()
+        composeRule.onNodeWithText("Food (75%)").assertIsDisplayed()
+        composeRule.onAllNodesWithText("••••").onFirst().assertIsDisplayed()
         composeRule.onNodeWithText("₱1,500.00").assertDoesNotExist()
     }
 
@@ -176,7 +178,7 @@ class PitakaChartsTest {
         }
 
         composeRule.onNodeWithText("Dec 2").assertIsDisplayed()
-        composeRule.onNodeWithText("Out ₱1,250.00").assertIsDisplayed()
+        composeRule.onNodeWithText("Spent ₱1,250.00").assertIsDisplayed()
     }
 
     @Test

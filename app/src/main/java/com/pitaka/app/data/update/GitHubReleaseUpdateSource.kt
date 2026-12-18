@@ -29,7 +29,10 @@ class GitHubReleaseUpdateSource(
         runCatching {
             val endpoint = "https://api.github.com/repos/$cleanSlug/releases/latest"
             val raw = httpGet(endpoint)
-            if (raw.isBlank()) null else parseReleaseJson(raw)
+            if (raw.isBlank()) {
+                throw InvalidReleaseDataException("GitHub returned an empty release payload")
+            }
+            parseReleaseJsonOrThrow(raw)
         }.recoverCatching { error ->
             if (error is ReleaseNotFoundException) {
                 null
@@ -39,20 +42,29 @@ class GitHubReleaseUpdateSource(
         }
     }
 
-    internal fun parseReleaseJson(rawJson: String): AvailableUpdate? {
-        val dto = runCatching { json.decodeFromString<GitHubReleaseDto>(rawJson) }.getOrNull()
-            ?: return null
+    internal fun parseReleaseJson(rawJson: String): AvailableUpdate? =
+        runCatching { parseReleaseJsonOrThrow(rawJson) }.getOrNull()
+
+    internal fun parseReleaseJsonOrThrow(rawJson: String): AvailableUpdate? {
+        val dto = try {
+            json.decodeFromString<GitHubReleaseDto>(rawJson)
+        } catch (error: Throwable) {
+            throw InvalidReleaseDataException("Could not parse GitHub release JSON: ${error.message}")
+        }
         if (dto.draft || dto.prerelease) return null
 
-        val parsedVersion = AppVersion.parse(dto.tagName) ?: return null
+        val trimmedTag = dto.tagName.trim()
+        val parsedVersion = AppVersion.parse(trimmedTag)
+            ?: throw InvalidReleaseDataException("Unrecognized release version tag '$trimmedTag'")
+
         val apkAsset = dto.assets.firstOrNull { asset ->
             asset.name.endsWith(".apk", ignoreCase = true) &&
                 asset.browserDownloadUrl.startsWith("https://", ignoreCase = true)
-        } ?: return null
+        } ?: throw IncompleteReleaseException(trimmedTag)
 
         return AvailableUpdate(
             versionName = parsedVersion.toString(),
-            tagName = dto.tagName.trim(),
+            tagName = trimmedTag,
             releaseNotes = dto.body.orEmpty().trim(),
             apkDownloadUrl = apkAsset.browserDownloadUrl.trim(),
             apkSizeBytes = apkAsset.size.coerceAtLeast(0L),
@@ -98,8 +110,8 @@ class GitHubReleaseUpdateSource(
                 when {
                     code == HttpURLConnection.HTTP_NOT_FOUND -> throw ReleaseNotFoundException()
                     code == 429 || (code == HttpURLConnection.HTTP_FORBIDDEN && rateLimitRemaining == "0") ->
-                        throw IOException("GitHub rate limit reached. Try again later.")
-                    code !in 200..299 -> throw IOException("GitHub API returned HTTP $code")
+                        throw RateLimitException()
+                    code !in 200..299 -> throw HttpStatusException(code, "GitHub API returned HTTP $code")
                     else -> connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 }
             } finally {

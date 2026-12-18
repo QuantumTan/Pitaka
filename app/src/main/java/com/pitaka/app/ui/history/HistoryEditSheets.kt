@@ -38,9 +38,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -70,17 +72,21 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -93,6 +99,7 @@ import com.pitaka.app.domain.model.HistoryEntry
 import com.pitaka.app.domain.model.TransactionType
 import com.pitaka.app.domain.model.WalletWithBalance
 import com.pitaka.app.ui.app.LocalSuppressNextAppLock
+import com.pitaka.app.ui.components.CategoryIcon
 import com.pitaka.app.ui.components.LabelValueRow
 import com.pitaka.app.ui.components.PitakaChip
 import com.pitaka.app.ui.components.PitakaDatePickerDialog
@@ -101,7 +108,10 @@ import com.pitaka.app.ui.components.PitakaModalSheet
 import com.pitaka.app.ui.components.PitakaMotion
 import com.pitaka.app.ui.components.PrimaryButton
 import com.pitaka.app.ui.components.ScreenPadding
+import com.pitaka.app.ui.components.categoryVectorFor
 import com.pitaka.app.ui.components.rememberReducedMotionEnabled
+import com.pitaka.app.ui.components.walletKindIcon
+import com.pitaka.app.ui.theme.PitakaAmountStyles
 import com.pitaka.app.ui.theme.PitakaThemeDefaults
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -128,6 +138,13 @@ private fun resolveEditedOccurredAtMillis(
     }
 }
 
+
+private sealed interface ReceiptDecodeState {
+    data object None : ReceiptDecodeState
+    data object Loading : ReceiptDecodeState
+    data class Loaded(val bitmap: ImageBitmap) : ReceiptDecodeState
+    data object Missing : ReceiptDecodeState
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -171,10 +188,20 @@ internal fun EditTransactionSheet(
     var isSaving by remember { mutableStateOf(false) }
     var currentReceiptFileName by rememberSaveable(entry.id) { mutableStateOf(entry.receiptFileName) }
     val selectedDate = remember(selectedEpochDay) { LocalDate.ofEpochDay(selectedEpochDay) }
+    val largeFont = LocalDensity.current.fontScale >= 1.35f
 
-    val receiptBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = currentReceiptFileName) {
-        value = withContext(Dispatchers.IO) {
-            val file = ReceiptStorageManager.resolveFile(context, currentReceiptFileName)
+    val receiptDecodeState by produceState<ReceiptDecodeState>(
+        initialValue = if (currentReceiptFileName == null) ReceiptDecodeState.None else ReceiptDecodeState.Loading,
+        key1 = currentReceiptFileName,
+    ) {
+        val fileName = currentReceiptFileName
+        if (fileName == null) {
+            value = ReceiptDecodeState.None
+            return@produceState
+        }
+        value = ReceiptDecodeState.Loading
+        val decoded = withContext(Dispatchers.IO) {
+            val file = ReceiptStorageManager.resolveFile(context, fileName)
                 ?: return@withContext null
             runCatching {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -188,7 +215,9 @@ internal fun EditTransactionSheet(
                 BitmapFactory.decodeFile(file.absolutePath, opts)?.asImageBitmap()
             }.getOrNull()
         }
+        value = if (decoded != null) ReceiptDecodeState.Loaded(decoded) else ReceiptDecodeState.Missing
     }
+    val receiptBitmap = (receiptDecodeState as? ReceiptDecodeState.Loaded)?.bitmap
     val receiptPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
@@ -238,55 +267,228 @@ internal fun EditTransactionSheet(
                 modifier = Modifier.semantics { heading() },
             )
 
-            val loadedReceiptBitmap = receiptBitmap
-            if (loadedReceiptBitmap != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(180.dp)
-                        .clip(MaterialTheme.shapes.medium)
-                        .clickable(role = Role.Button, onClickLabel = "Zoom receipt photo") {
-                            showFullReceipt = true
+            val liveAmountCentavos = Money.parsePesosToCentavos(amountInput) ?: entry.amountCentavos
+            val liveWalletName = wallets.firstOrNull { it.wallet.id == selectedWalletId }?.wallet?.name ?: entry.walletName
+            val selectedCategory = categories.firstOrNull { it.id == selectedCategoryId }
+            val liveCategoryName = selectedCategory?.name ?: entry.categoryName ?: when (entry.type) {
+                TransactionType.INCOME -> "Income"
+                TransactionType.EXPENSE -> "Expense"
+                else -> "Entry"
+            }
+            val liveSignedCentavos = when (entry.type) {
+                TransactionType.INCOME,
+                TransactionType.TRANSFER_IN,
+                TransactionType.DEBT_BORROWED,
+                TransactionType.DEBT_REPAYMENT_IN,
+                TransactionType.ADJUSTMENT_IN -> liveAmountCentavos
+                else -> -liveAmountCentavos
+            }
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = extended.resiboPaper,
+                border = BorderStroke(1.dp, extended.resiboBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics(mergeDescendants = true) {},
+            ) {
+                if (largeFont) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CategoryIcon(
+                                categoryName = liveCategoryName,
+                                transactionType = entry.type,
+                                iconHint = selectedCategory?.iconKey,
+                                size = 34.dp,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = liveCategoryName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = extended.resiboInk,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "$liveWalletName, ${selectedDate.format(ReadableEditDateFormatter)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
-                        .semantics(mergeDescendants = true) {},
-                ) {
-                    Image(
-                        bitmap = loadedReceiptBitmap,
-                        contentDescription = "Receipt photo",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                        Text(
+                            text = Money.formatPhp(liveSignedCentavos, showSign = entry.type == TransactionType.INCOME),
+                            style = PitakaAmountStyles.section,
+                            color = if (entry.type == TransactionType.INCOME) extended.positive else extended.resiboInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
                     Row(
                         modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(8.dp)
-                            .clip(MaterialTheme.shapes.small)
-                            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.68f))
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ZoomIn,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp),
+                        CategoryIcon(
+                            categoryName = liveCategoryName,
+                            transactionType = entry.type,
+                            iconHint = selectedCategory?.iconKey,
+                            size = 36.dp,
                         )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = liveCategoryName,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = extended.resiboInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "$liveWalletName, ${selectedDate.format(ReadableEditDateFormatter)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         Text(
-                            text = "Zoom",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
+                            text = Money.formatPhp(liveSignedCentavos, showSign = entry.type == TransactionType.INCOME),
+                            style = PitakaAmountStyles.row,
+                            color = if (entry.type == TransactionType.INCOME) extended.positive else extended.resiboInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
             }
-            Row(
+
+            when (val decodeState = receiptDecodeState) {
+                ReceiptDecodeState.None -> Unit
+                ReceiptDecodeState.Loading -> {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = extended.control,
+                        border = BorderStroke(1.dp, extended.divider),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(112.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = "Loading receipt photo…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                ReceiptDecodeState.Missing -> {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = extended.control,
+                        border = BorderStroke(1.dp, extended.divider),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 84.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.PhotoCamera,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = "Receipt photo could not be loaded. Replace or remove it below.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                is ReceiptDecodeState.Loaded -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(180.dp)
+                            .clip(MaterialTheme.shapes.medium)
+                            .clickable(role = Role.Button, onClickLabel = "Zoom receipt photo") {
+                                showFullReceipt = true
+                            }
+                            .semantics(mergeDescendants = true) {},
+                    ) {
+                        Image(
+                            bitmap = decodeState.bitmap,
+                            contentDescription = "Receipt photo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(8.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.78f))
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ZoomIn,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = "Zoom",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
+            }
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 PitakaChip(
-                    label = if (currentReceiptFileName != null) "Replace receipt" else "+ Add receipt photo",
+                    label = if (currentReceiptFileName != null) "Replace receipt" else "Add receipt photo",
                     selected = currentReceiptFileName != null,
+                    leadingIcon = Icons.Outlined.PhotoCamera,
                     onClick = {
                         suppressNextAppLock()
                         runCatching {
@@ -322,8 +524,13 @@ internal fun EditTransactionSheet(
             }
 
             if (isLinked) {
+                val linkedReason = when {
+                    entry.transferGroupId != null -> "Part of a wallet transfer. Edit or delete it from the transfer entry in History."
+                    entry.debtPaymentId != null -> "Linked to an utang payment. Manage it from Bills & Utang."
+                    else -> "Linked to another record."
+                }
                 Text(
-                    text = "This entry is linked to a transfer or utang payment.",
+                    text = linkedReason,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -364,6 +571,7 @@ internal fun EditTransactionSheet(
                         PitakaChip(
                             label = item.wallet.name,
                             selected = item.wallet.id == selectedWalletId,
+                            leadingIcon = walletKindIcon(item.wallet.kind),
                             onClick = {
                                 selectedWalletId = item.wallet.id
                                 errorMessage = null
@@ -387,6 +595,7 @@ internal fun EditTransactionSheet(
                             PitakaChip(
                                 label = cat.name,
                                 selected = cat.id == selectedCategoryId,
+                                leadingIcon = categoryVectorFor(cat.iconKey, cat.name),
                                 onClick = {
                                     selectedCategoryId = cat.id
                                     errorMessage = null
@@ -397,6 +606,7 @@ internal fun EditTransactionSheet(
                     }
                 }
 
+                val formattedEditDate = selectedDate.format(ReadableEditDateFormatter)
                 Surface(
                     onClick = { showDatePicker = true },
                     shape = MaterialTheme.shapes.small,
@@ -404,7 +614,11 @@ internal fun EditTransactionSheet(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 56.dp),
+                        .heightIn(min = 56.dp)
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = "Date, $formattedEditDate"
+                            onClick(label = "Change date", action = null)
+                        },
                 ) {
                     Row(
                         modifier = Modifier
@@ -413,16 +627,23 @@ internal fun EditTransactionSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
                             Text(
                                 text = "Date",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
-                                text = selectedDate.format(ReadableEditDateFormatter),
+                                text = formattedEditDate,
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         Icon(
@@ -663,13 +884,13 @@ internal fun EditTransactionSheet(
                 Text(
                     text = if (isZoomed) "Double-tap to reset zoom" else "Pinch to zoom",
                     style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.85f),
+                    color = Color.White,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
                         .padding(bottom = 20.dp)
-                        .clip(CircleShape)
-                        .background(scrimBase.copy(alpha = 0.6f))
+                        .clip(MaterialTheme.shapes.small)
+                        .background(scrimBase.copy(alpha = 0.78f))
                         .padding(horizontal = 14.dp, vertical = 6.dp),
                 )
             }
@@ -707,6 +928,9 @@ internal fun EditTransferSheet(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
     val selectedDate = remember(selectedEpochDay) { LocalDate.ofEpochDay(selectedEpochDay) }
+    val largeFont = LocalDensity.current.fontScale >= 1.35f
+    val liveAmountCentavos = Money.parsePesosToCentavos(amountInput) ?: entry.amountCentavos
+    val liveFeeCentavos = if (feeInput.trim().isEmpty()) 0L else Money.parsePesosToCentavos(feeInput) ?: entry.feeCentavos
 
     PitakaModalSheet(
         onDismissRequest = { if (!isSaving) onDismiss() },
@@ -724,11 +948,116 @@ internal fun EditTransferSheet(
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.semantics { heading() },
             )
-            Text(
-                text = "${entry.fromWalletName} → ${entry.toWalletName}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = extended.resiboPaper,
+                border = BorderStroke(1.dp, extended.resiboBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics(mergeDescendants = true) {},
+            ) {
+                if (largeFont) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CategoryIcon(
+                                categoryName = null,
+                                transactionType = TransactionType.TRANSFER_OUT,
+                                size = 34.dp,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "From ${entry.fromWalletName} to ${entry.toWalletName}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = extended.resiboInk,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = selectedDate.format(ReadableEditDateFormatter),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Text(
+                            text = Money.formatPhp(liveAmountCentavos),
+                            style = PitakaAmountStyles.section,
+                            color = extended.resiboInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (liveFeeCentavos > 0L) {
+                            Text(
+                                text = "Transfer fee: ${Money.formatPhp(liveFeeCentavos)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CategoryIcon(
+                            categoryName = null,
+                            transactionType = TransactionType.TRANSFER_OUT,
+                            size = 36.dp,
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "From ${entry.fromWalletName} to ${entry.toWalletName}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = extended.resiboInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = selectedDate.format(ReadableEditDateFormatter),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = Money.formatPhp(liveAmountCentavos),
+                                style = PitakaAmountStyles.row,
+                                color = extended.resiboInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (liveFeeCentavos > 0L) {
+                                Text(
+                                    text = "Fee ${Money.formatPhp(liveFeeCentavos)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             OutlinedTextField(
                 value = amountInput,
@@ -771,6 +1100,7 @@ internal fun EditTransferSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            val formattedTransferDate = selectedDate.format(ReadableEditDateFormatter)
             Surface(
                 onClick = { showDatePicker = true },
                 shape = MaterialTheme.shapes.small,
@@ -778,7 +1108,11 @@ internal fun EditTransferSheet(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 56.dp),
+                    .heightIn(min = 56.dp)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = "Date, $formattedTransferDate"
+                        onClick(label = "Change date", action = null)
+                    },
             ) {
                 Row(
                     modifier = Modifier
@@ -787,16 +1121,23 @@ internal fun EditTransferSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
                         Text(
                             text = "Date",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
-                            text = selectedDate.format(ReadableEditDateFormatter),
+                            text = formattedTransferDate,
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     Icon(
@@ -889,6 +1230,7 @@ internal fun EditTransferSheet(
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { if (!isSaving) showDeleteConfirm = false },
+            shape = MaterialTheme.shapes.large,
             title = { Text("Delete this transfer?", style = MaterialTheme.typography.titleLarge) },
             text = { Text("Both wallet legs and any linked transfer fee will be removed together.", style = MaterialTheme.typography.bodyMedium) },
             dismissButton = {

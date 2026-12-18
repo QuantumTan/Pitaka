@@ -1,6 +1,7 @@
 package com.pitaka.app.ui.routines
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,7 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -20,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -30,6 +32,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -85,6 +90,13 @@ private val TimePresets: List<Pair<Int, String>> = listOf(
     12 * 60 to "12:00 PM",
     17 * 60 to "5:00 PM",
     20 * 60 to "8:00 PM",
+)
+
+private val QuickAdjustDeltasCentavos: List<Pair<Long, String>> = listOf(
+    10_00L to "+₱10",
+    20_00L to "+₱20",
+    50_00L to "+₱50",
+    100_00L to "+₱100",
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -157,31 +169,74 @@ fun ConfirmRoutineSheet(
                     modifier = Modifier.semantics { heading() },
                 )
                 Text(
-                    text = "${item.categoryName} · $scheduledDateLabel at $timeLabel",
+                    text = "${item.categoryName}, $scheduledDateLabel at $timeLabel",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
-            OutlinedTextField(
-                value = amountText,
-                onValueChange = {
-                    amountText = it
-                    amountError = null
-                    errorMessage = null
-                },
-                label = { Text("Actual amount (₱)") },
-                isError = amountError != null,
-                supportingText = { Text(amountError ?: "Adjust if today's amount differed (supports e.g. 15+20)") },
-                singleLine = true,
-                shape = MaterialTheme.shapes.small,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Text,
-                    imeAction = ImeAction.Next,
-                ),
-                textStyle = PitakaAmountStyles.row,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = {
+                        amountText = it
+                        amountError = null
+                        errorMessage = null
+                    },
+                    label = { Text("Actual amount") },
+                    prefix = {
+                        Text(
+                            text = "₱ ",
+                            style = PitakaAmountStyles.row,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    isError = amountError != null,
+                    supportingText = { Text(amountError ?: "Adjust if today's amount differed") },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.small,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Next,
+                    ),
+                    textStyle = PitakaAmountStyles.row,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                val currentEvaluated = remember(amountText) {
+                    AmountExpressionEvaluator.evaluateCentavos(amountText)
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    QuickAdjustDeltasCentavos.forEach { (deltaCentavos, label) ->
+                        PitakaChip(
+                            label = label,
+                            selected = false,
+                            onClick = {
+                                val base = (currentEvaluated ?: 0L).coerceAtLeast(0L)
+                                amountText = formatCentavosInput(base + deltaCentavos)
+                                amountError = null
+                                errorMessage = null
+                            },
+                            reducedMotion = reducedMotion,
+                        )
+                    }
+                    if (currentEvaluated != item.occurrence.expectedAmountCentavos) {
+                        PitakaChip(
+                            label = "Reset",
+                            selected = false,
+                            onClick = {
+                                amountText = formatCentavosInput(item.occurrence.expectedAmountCentavos)
+                                amountError = null
+                                errorMessage = null
+                            },
+                            reducedMotion = reducedMotion,
+                        )
+                    }
+                }
+            }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -315,6 +370,7 @@ fun RoutineEditorSheet(
 ) {
     val scope = rememberCoroutineScope()
     val reducedMotion = rememberReducedMotionEnabled()
+    val largeFont = LocalDensity.current.fontScale >= 1.35f
     val extended = PitakaThemeDefaults.colors
     val isEditing = editingItem != null
 
@@ -386,6 +442,7 @@ fun RoutineEditorSheet(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
 
     val nowMinute = remember {
         val t = LocalTime.now()
@@ -461,7 +518,14 @@ fun RoutineEditorSheet(
                     amountError = null
                     errorMessage = null
                 },
-                label = { Text("Expected amount (₱)") },
+                label = { Text("Expected amount") },
+                prefix = {
+                    Text(
+                        text = "₱ ",
+                        style = PitakaAmountStyles.row,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
                 placeholder = { Text("15") },
                 isError = amountError != null,
                 supportingText = amountError?.let { err -> { Text(err) } },
@@ -475,7 +539,6 @@ fun RoutineEditorSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            // Days of week selector
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -527,57 +590,65 @@ fun RoutineEditorSheet(
                     )
                 }
 
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    RoutineScheduleCalculator.ORDERED_DAYS.forEach { day ->
-                        val isSelected = RoutineScheduleCalculator.matchesDay(daysMask, day)
-                        val dayShort = RoutineScheduleCalculator.shortDayName(day)
-                        Surface(
-                            shape = MaterialTheme.shapes.small,
-                            color = if (isSelected) MaterialTheme.colorScheme.primary else extended.fill,
-                            border = BorderStroke(
-                                1.dp,
-                                if (isSelected) MaterialTheme.colorScheme.primary else extended.divider,
-                            ),
-                            modifier = Modifier
-                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                .clip(MaterialTheme.shapes.small)
-                                .toggleable(
-                                    value = isSelected,
-                                    role = Role.Checkbox,
-                                    onValueChange = {
+                if (largeFont) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            RoutineScheduleCalculator.ORDERED_DAYS.take(4).forEach { day ->
+                                RoutineDayToggleCell(
+                                    day = day,
+                                    isSelected = RoutineScheduleCalculator.matchesDay(daysMask, day),
+                                    onToggle = {
                                         daysMask = RoutineScheduleCalculator.toggleDay(daysMask, day)
                                         errorMessage = null
                                     },
-                                )
-                                .semantics {
-                                    contentDescription = dayShort
-                                },
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                            ) {
-                                Text(
-                                    text = RoutineScheduleCalculator.singleLetterDay(day),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                    modifier = Modifier.clearAndSetSemantics {},
+                                    modifier = Modifier.weight(1f),
                                 )
                             }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            RoutineScheduleCalculator.ORDERED_DAYS.drop(4).forEach { day ->
+                                RoutineDayToggleCell(
+                                    day = day,
+                                    isSelected = RoutineScheduleCalculator.matchesDay(daysMask, day),
+                                    onToggle = {
+                                        daysMask = RoutineScheduleCalculator.toggleDay(daysMask, day)
+                                        errorMessage = null
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        RoutineScheduleCalculator.ORDERED_DAYS.forEach { day ->
+                            RoutineDayToggleCell(
+                                day = day,
+                                isSelected = RoutineScheduleCalculator.matchesDay(daysMask, day),
+                                onToggle = {
+                                    daysMask = RoutineScheduleCalculator.toggleDay(daysMask, day)
+                                    errorMessage = null
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
                 }
             }
 
-            // Trigger time selector
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "Check-in time",
@@ -593,7 +664,7 @@ fun RoutineEditorSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -607,11 +678,35 @@ fun RoutineEditorSheet(
                                 contentDescription = "30 minutes earlier",
                             )
                         }
-                        Text(
-                            text = RoutineScheduleCalculator.formatTimeOfDay(triggerMinute),
-                            style = PitakaAmountStyles.row,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = "Choose exact check-in time",
+                                    onClick = { showTimePicker = true },
+                                )
+                                .semantics(mergeDescendants = true) {
+                                    liveRegion = LiveRegionMode.Polite
+                                }
+                                .padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = RoutineScheduleCalculator.formatTimeOfDay(triggerMinute),
+                                style = PitakaAmountStyles.row,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
                         IconButton(
                             onClick = {
                                 triggerMinute = (triggerMinute + 30) % 1440
@@ -639,7 +734,6 @@ fun RoutineEditorSheet(
                 }
             }
 
-            // Category selector
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "Category",
@@ -665,7 +759,6 @@ fun RoutineEditorSheet(
                 }
             }
 
-            // Default Wallet selector
             if (activeWallets.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -827,6 +920,48 @@ fun RoutineEditorSheet(
         }
     }
 
+    if (showTimePicker) {
+        val timePickerState = rememberTimePickerState(
+            initialHour = triggerMinute / 60,
+            initialMinute = triggerMinute % 60,
+            is24Hour = false,
+        )
+        AlertDialog(
+            onDismissRequest = { showTimePicker = false },
+            shape = MaterialTheme.shapes.large,
+            title = { Text("Check-in time", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TimePicker(state = timePickerState)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        triggerMinute = timePickerState.hour * 60 + timePickerState.minute
+                        showTimePicker = false
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Set time")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showTimePicker = false },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
     if (showDeleteConfirm && editingItem != null && onDelete != null) {
         AlertDialog(
             onDismissRequest = { if (!isSaving) showDeleteConfirm = false },
@@ -872,6 +1007,53 @@ fun RoutineEditorSheet(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun RoutineDayToggleCell(
+    day: java.time.DayOfWeek,
+    isSelected: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val extended = PitakaThemeDefaults.colors
+    val dayShort = RoutineScheduleCalculator.shortDayName(day)
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = if (isSelected) MaterialTheme.colorScheme.primary else extended.fill,
+        border = BorderStroke(
+            1.dp,
+            if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+        ),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(MaterialTheme.shapes.small)
+            .toggleable(
+                value = isSelected,
+                role = Role.Checkbox,
+                onValueChange = { onToggle() },
+            )
+            .semantics {
+                contentDescription = dayShort
+            },
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        ) {
+            Text(
+                text = RoutineScheduleCalculator.singleLetterDay(day),
+                style = MaterialTheme.typography.labelLarge,
+                color = if (isSelected) {
+                    MaterialTheme.colorScheme.onPrimary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                modifier = Modifier.clearAndSetSemantics {},
+            )
+        }
     }
 }
 

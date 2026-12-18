@@ -19,6 +19,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -43,6 +45,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.rounded.Close
@@ -57,16 +60,17 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,6 +78,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -83,7 +88,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
@@ -101,13 +105,12 @@ import com.pitaka.app.domain.calculator.Money
 import com.pitaka.app.domain.model.Category
 import com.pitaka.app.domain.model.DailySpendPoint
 import com.pitaka.app.domain.model.HistoryEntry
-import com.pitaka.app.domain.model.HistoryFilter
 import com.pitaka.app.domain.model.HistoryTypeFilter
 import com.pitaka.app.domain.model.MonthlySummary
 import com.pitaka.app.domain.model.TransactionType
 import com.pitaka.app.domain.model.WalletWithBalance
-import com.pitaka.app.ui.components.CategoryDonutChart
 import com.pitaka.app.ui.components.CategoryIcon
+import com.pitaka.app.ui.components.CategoryProportionRibbon
 import com.pitaka.app.ui.components.CategorySpendBarList
 import com.pitaka.app.ui.components.DailySpendBarChart
 import com.pitaka.app.ui.components.EmptyState
@@ -116,20 +119,25 @@ import com.pitaka.app.ui.components.PitakaChip
 import com.pitaka.app.ui.components.PitakaDivider
 import com.pitaka.app.ui.components.PitakaListRow
 import com.pitaka.app.ui.components.PitakaMotion
+import com.pitaka.app.ui.components.PitakaSlidingSegmentBar
 import com.pitaka.app.ui.components.RollingPesoText
-import com.pitaka.app.ui.components.ScreenPadding
 import com.pitaka.app.ui.components.ScreenTitle
 import com.pitaka.app.ui.components.SectionHeader
 import com.pitaka.app.ui.components.rememberReducedMotionEnabled
 import com.pitaka.app.ui.theme.PitakaAmountStyles
 import com.pitaka.app.ui.theme.PitakaThemeDefaults
-import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 
+private enum class HistoryBreakdownTab(val label: String) {
+    CATEGORIES("Categories"),
+    DAILY("Daily"),
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HistoryScreen(
     historyState: HistoryUiState,
@@ -167,12 +175,12 @@ fun HistoryScreen(
         "${historyState.selectedMonth.month.getDisplayName(TextStyle.FULL, Locale.US)} ${historyState.selectedMonth.year}"
     }
 
-    // Default collapsed so the actual ledger entries sit immediately above the fold.
-    var showCategoryBreakdown by rememberSaveable { mutableStateOf(false) }
-    var showDailySpend by rememberSaveable { mutableStateOf(false) }
+    var showMonthBreakdown by rememberSaveable { mutableStateOf(false) }
+    var breakdownTab by rememberSaveable { mutableStateOf(HistoryBreakdownTab.CATEGORIES) }
     var showExtraFilters by rememberSaveable { mutableStateOf(false) }
     var editingSingleId by rememberSaveable { mutableStateOf<String?>(null) }
     var editingTransferGroupId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleteError by remember { mutableStateOf<String?>(null) }
 
     val categoryIconsById = remember(expenseCategories, incomeCategories) {
         (expenseCategories + incomeCategories).associate { it.id to it.iconKey }
@@ -215,59 +223,47 @@ fun HistoryScreen(
             )
             Spacer(modifier = Modifier.height(6.dp))
             if (historyState.filter.searchAllMonths) {
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    if (largeFont) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                if (largeFont) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "All recorded months",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        TextButton(
+                            onClick = { onSearchAllMonthsChange(false) },
+                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp),
+                            modifier = Modifier.heightIn(min = 48.dp),
                         ) {
-                            Text(
-                                text = "All recorded months",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            )
-                            TextButton(
-                                onClick = { onSearchAllMonthsChange(false) },
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            ) {
-                                Text(
-                                    text = "Back to $monthTitle",
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                )
-                            }
+                            Text(text = "Back to $monthTitle")
                         }
-                    } else {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "All recorded months",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = { onSearchAllMonthsChange(false) },
+                            modifier = Modifier.heightIn(min = 48.dp),
                         ) {
-                            Text(
-                                text = "All recorded months",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(
-                                onClick = { onSearchAllMonthsChange(false) },
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            ) {
-                                Text(
-                                    text = "Back to $monthTitle",
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                )
-                            }
+                            Text(text = "Back to $monthTitle")
                         }
                     }
                 }
@@ -341,11 +337,11 @@ fun HistoryScreen(
                     dailySpend = historyState.dailySpend,
                     selectedCategoryId = historyState.filter.categoryId,
                     selectedEpochDay = historyState.filter.selectedEpochDay,
-                    expanded = showCategoryBreakdown,
-                    dailySpendExpanded = showDailySpend,
+                    breakdownExpanded = showMonthBreakdown,
+                    selectedBreakdownTab = breakdownTab,
                     reducedMotion = reducedMotion,
-                    onToggleExpanded = { showCategoryBreakdown = !showCategoryBreakdown },
-                    onToggleDailySpend = { showDailySpend = !showDailySpend },
+                    onToggleBreakdown = { showMonthBreakdown = !showMonthBreakdown },
+                    onSelectBreakdownTab = { breakdownTab = it },
                     onToggleCategory = onToggleCategoryFilter,
                     onToggleDay = onToggleDayFilter,
                 )
@@ -389,7 +385,7 @@ fun HistoryScreen(
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = extended.fill,
                         unfocusedContainerColor = extended.fill,
-                        unfocusedBorderColor = extended.divider,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
                         focusedBorderColor = MaterialTheme.colorScheme.primary,
                     ),
                     modifier = Modifier.fillMaxWidth(),
@@ -416,14 +412,6 @@ fun HistoryScreen(
                             onClick = { onTypeFilterChange(typeOption) },
                             reducedMotion = reducedMotion,
                         )
-                    }
-                    if (historyState.filter.isActive && historyState.entries.isNotEmpty()) {
-                        TextButton(
-                            onClick = onClearFilters,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) {
-                            Text("Clear filters")
-                        }
                     }
                 }
 
@@ -483,77 +471,107 @@ fun HistoryScreen(
                     }
                 }
 
-                val filteredEpochDay = historyState.filter.selectedEpochDay
-                if (filteredEpochDay != null) {
-                    val dayLabel = formatDayHeader(LocalDate.ofEpochDay(filteredEpochDay), today)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(MaterialTheme.shapes.small)
-                            .background(MaterialTheme.colorScheme.primaryContainer)
-                            .padding(start = 14.dp, end = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                if (historyState.filter.isActive) {
+                    val matchCount = historyState.entries.size
+                    val matchLabel = if (matchCount == 1) "1 entry" else "$matchCount entries"
+                    val filteredEpochDay = historyState.filter.selectedEpochDay
+                    val filteredCategoryId = historyState.filter.categoryId
+                    val filteredWalletId = historyState.filter.walletId
+                    val activeChips = buildList<Triple<String, String, () -> Unit>> {
+                        if (historyState.filter.searchAllMonths) {
+                            add(Triple("All months", "Remove all months filter") { onSearchAllMonthsChange(false) })
+                        }
+                        if (filteredEpochDay != null) {
+                            val dayLabel = formatDayHeader(LocalDate.ofEpochDay(filteredEpochDay), today)
+                            add(Triple("Day: $dayLabel", "Clear day filter") { onToggleDayFilter(filteredEpochDay) })
+                        }
+                        if (filteredCategoryId != null) {
+                            val catName = historyState.monthlySummary.expensesByCategory
+                                .firstOrNull { it.categoryId == filteredCategoryId }
+                                ?.categoryName
+                                ?: expenseCategories.firstOrNull { it.id == filteredCategoryId }?.name
+                                ?: "Category"
+                            add(Triple("Category: $catName", "Clear category filter") { onToggleCategoryFilter(filteredCategoryId) })
+                        }
+                        if (filteredWalletId != null) {
+                            val walletName = wallets.firstOrNull { it.wallet.id == filteredWalletId }?.wallet?.name ?: "Wallet"
+                            add(Triple("Wallet: $walletName", "Clear wallet filter") { onWalletFilterChange(null) })
+                        }
+                        if (historyState.filter.type != HistoryTypeFilter.ALL) {
+                            add(Triple(historyState.filter.type.label, "Clear type filter") { onTypeFilterChange(HistoryTypeFilter.ALL) })
+                        }
+                        if (historyState.filter.query.isNotBlank()) {
+                            add(Triple("\"${historyState.filter.query.trim()}\"", "Clear search query") { onQueryChange("") })
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text(
-                            text = "Day: $dayLabel",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(
-                            onClick = { onToggleDayFilter(filteredEpochDay) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .semantics { contentDescription = "Clear day filter" },
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "Clear",
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.clearAndSetSemantics {},
+                                text = matchLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                             )
+                            if (historyState.entries.isNotEmpty()) {
+                                TextButton(
+                                    onClick = onClearFilters,
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) {
+                                    Text("Clear filters")
+                                }
+                            }
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            activeChips.forEach { (chipLabel, removeDesc, onRemove) ->
+                                ActiveFilterChip(
+                                    label = chipLabel,
+                                    removeDescription = removeDesc,
+                                    onRemove = onRemove,
+                                )
+                            }
                         }
                     }
                 }
 
-                if (historyState.filter.categoryId != null) {
-                    val catName = remember(historyState.filter.categoryId, historyState.monthlySummary, expenseCategories) {
-                        historyState.monthlySummary.expensesByCategory
-                            .firstOrNull { it.categoryId == historyState.filter.categoryId }
-                            ?.categoryName
-                            ?: expenseCategories.firstOrNull { it.id == historyState.filter.categoryId }?.name
-                            ?: "Selected category"
-                    }
-                    Row(
+                deleteError?.let { err ->
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = extended.negativeContainer,
+                        border = BorderStroke(1.dp, extended.negative.copy(alpha = 0.35f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(MaterialTheme.shapes.small)
-                            .background(MaterialTheme.colorScheme.primaryContainer)
-                            .padding(start = 14.dp, end = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                            .semantics { liveRegion = LiveRegionMode.Polite },
                     ) {
-                        Text(
-                            text = "Category: $catName",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(
-                            onClick = { onToggleCategoryFilter(historyState.filter.categoryId) },
+                        Row(
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .semantics { contentDescription = "Clear category filter" },
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "Clear",
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.clearAndSetSemantics {},
+                                text = err,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = extended.negative,
+                                modifier = Modifier.weight(1f),
                             )
+                            TextButton(
+                                onClick = { deleteError = null },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text("Dismiss", color = extended.negative)
+                            }
                         }
                     }
                 }
@@ -568,6 +586,7 @@ fun HistoryScreen(
                         body = "Try adjusting your search or active filters.",
                         actionLabel = "Clear filters",
                         onAction = onClearFilters,
+                        icon = Icons.Rounded.Search,
                     )
                 } else {
                     EmptyState(
@@ -575,11 +594,11 @@ fun HistoryScreen(
                         body = "Tap + below to record an expense, income, or transfer.",
                         actionLabel = if (onOpenQuickAdd != null) "Log entry" else null,
                         onAction = onOpenQuickAdd,
+                        icon = Icons.AutoMirrored.Rounded.ReceiptLong,
                     )
                 }
             }
         } else {
-            // Open RHYTHM 3 ledger list: date strip headers + keyed individual LazyColumn items for smooth recycling and swipe safety.
             dateGroups.forEach { group ->
                 val date = group.date
                 val dayEntries = group.entries
@@ -595,42 +614,31 @@ fun HistoryScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         if (largeFont) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = dayLabel,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.semantics { heading() },
+                                )
                                 Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        text = dayLabel,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier
-                                            .weight(1f, fill = false)
-                                            .semantics { heading() },
-                                    )
-                                    Text(
-                                        text = "${dayEntries.size}",
+                                        text = countLabel,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier
-                                            .clip(MaterialTheme.shapes.extraSmall)
-                                            .background(extended.control)
-                                            .padding(horizontal = 7.dp, vertical = 2.dp)
-                                            .semantics { contentDescription = countLabel },
                                     )
-                                }
-                                if (dayNet != 0L) {
-                                    Text(
-                                        text = Money.formatPhp(dayNet, showSign = true),
-                                        style = PitakaAmountStyles.compact,
-                                        color = if (dayNet > 0L) extended.positive else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .clip(MaterialTheme.shapes.extraSmall)
-                                            .background(if (dayNet > 0L) extended.positiveContainer else extended.control)
-                                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                                    )
+                                    if (dayNet != 0L) {
+                                        Text(
+                                            text = Money.formatPhp(dayNet, showSign = true),
+                                            style = PitakaAmountStyles.compact,
+                                            color = if (dayNet > 0L) extended.positive else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
                         } else {
@@ -643,13 +651,13 @@ fun HistoryScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .padding(end = 8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
                                         text = dayLabel,
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier
@@ -657,14 +665,10 @@ fun HistoryScreen(
                                             .semantics { heading() },
                                     )
                                     Text(
-                                        text = "${dayEntries.size}",
+                                        text = countLabel,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier
-                                            .clip(MaterialTheme.shapes.extraSmall)
-                                            .background(extended.control)
-                                            .padding(horizontal = 7.dp, vertical = 2.dp)
-                                            .semantics { contentDescription = countLabel },
+                                        maxLines = 1,
                                     )
                                 }
                                 if (dayNet != 0L) {
@@ -674,10 +678,6 @@ fun HistoryScreen(
                                         color = if (dayNet > 0L) extended.positive else MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .clip(MaterialTheme.shapes.extraSmall)
-                                            .background(if (dayNet > 0L) extended.positiveContainer else extended.control)
-                                            .padding(horizontal = 8.dp, vertical = 3.dp),
                                     )
                                 }
                             }
@@ -709,7 +709,19 @@ fun HistoryScreen(
                                 onClick = { editingSingleId = entry.id },
                                 onDelete = {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    scope.launch { onDeleteTransaction(entry.id) }
+                                    deleteError = null
+                                    scope.launch {
+                                        onDeleteTransaction(entry.id).onFailure { err ->
+                                            deleteError = err.message ?: "Could not delete entry."
+                                        }
+                                    }
+                                },
+                                onSwipeDelete = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    deleteError = null
+                                    onDeleteTransaction(entry.id).onFailure { err ->
+                                        deleteError = err.message ?: "Could not delete entry."
+                                    }
                                 },
                             )
 
@@ -757,16 +769,55 @@ fun HistoryScreen(
 }
 
 @Composable
+private fun ActiveFilterChip(
+    label: String,
+    removeDescription: String,
+    onRemove: () -> Unit,
+) {
+    Surface(
+        onClick = onRemove,
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "$label, $removeDescription"
+            },
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun MonthlySummaryHero(
     summary: MonthlySummary,
     dailySpend: List<DailySpendPoint>,
     selectedCategoryId: String?,
     selectedEpochDay: Long?,
-    expanded: Boolean,
-    dailySpendExpanded: Boolean,
+    breakdownExpanded: Boolean,
+    selectedBreakdownTab: HistoryBreakdownTab,
     reducedMotion: Boolean,
-    onToggleExpanded: () -> Unit,
-    onToggleDailySpend: () -> Unit,
+    onToggleBreakdown: () -> Unit,
+    onSelectBreakdownTab: (HistoryBreakdownTab) -> Unit,
     onToggleCategory: (String) -> Unit,
     onToggleDay: (Long) -> Unit,
 ) {
@@ -787,16 +838,27 @@ private fun MonthlySummaryHero(
     } else {
         Money.formatPhp(0L)
     }
-    val totalFlow = (summary.incomeCentavos + summary.expenseCentavos).coerceAtLeast(1L)
-    val incomeRatio = if (summary.incomeCentavos + summary.expenseCentavos > 0L) {
-        (summary.incomeCentavos.toFloat() / totalFlow.toFloat()).coerceIn(0f, 1f)
+    val totalFlowRaw = summary.incomeCentavos + summary.expenseCentavos
+    val hasFlow = totalFlowRaw > 0L
+    val incomeRatio = if (hasFlow) {
+        (summary.incomeCentavos.toFloat() / totalFlowRaw.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    val expenseRatio = if (hasFlow) {
+        (summary.expenseCentavos.toFloat() / totalFlowRaw.toFloat()).coerceIn(0f, 1f)
     } else 0f
     val animatedIncomeRatioState = animateFloatAsState(
         targetValue = incomeRatio,
         animationSpec = if (reducedMotion) snap() else tween(PitakaMotion.EnterMs, easing = PitakaMotion.EaseOutExpo),
         label = "historyIncomeRatio",
     )
+    val animatedExpenseRatioState = animateFloatAsState(
+        targetValue = expenseRatio,
+        animationSpec = if (reducedMotion) snap() else tween(PitakaMotion.EnterMs, easing = PitakaMotion.EaseOutExpo),
+        label = "historyExpenseRatio",
+    )
     val incomeSharePct = (incomeRatio * 100f).roundToInt()
+    val expenseSharePct = if (hasFlow) (100 - incomeSharePct).coerceAtLeast(0) else 0
+    val hasCategories = summary.expensesByCategory.isNotEmpty()
     val hasDailyActivity = remember(dailySpend) {
         dailySpend.any { it.expenseCentavos > 0L || it.incomeCentavos > 0L }
     }
@@ -838,8 +900,8 @@ private fun MonthlySummaryHero(
                             .height(6.dp)
                             .clip(CircleShape)
                             .semantics {
-                                contentDescription = if (summary.incomeCentavos + summary.expenseCentavos > 0L) {
-                                    "Monthly flow ratio: $incomeSharePct percent income"
+                                contentDescription = if (hasFlow) {
+                                    "Monthly flow ratio: $incomeSharePct percent income, $expenseSharePct percent expenses"
                                 } else {
                                     "No cashflow recorded yet"
                                 }
@@ -847,11 +909,26 @@ private fun MonthlySummaryHero(
                             .drawBehind {
                                 val corner = CornerRadius(size.height / 2f, size.height / 2f)
                                 drawRoundRect(color = hero.track, cornerRadius = corner)
-                                val fillW = size.width * animatedIncomeRatioState.value.coerceIn(0f, 1f)
-                                if (fillW > 0.5f) {
+                                val inc = animatedIncomeRatioState.value.coerceIn(0f, 1f)
+                                val exp = animatedExpenseRatioState.value.coerceIn(0f, 1f)
+                                val hasBoth = inc > 0.005f && exp > 0.005f
+                                val gapPx = if (hasBoth) 3.dp.toPx() else 0f
+                                val usableW = (size.width - gapPx).coerceAtLeast(0f)
+                                val incW = usableW * inc
+                                val expW = usableW * exp
+                                if (incW > 0.5f) {
                                     drawRoundRect(
                                         color = mintOnVault,
-                                        size = Size(fillW, size.height),
+                                        size = Size(incW, size.height),
+                                        cornerRadius = corner,
+                                    )
+                                }
+                                if (expW > 0.5f) {
+                                    val expLeft = if (incW > 0.5f) incW + gapPx else 0f
+                                    drawRoundRect(
+                                        color = coralOnVault,
+                                        topLeft = Offset(expLeft, 0f),
+                                        size = Size(expW.coerceAtMost((size.width - expLeft).coerceAtLeast(0f)), size.height),
                                         cornerRadius = corner,
                                     )
                                 }
@@ -943,65 +1020,64 @@ private fun MonthlySummaryHero(
             }
         }
 
-        if (summary.expensesByCategory.isNotEmpty()) {
+        if (hasCategories || hasDailyActivity) {
+            val effectiveTab = when {
+                selectedBreakdownTab == HistoryBreakdownTab.CATEGORIES && !hasCategories -> HistoryBreakdownTab.DAILY
+                selectedBreakdownTab == HistoryBreakdownTab.DAILY && !hasDailyActivity -> HistoryBreakdownTab.CATEGORIES
+                else -> selectedBreakdownTab
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 SectionHeader(
-                    title = "Spending by category",
-                    actionLabel = if (expanded) "Hide" else "Show",
-                    onActionClick = onToggleExpanded,
+                    title = "Month breakdown",
+                    actionLabel = if (breakdownExpanded) "Hide" else "Show",
+                    onActionClick = onToggleBreakdown,
                 )
                 AnimatedVisibility(
-                    visible = expanded,
+                    visible = breakdownExpanded,
                     enter = if (reducedMotion) EnterTransition.None else expandVertically(tween(220, easing = PitakaMotion.EaseOutExpo)) + fadeIn(tween(160)),
                     exit = if (reducedMotion) ExitTransition.None else shrinkVertically(tween(150)) + fadeOut(tween(110)),
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CategoryDonutChart(
-                            categories = summary.expensesByCategory,
-                            totalExpenseCentavos = summary.expenseCentavos,
-                            selectedCategoryId = selectedCategoryId,
-                            onToggleCategory = onToggleCategory,
-                            reducedMotion = reducedMotion,
-                        )
-                        CategorySpendBarList(
-                            categories = summary.expensesByCategory,
-                            totalExpenseCentavos = summary.expenseCentavos,
-                            selectedCategoryId = selectedCategoryId,
-                            reducedMotion = reducedMotion,
-                            onToggleCategory = onToggleCategory,
-                        )
-                    }
-                }
-                PitakaDivider()
-            }
-        }
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (hasCategories && hasDailyActivity) {
+                            PitakaSlidingSegmentBar(
+                                options = HistoryBreakdownTab.entries,
+                                selectedOption = effectiveTab,
+                                labelFor = { it.label },
+                                onSelect = onSelectBreakdownTab,
+                                reducedMotion = reducedMotion,
+                            )
+                        }
+                        when (effectiveTab) {
+                            HistoryBreakdownTab.CATEGORIES -> {
+                                CategoryProportionRibbon(
+                                    categories = summary.expensesByCategory,
+                                    totalExpenseCentavos = summary.expenseCentavos,
+                                    selectedCategoryId = selectedCategoryId,
+                                )
+                                CategorySpendBarList(
+                                    categories = summary.expensesByCategory,
+                                    totalExpenseCentavos = summary.expenseCentavos,
+                                    selectedCategoryId = selectedCategoryId,
+                                    reducedMotion = reducedMotion,
+                                    onToggleCategory = onToggleCategory,
+                                )
+                            }
 
-        if (hasDailyActivity) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                SectionHeader(
-                    title = "Daily spending",
-                    actionLabel = if (dailySpendExpanded) "Hide" else "Show",
-                    onActionClick = onToggleDailySpend,
-                )
-                AnimatedVisibility(
-                    visible = dailySpendExpanded,
-                    enter = if (reducedMotion) EnterTransition.None else expandVertically(tween(220, easing = PitakaMotion.EaseOutExpo)) + fadeIn(tween(160)),
-                    exit = if (reducedMotion) ExitTransition.None else shrinkVertically(tween(150)) + fadeOut(tween(110)),
-                ) {
-                    DailySpendBarChart(
-                        points = dailySpend,
-                        selectedEpochDay = selectedEpochDay,
-                        onToggleDay = onToggleDay,
-                        reducedMotion = reducedMotion,
-                    )
+                            HistoryBreakdownTab.DAILY -> {
+                                DailySpendBarChart(
+                                    points = dailySpend,
+                                    selectedEpochDay = selectedEpochDay,
+                                    onToggleDay = onToggleDay,
+                                    reducedMotion = reducedMotion,
+                                )
+                            }
+                        }
+                    }
                 }
                 PitakaDivider()
             }
@@ -1016,13 +1092,28 @@ private fun SwipeableSingleHistoryRow(
     iconHint: String?,
     onClick: () -> Unit,
     onDelete: () -> Unit,
+    onSwipeDelete: suspend () -> Result<Unit>,
 ) {
     val extended = PitakaThemeDefaults.colors
-    val dismissState = rememberSwipeToDismissBoxState()
+    val density = LocalDensity.current
+    val dismissState = remember(entry.id, density) {
+        SwipeToDismissBoxState(
+            initialValue = SwipeToDismissBoxValue.Settled,
+            positionalThreshold = { with(density) { 56.dp.toPx() } },
+        )
+    }
+    val currentOnSwipeDelete by rememberUpdatedState(onSwipeDelete)
 
-    if (dismissState.currentValue != SwipeToDismissBoxValue.Settled) {
-        LaunchedEffect(dismissState) {
-            dismissState.reset()
+    LaunchedEffect(dismissState, dismissState.settledValue) {
+        when (dismissState.settledValue) {
+            SwipeToDismissBoxValue.EndToStart -> {
+                currentOnSwipeDelete()
+                dismissState.reset()
+            }
+            SwipeToDismissBoxValue.StartToEnd -> {
+                dismissState.reset()
+            }
+            SwipeToDismissBoxValue.Settled -> Unit
         }
     }
 
@@ -1030,11 +1121,6 @@ private fun SwipeableSingleHistoryRow(
         state = dismissState,
         enableDismissFromStartToEnd = false,
         enableDismissFromEndToStart = true,
-        onDismiss = { value ->
-            if (value == SwipeToDismissBoxValue.EndToStart) {
-                onDelete()
-            }
-        },
         backgroundContent = {
             val isRevealed = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart ||
                 dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart
@@ -1122,7 +1208,7 @@ private fun SingleHistoryRow(
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    val subtitle = if (entry.note.isNotBlank()) "${entry.walletName} · ${entry.note}" else entry.walletName
+    val subtitle = if (entry.note.isNotBlank()) "${entry.walletName}, ${entry.note}" else entry.walletName
 
     PitakaListRow(
         title = title,
@@ -1174,11 +1260,23 @@ private fun TransferHistoryRow(
     entry: HistoryEntry.Transfer,
     onClick: () -> Unit,
 ) {
+    val largeFont = LocalDensity.current.fontScale >= 1.35f
+    val transferSpoken = buildString {
+        append("Transfer from ${entry.fromWalletName} to ${entry.toWalletName}, ${Money.formatPhp(entry.amountCentavos)}")
+        if (entry.feeCentavos > 0L) {
+            append(", transfer fee ${Money.formatPhp(entry.feeCentavos)} from ${entry.fromWalletName}")
+        }
+        if (entry.note.isNotBlank()) {
+            append(", ${entry.note}")
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics(mergeDescendants = true) {}
+            .clickable(role = Role.Button, onClickLabel = "Edit transfer", onClick = onClick)
+            .semantics(mergeDescendants = true) {
+                contentDescription = transferSpoken
+            }
             .heightIn(min = 64.dp)
             .padding(vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1198,21 +1296,19 @@ private fun TransferHistoryRow(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text = "Transfer · ${entry.fromWalletName} → ${entry.toWalletName}",
+                    text = "From ${entry.fromWalletName} to ${entry.toWalletName}",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (entry.note.isNotBlank()) {
-                    Text(
-                        text = entry.note,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Text(
+                    text = if (entry.note.isNotBlank()) "Transfer, ${entry.note}" else "Transfer",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             Text(
                 text = Money.formatPhp(entry.amountCentavos),
@@ -1223,26 +1319,52 @@ private fun TransferHistoryRow(
             )
         }
         if (entry.feeCentavos > 0L) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 54.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Transfer fee · ${entry.fromWalletName}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = Money.formatPhp(-entry.feeCentavos),
-                    style = PitakaAmountStyles.compact,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            if (largeFont) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 54.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "Transfer fee (${entry.fromWalletName})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = Money.formatPhp(-entry.feeCentavos),
+                        style = PitakaAmountStyles.compact,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 54.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Transfer fee (${entry.fromWalletName})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = Money.formatPhp(-entry.feeCentavos),
+                        style = PitakaAmountStyles.compact,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }

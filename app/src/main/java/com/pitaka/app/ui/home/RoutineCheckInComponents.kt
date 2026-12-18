@@ -1,23 +1,31 @@
 package com.pitaka.app.ui.home
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -26,10 +34,15 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,7 +53,9 @@ import com.pitaka.app.domain.model.RoutineSuggestion
 import com.pitaka.app.domain.model.TransactionType
 import com.pitaka.app.ui.components.CategoryIcon
 import com.pitaka.app.ui.components.PitakaDivider
+import com.pitaka.app.ui.components.PitakaMotion
 import com.pitaka.app.ui.components.SectionHeader
+import com.pitaka.app.ui.components.rememberReducedMotionEnabled
 import com.pitaka.app.ui.routines.PendingRoutineQueueRow
 import com.pitaka.app.ui.theme.PitakaAmountStyles
 import com.pitaka.app.ui.theme.PitakaThemeDefaults
@@ -58,6 +73,10 @@ internal fun HomePendingRoutinesSection(
     onOpenRoutines: () -> Unit,
     modifier: Modifier = Modifier,
     actionsEnabled: Boolean = true,
+    clearedOccurrenceIds: Set<String> = emptySet(),
+    reducedMotion: Boolean = rememberReducedMotionEnabled(),
+    errorMessage: String? = null,
+    onDismissError: (() -> Unit)? = null,
 ) {
     if (pendingRoutines.isEmpty()) return
     val extended = PitakaThemeDefaults.colors
@@ -71,9 +90,9 @@ internal fun HomePendingRoutinesSection(
     Column(modifier = modifier.fillMaxWidth()) {
         SectionHeader(
             title = if (pendingRoutines.size == 1) {
-                "Routine to confirm"
+                "Due routines"
             } else {
-                "Routines to confirm (${pendingRoutines.size})"
+                "Due routines (${pendingRoutines.size})"
             },
             actionLabel = "Manage",
             onActionClick = onOpenRoutines,
@@ -81,8 +100,8 @@ internal fun HomePendingRoutinesSection(
 
         Surface(
             shape = MaterialTheme.shapes.medium,
-            color = extended.fill,
-            border = BorderStroke(1.dp, extended.divider),
+            color = extended.resiboPaper,
+            border = BorderStroke(1.dp, extended.resiboBorder),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
@@ -90,35 +109,83 @@ internal fun HomePendingRoutinesSection(
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 6.dp),
             ) {
+                if (errorMessage != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp)
+                            .clip(MaterialTheme.shapes.small)
+                            .background(extended.negativeContainer)
+                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = extended.negative,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (onDismissError != null) {
+                            IconButton(onClick = onDismissError) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Dismiss error",
+                                    tint = extended.negative,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
                 pendingRoutines.forEachIndexed { index, item ->
                     key(item.occurrence.id) {
                         val resolvedWalletId = item.rule.defaultWalletId ?: defaultWalletId
-                        PendingRoutineQueueRow(
-                            item = item,
-                            todayEpochDay = todayEpochDay,
-                            onTapEdit = { onEditAndConfirm(item) },
-                            onQuickConfirm = {
-                                if (resolvedWalletId != null) {
-                                    onQuickConfirm(item, resolvedWalletId)
-                                } else {
-                                    onEditAndConfirm(item)
-                                }
+                        AnimatedVisibility(
+                            visible = item.occurrence.id !in clearedOccurrenceIds,
+                            exit = if (reducedMotion) {
+                                ExitTransition.None
+                            } else {
+                                shrinkVertically(tween(PitakaMotion.ExitMs, easing = PitakaMotion.EaseOutExpo)) +
+                                    fadeOut(tween(140))
                             },
-                            onSkip = { onSkip(item.occurrence.id) },
-                        )
-                        if (index < pendingRoutines.lastIndex) {
-                            PitakaDivider(startIndent = 54.dp)
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                PendingRoutineQueueRow(
+                                    item = item,
+                                    todayEpochDay = todayEpochDay,
+                                    actionsEnabled = actionsEnabled,
+                                    onTapEdit = { onEditAndConfirm(item) },
+                                    onQuickConfirm = {
+                                        if (resolvedWalletId != null) {
+                                            onQuickConfirm(item, resolvedWalletId)
+                                        } else {
+                                            onEditAndConfirm(item)
+                                        }
+                                    },
+                                    onSkip = { onSkip(item.occurrence.id) },
+                                )
+                                if (index < pendingRoutines.lastIndex) {
+                                    PitakaDivider(startIndent = 54.dp)
+                                }
+                            }
                         }
                     }
                 }
 
                 if (showAllActions) {
-                    PitakaDivider()
+                    DashedSlipDivider(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                    )
                     if (largeFont) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 8.dp, bottom = 6.dp),
+                                .padding(top = 4.dp, bottom = 6.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             if (pendingRoutines.size >= 2) {
@@ -151,7 +218,7 @@ internal fun HomePendingRoutinesSection(
                                         .heightIn(min = 48.dp),
                                 ) {
                                     Text(
-                                        text = "Skip old ($missedCount)",
+                                        text = "Skip missed ($missedCount)",
                                         color = extended.warning,
                                     )
                                 }
@@ -161,7 +228,7 @@ internal fun HomePendingRoutinesSection(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 6.dp, bottom = 4.dp),
+                                .padding(top = 2.dp, bottom = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -175,7 +242,7 @@ internal fun HomePendingRoutinesSection(
                                     modifier = Modifier.heightIn(min = 48.dp),
                                 ) {
                                     Text(
-                                        text = "Skip old ($missedCount)",
+                                        text = "Skip missed ($missedCount)",
                                         color = extended.warning,
                                     )
                                 }
@@ -208,6 +275,21 @@ internal fun HomePendingRoutinesSection(
 }
 
 @Composable
+internal fun DashedSlipDivider(modifier: Modifier = Modifier) {
+    val dashColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+    Canvas(modifier = modifier.height(1.dp)) {
+        val dash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()), 0f)
+        drawLine(
+            color = dashColor,
+            start = Offset(0f, size.height / 2f),
+            end = Offset(size.width, size.height / 2f),
+            strokeWidth = 1.dp.toPx(),
+            pathEffect = dash,
+        )
+    }
+}
+
+@Composable
 internal fun HomeRoutineSuggestionStrip(
     suggestion: RoutineSuggestion,
     onSetUp: (RoutineSuggestion) -> Unit,
@@ -220,130 +302,108 @@ internal fun HomeRoutineSuggestionStrip(
     val isIncome = suggestion.direction == PlannedFlowDirection.INCOME
     val amountText = (if (isIncome) "+" else "") + Money.formatPhp(suggestion.suggestedAmountCentavos)
 
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = extended.fill,
-        border = BorderStroke(1.dp, extended.divider),
-        modifier = modifier.fillMaxWidth(),
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .background(extended.control)
+            .padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                CategoryIcon(
-                    categoryName = suggestion.categoryName,
-                    transactionType = if (isIncome) TransactionType.INCOME else TransactionType.EXPENSE,
-                    iconHint = suggestion.categoryIconKey,
-                    size = 36.dp,
+            CategoryIcon(
+                categoryName = suggestion.categoryName,
+                transactionType = if (isIncome) TransactionType.INCOME else TransactionType.EXPENSE,
+                iconHint = suggestion.categoryIconKey,
+                size = 36.dp,
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = suggestion.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = if (largeFont) 2 else 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { heading() },
                 )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = "${suggestion.title} · Suggested routine",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = if (largeFont) 2 else 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.semantics { heading() },
-                        )
-                    }
-                    Text(
-                        text = suggestion.reasonSummary,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                IconButton(onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onDismiss(suggestion.signature)
-                }) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Dismiss routine suggestion",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Text(
+                    text = suggestion.reasonSummary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onDismiss(suggestion.signature)
+            }) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Dismiss routine suggestion",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        if (largeFont) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = amountText,
+                    style = PitakaAmountStyles.row,
+                    color = if (isIncome) extended.positive else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                OutlinedButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSetUp(suggestion)
+                    },
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text("Set up routine")
                 }
             }
-
-            if (largeFont) {
-                Column(
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = amountText,
+                    style = PitakaAmountStyles.row,
+                    color = if (isIncome) extended.positive else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(end = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .weight(1f, fill = false)
+                        .padding(end = 8.dp),
+                )
+                OutlinedButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSetUp(suggestion)
+                    },
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Text(
-                        text = amountText,
-                        style = PitakaAmountStyles.row,
-                        color = if (isIncome) extended.positive else MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    FilledTonalButton(
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSetUp(suggestion)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp),
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
-                    ) {
-                        Text("Set up routine")
-                    }
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(end = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = amountText,
-                        style = PitakaAmountStyles.row,
-                        color = if (isIncome) extended.positive else MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .padding(end = 8.dp),
-                    )
-                    FilledTonalButton(
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSetUp(suggestion)
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
-                    ) {
-                        Text("Set up routine")
-                    }
+                    Text("Set up routine")
                 }
             }
         }

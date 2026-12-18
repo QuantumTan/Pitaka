@@ -162,7 +162,10 @@ data class BrandHeroCardColors(
     val positiveAccent: Color = Color(0xFFA8F9CA),
     val negativeAccent: Color = Color(0xFFFFD4D0),
     val warningAccent: Color = Color(0xFFFFE2AB),
-)
+) {
+    /** High-contrast solid backdrop for colored status badges on hero surfaces (>= 6.5:1 AA). */
+    val badgeSurface: Color get() = footerSurface
+}
 
 @Immutable
 data class PitakaExtendedColors(
@@ -170,6 +173,7 @@ data class PitakaExtendedColors(
     val divider: Color,
     val fill: Color,
     val control: Color,
+    val chartMutedInk: Color,
     val positive: Color,
     val positiveContainer: Color,
     val warning: Color,
@@ -358,6 +362,7 @@ val LightPitakaExtendedColors = PitakaExtendedColors(
     divider = LightDivider,
     fill = LightFill,
     control = LightControl,
+    chartMutedInk = Color(0xFF6B7280),
     positive = LightGreen,
     positiveContainer = LightGreenContainer,
     warning = LightAmber,
@@ -382,6 +387,7 @@ val DarkPitakaExtendedColors = PitakaExtendedColors(
     divider = DarkDivider,
     fill = DarkSheet,
     control = DarkRaised,
+    chartMutedInk = Color(0xFF8A94A6),
     positive = DarkGreen,
     positiveContainer = DarkGreenContainer,
     warning = DarkAmber,
@@ -805,11 +811,11 @@ fun ThemePalette.displayName(): String = when (this) {
 }
 
 fun ThemePalette.tagline(): String = when (this) {
-    ThemePalette.COBALT -> "Classic passbook blue · Warm paper"
-    ThemePalette.EMERALD -> "Banknote green · Crisp ledger"
-    ThemePalette.CLAY -> "Terracotta pottery · Sun-warmed paper"
-    ThemePalette.INDIGO -> "Deep ink violet · Cool parchment"
-    ThemePalette.PLUM -> "Hibiscus berry · Soft rose paper"
+    ThemePalette.COBALT -> "Classic passbook blue on warm paper"
+    ThemePalette.EMERALD -> "Banknote green on crisp ledger paper"
+    ThemePalette.CLAY -> "Terracotta clay on sun-warmed paper"
+    ThemePalette.INDIGO -> "Deep ink violet on cool parchment"
+    ThemePalette.PLUM -> "Hibiscus berry on soft rose paper"
 }
 
 val LocalPitakaColors = staticCompositionLocalOf { LightPitakaExtendedColors }

@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.activity.ComponentDialog
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -19,6 +21,7 @@ import com.pitaka.app.di.AppContainer
 import com.pitaka.app.ui.theme.PitakaTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -134,8 +137,8 @@ class PitakaBackNavigationTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Profile").assertIsDisplayed()
 
-        // Profile -> Wallets (via hero stat tile)
-        composeRule.onNodeWithText("Wallets").performClick()
+        // Profile -> Wallets (via Passbook summary pill)
+        composeRule.onNodeWithText("wallet", substring = true, ignoreCase = true).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Wallets").assertIsDisplayed()
 
@@ -248,7 +251,7 @@ class PitakaBackNavigationTest {
         // Home -> Wallets -> Add wallet sheet
         composeRule.onNodeWithText("Everyday wallets").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Add wallet").performClick()
+        composeRule.onAllNodesWithText("Add wallet").onFirst().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("New wallet").assertIsDisplayed()
 
@@ -346,10 +349,14 @@ class PitakaBackNavigationTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Pitaka locked").assertIsDisplayed()
+        composeRule.onNodeWithText("Pitaka is locked").assertIsDisplayed()
+        assertEquals(
+            "AppLockGate background must not expose a dead clickable node",
+            2,
+            composeRule.onAllNodes(hasClickAction()).fetchSemanticsNodes().size,
+        )
 
         pressSystemBack()
-        // AppLockGate exits rather than bypassing the lock
         assertTrue("Back on AppLockGate must exit app and never bypass lock", composeRule.activity.isFinishing)
     }
 
@@ -390,7 +397,9 @@ class PitakaBackNavigationTest {
         // 2. Visit Bills & Utang, switch to the Bills segment, then return to Home.
         composeRule.onNodeWithContentDescription("Bills & Utang").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Bills").performClick()
+        composeRule.onNode(
+            hasText("Bills") and hasContentDescription("Bills & Utang", substring = true).not(),
+        ).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("No bills yet").assertIsDisplayed()
 

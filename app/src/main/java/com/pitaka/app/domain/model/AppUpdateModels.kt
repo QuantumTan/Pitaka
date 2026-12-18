@@ -62,6 +62,25 @@ data class PendingUpdateInstall(
     val apkFilePath: String,
 )
 
+enum class UpdateErrorKind {
+    NETWORK_OFFLINE,
+    TIMEOUT,
+    RATE_LIMITED,
+    SERVER_ERROR,
+    RELEASE_MALFORMED,
+    INSUFFICIENT_STORAGE,
+    DOWNLOAD_INTERRUPTED,
+    CORRUPT_APK,
+    INSTALL_FILE_MISSING,
+    SIGNATURE_MISMATCH,
+    PACKAGE_MISMATCH,
+    VERSION_DOWNGRADE,
+    INCOMPATIBLE_DEVICE,
+    INSTALL_BLOCKED,
+    INSTALL_FAILED,
+    UNKNOWN,
+}
+
 sealed interface AppUpdateState {
     data object Idle : AppUpdateState
 
@@ -102,11 +121,53 @@ sealed interface AppUpdateState {
         val apkFilePath: String,
     ) : AppUpdateState
 
-    data class Error(
-        val message: String,
-        val update: AvailableUpdate? = null,
-        val isDownloadError: Boolean = false,
+    data class Installing(
+        val update: AvailableUpdate,
+        val apkFilePath: String,
     ) : AppUpdateState
+
+    data class Error(
+        val kind: UpdateErrorKind,
+        val title: String,
+        val message: String,
+        val guidance: String? = null,
+        val technicalDetail: String? = null,
+        val update: AvailableUpdate? = null,
+        val apkFilePath: String? = null,
+    ) : AppUpdateState {
+        val isDownloadError: Boolean
+            get() = kind in DOWNLOAD_ERROR_KINDS
+
+        val canRetryDownload: Boolean
+            get() = update != null && kind in RETRY_DOWNLOAD_KINDS
+
+        val canRetryInstall: Boolean
+            get() = update != null && apkFilePath != null && kind in RETRY_INSTALL_KINDS
+
+        val suggestsBackupAndReinstall: Boolean
+            get() = kind == UpdateErrorKind.SIGNATURE_MISMATCH ||
+                kind == UpdateErrorKind.PACKAGE_MISMATCH ||
+                kind == UpdateErrorKind.VERSION_DOWNGRADE
+
+        companion object {
+            private val DOWNLOAD_ERROR_KINDS = setOf(
+                UpdateErrorKind.DOWNLOAD_INTERRUPTED,
+                UpdateErrorKind.INSUFFICIENT_STORAGE,
+                UpdateErrorKind.CORRUPT_APK,
+                UpdateErrorKind.INSTALL_FILE_MISSING,
+            )
+            private val RETRY_DOWNLOAD_KINDS = setOf(
+                UpdateErrorKind.DOWNLOAD_INTERRUPTED,
+                UpdateErrorKind.CORRUPT_APK,
+                UpdateErrorKind.INSTALL_FILE_MISSING,
+                UpdateErrorKind.INSUFFICIENT_STORAGE,
+            )
+            private val RETRY_INSTALL_KINDS = setOf(
+                UpdateErrorKind.INSTALL_FAILED,
+                UpdateErrorKind.INSTALL_BLOCKED,
+            )
+        }
+    }
 }
 
 fun formatUpdateByteSize(bytes: Long): String {

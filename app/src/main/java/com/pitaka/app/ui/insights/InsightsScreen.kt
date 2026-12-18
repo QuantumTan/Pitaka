@@ -25,8 +25,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -36,6 +36,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -78,13 +80,12 @@ import com.pitaka.app.domain.model.Category
 import com.pitaka.app.domain.model.CategoryBudgetProgress
 import com.pitaka.app.domain.model.InsightsRange
 import com.pitaka.app.domain.model.TransactionType
-import com.pitaka.app.ui.components.CategoryDonutChart
 import com.pitaka.app.ui.components.CategoryIcon
+import com.pitaka.app.ui.components.CategoryProportionRibbon
 import com.pitaka.app.ui.components.CategorySpendBarList
 import com.pitaka.app.ui.components.DailySpendBarChart
 import com.pitaka.app.ui.components.EmptyState
 import com.pitaka.app.ui.components.IncomeExpenseBarChart
-import com.pitaka.app.ui.components.LabelValueRow
 import com.pitaka.app.ui.components.PitakaChip
 import com.pitaka.app.ui.components.PitakaDivider
 import com.pitaka.app.ui.components.PitakaListRow
@@ -95,13 +96,13 @@ import com.pitaka.app.ui.components.RollingPesoText
 import com.pitaka.app.ui.components.ScreenTitle
 import com.pitaka.app.ui.components.clearFocusOnDone
 import com.pitaka.app.ui.components.SectionHeader
-import com.pitaka.app.ui.components.passbookSpineCraft
 import com.pitaka.app.ui.components.pitakaScreenContentPadding
 import com.pitaka.app.ui.components.rememberReducedMotionEnabled
 import com.pitaka.app.ui.theme.PitakaAmountStyles
 import com.pitaka.app.ui.theme.PitakaExtendedColors
 import com.pitaka.app.ui.theme.PitakaThemeDefaults
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -150,13 +151,24 @@ fun InsightsScreen(
 
     val windowLabel = remember(state.anchorMonth, state.range) {
         val startMonth = state.anchorMonth.minusMonths((state.range.monthCount - 1).toLong())
-        "${formatMonthShortYear(startMonth)} – ${formatMonthShortYear(state.anchorMonth)}"
+        "${formatMonthShortYear(startMonth)} to ${formatMonthShortYear(state.anchorMonth)}"
+    }
+    val selectedMonthName = remember(state.selectedMonth) {
+        state.selectedMonth.month.getDisplayName(TextStyle.FULL, Locale.US)
     }
     val selectedMonthFull = remember(state.selectedMonth) {
-        "${state.selectedMonth.month.getDisplayName(TextStyle.FULL, Locale.US)} ${state.selectedMonth.year}"
+        "$selectedMonthName ${state.selectedMonth.year}"
     }
     val selectedMonthShort = remember(state.selectedMonth) {
         state.selectedMonth.month.getDisplayName(TextStyle.SHORT, Locale.US)
+    }
+    val budgetPaceFraction = remember(state.selectedMonth) {
+        val today = LocalDate.now()
+        if (YearMonth.from(today) == state.selectedMonth) {
+            (today.dayOfMonth.toFloat() / state.selectedMonth.lengthOfMonth().toFloat()).coerceIn(0.03f, 0.97f)
+        } else {
+            null
+        }
     }
 
     val selectedPoint = remember(state.overview.monthlySeries, state.selectedMonth) {
@@ -202,24 +214,6 @@ fun InsightsScreen(
                 onSelect = { section = it },
                 reducedMotion = reducedMotion,
             )
-            if (section == InsightsSection.CASHFLOW) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    InsightsRange.entries.forEach { rangeOption ->
-                        PitakaChip(
-                            label = rangeOption.label,
-                            selected = state.range == rangeOption,
-                            onClick = { onSelectRange(rangeOption) },
-                            reducedMotion = reducedMotion,
-                        )
-                    }
-                }
-            }
             Spacer(modifier = Modifier.height(8.dp))
             val isBudgetsSection = section == InsightsSection.BUDGETS
             Row(
@@ -273,6 +267,48 @@ fun InsightsScreen(
                     )
                 }
             }
+            if (!isBudgetsSection) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 10.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    InsightsRange.entries.forEach { rangeOption ->
+                        PitakaChip(
+                            label = rangeOption.label,
+                            selected = state.range == rangeOption,
+                            onClick = { onSelectRange(rangeOption) },
+                            reducedMotion = reducedMotion,
+                        )
+                    }
+                    if (state.wallets.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 2.dp)
+                                .width(1.dp)
+                                .height(22.dp)
+                                .background(extended.divider),
+                        )
+                        PitakaChip(
+                            label = "All wallets",
+                            selected = state.selectedWalletId == null,
+                            onClick = { onSelectWalletFilter(null) },
+                            reducedMotion = reducedMotion,
+                        )
+                        state.wallets.forEach { item ->
+                            PitakaChip(
+                                label = item.wallet.name,
+                                selected = state.selectedWalletId == item.wallet.id,
+                                onClick = { onSelectWalletFilter(item.wallet.id) },
+                                reducedMotion = reducedMotion,
+                            )
+                        }
+                    }
+                }
+            }
             PitakaDivider()
         }
 
@@ -287,10 +323,16 @@ fun InsightsScreen(
             val overview = state.budgetOverview
             if (overview.budgetedCategories.isEmpty()) {
                 item(key = "budgets_empty", contentType = "empty") {
+                    val firstUnbudgeted = overview.unbudgetedCategories.firstOrNull()
                     Spacer(modifier = Modifier.height(12.dp))
                     EmptyState(
                         title = "No monthly limits yet",
-                        body = "Set calm monthly spending plans on any category below. Budgets never change your wallet balances.",
+                        body = "Set monthly spending limits on any category below. Budgets track spending without changing wallet balances.",
+                        icon = Icons.Rounded.Tune,
+                        actionLabel = if (firstUnbudgeted != null) "Set first limit" else null,
+                        onAction = if (firstUnbudgeted != null) {
+                            { editingBudgetCategoryId = firstUnbudgeted.category.id }
+                        } else null,
                     )
                 }
             } else {
@@ -298,6 +340,7 @@ fun InsightsScreen(
                     val totalProgress = if (overview.totalPlannedCentavos > 0L) {
                         (overview.totalBudgetedSpentCentavos.toFloat() / overview.totalPlannedCentavos.toFloat()).coerceIn(0f, 1f)
                     } else 0f
+                    val totalProgressPct = (totalProgress * 100f).roundToInt()
                     val animatedTotalProgress by animateFloatAsState(
                         targetValue = totalProgress,
                         animationSpec = if (reducedMotion) snap() else tween(360, easing = PitakaMotion.EaseOutExpo),
@@ -310,8 +353,8 @@ fun InsightsScreen(
                     }
                     val hero = extended.brandHero
                     val mintOnBlue = hero.positiveAccent
-                    val amberOnBlue = hero.warningAccent
-                    val barColor = if (overview.isOverPlan) amberOnBlue else mintOnBlue
+                    val coralOnBlue = hero.negativeAccent
+                    val barColor = if (overview.isOverPlan) coralOnBlue else mintOnBlue
 
                     Spacer(modifier = Modifier.height(12.dp))
                     Surface(
@@ -323,8 +366,7 @@ fun InsightsScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .passbookSpineCraft()
-                                .padding(start = 24.dp, end = 20.dp, top = 20.dp, bottom = 20.dp),
+                                .padding(horizontal = 20.dp, vertical = 20.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             if (largeFont) {
@@ -340,7 +382,7 @@ fun InsightsScreen(
                                         color = barColor,
                                         modifier = Modifier
                                             .clip(MaterialTheme.shapes.extraSmall)
-                                            .background(hero.chipSurface)
+                                            .background(hero.badgeSurface)
                                             .padding(horizontal = 9.dp, vertical = 4.dp),
                                     )
                                 }
@@ -362,7 +404,7 @@ fun InsightsScreen(
                                         color = barColor,
                                         modifier = Modifier
                                             .clip(MaterialTheme.shapes.extraSmall)
-                                            .background(hero.chipSurface)
+                                            .background(hero.badgeSurface)
                                             .padding(horizontal = 9.dp, vertical = 4.dp),
                                     )
                                 }
@@ -387,6 +429,7 @@ fun InsightsScreen(
                                     .background(hero.track)
                                     .semantics {
                                         progressBarRangeInfo = ProgressBarRangeInfo(totalProgress, 0f..1f)
+                                        contentDescription = "$totalProgressPct percent of monthly plan spent, $statusText"
                                     }
                                     .drawBehind {
                                         val fillW = size.width * animatedTotalProgress
@@ -413,6 +456,7 @@ fun InsightsScreen(
                 ) { index, item ->
                     BudgetProgressRow(
                         item = item,
+                        paceFraction = budgetPaceFraction,
                         reducedMotion = reducedMotion,
                         largeFont = largeFont,
                         extended = extended,
@@ -463,50 +507,21 @@ fun InsightsScreen(
                     }
                 }
             }
-        } else if (state.wallets.isNotEmpty()) {
-            item(key = "insights_wallet_filter", contentType = "filters") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp, bottom = 12.dp)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    PitakaChip(
-                        label = "All wallets",
-                        selected = state.selectedWalletId == null,
-                        onClick = { onSelectWalletFilter(null) },
-                        reducedMotion = reducedMotion,
-                    )
-                    state.wallets.forEach { item ->
-                        PitakaChip(
-                            label = item.wallet.name,
-                            selected = state.selectedWalletId == item.wallet.id,
-                            onClick = { onSelectWalletFilter(item.wallet.id) },
-                            reducedMotion = reducedMotion,
-                        )
-                    }
-                }
-            }
         }
 
         if (section == InsightsSection.CASHFLOW && !state.hasAnyData) {
             item(key = "insights_empty", contentType = "empty") {
+                Spacer(modifier = Modifier.height(14.dp))
                 EmptyState(
                     title = "No cashflow data yet",
                     body = "Log income or expenses to compare months and see spending trends.",
+                    icon = Icons.Rounded.BarChart,
+                    actionLabel = "Open History",
+                    onAction = { onOpenMonthInHistory(state.selectedMonth) },
                 )
             }
         } else if (section == InsightsSection.CASHFLOW) {
             item(key = "insights_cashflow_section", contentType = "cashflow") {
-                val hero = extended.vaultHero
-                val mintOnVault = hero.positiveAccent
-                val coralOnVault = hero.negativeAccent
-                val heroNetColor = when {
-                    netCentavos > 0L -> mintOnVault
-                    netCentavos < 0L -> coralOnVault
-                    else -> hero.onSurface
-                }
                 val expenseText = if (expenseCentavos > 0L) {
                     Money.formatPhp(-expenseCentavos)
                 } else {
@@ -518,188 +533,176 @@ fun InsightsScreen(
                 val deltaLabel = if (deltaPct != null && prevMonth != null) {
                     val prevShort = prevMonth.month.getDisplayName(TextStyle.SHORT, Locale.US)
                     when {
-                        deltaPct == 0 -> "Same spend as $prevShort"
-                        deltaPct < 0 -> "${-deltaPct}% less spend vs $prevShort"
-                        else -> "$deltaPct% more spend vs $prevShort"
+                        deltaPct == 0 -> "Same spending as $prevShort"
+                        deltaPct < 0 -> "${-deltaPct}% less spending than $prevShort"
+                        else -> "$deltaPct% more spending than $prevShort"
                     }
                 } else null
                 val deltaColor = when {
-                    deltaPct != null && deltaPct < 0 -> mintOnVault
-                    deltaPct != null && deltaPct > 0 -> coralOnVault
-                    else -> hero.onSurfaceMuted
+                    deltaPct != null && deltaPct < 0 -> extended.positive
+                    deltaPct != null && deltaPct > 0 -> extended.negative
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
                 }
+                val takeawayHeadline = when {
+                    incomeCentavos > 0L && netCentavos > 0L -> {
+                        val rateText = savingsRate?.let { " ($it%)" }.orEmpty()
+                        "You kept ${Money.formatPhp(netCentavos)}$rateText in $selectedMonthName"
+                    }
+                    incomeCentavos > 0L && netCentavos == 0L -> {
+                        "Income matched spending in $selectedMonthName"
+                    }
+                    incomeCentavos > 0L && netCentavos < 0L -> {
+                        "Spent ${Money.formatPhp(-netCentavos)} over income in $selectedMonthName"
+                    }
+                    expenseCentavos > 0L -> {
+                        "You spent ${Money.formatPhp(expenseCentavos)} in $selectedMonthName"
+                    }
+                    else -> {
+                        "No entries recorded in $selectedMonthName"
+                    }
+                }
+                val totalFlow = (incomeCentavos.coerceAtLeast(0L) + expenseCentavos.coerceAtLeast(0L)).coerceAtLeast(1L)
+                val incomeShare = (incomeCentavos.coerceAtLeast(0L).toFloat() / totalFlow.toFloat()).coerceIn(0f, 1f)
+                val expenseShare = (expenseCentavos.coerceAtLeast(0L).toFloat() / totalFlow.toFloat()).coerceIn(0f, 1f)
+                val incomeBarColor = extended.positive
+                val expenseBarColor = if (netCentavos < 0L) extended.negative else MaterialTheme.colorScheme.primary
+                val trackColor = extended.control
 
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Surface(
-                        shape = MaterialTheme.shapes.large,
-                        color = hero.surface,
-                        border = BorderStroke(1.dp, hero.border),
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Column(modifier = Modifier.fillMaxWidth().passbookSpineCraft()) {
-                            if (largeFont) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 24.dp, end = 20.dp, top = 18.dp, bottom = 18.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = "$selectedMonthFull net",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = hero.onSurfaceMuted,
-                                    )
-                                    RollingPesoText(
-                                        text = Money.formatPhp(netCentavos, showSign = true),
-                                        style = PitakaAmountStyles.hero,
-                                        color = heroNetColor,
-                                        reducedMotion = reducedMotion,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    if (savingsRate != null) {
-                                        Text(
-                                            text = if (savingsRate >= 0) "Kept $savingsRate%" else "Over ${-savingsRate}%",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (savingsRate >= 0) mintOnVault else coralOnVault,
-                                            modifier = Modifier
-                                                .clip(MaterialTheme.shapes.extraSmall)
-                                                .background(hero.chipSurface)
-                                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                                        )
-                                    }
-                                    if (deltaLabel != null) {
-                                        Text(
-                                            text = deltaLabel,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = deltaColor,
-                                        )
-                                    }
-                                }
-                            } else {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 24.dp, end = 20.dp, top = 18.dp, bottom = 18.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(
-                                        modifier = Modifier.weight(1f).padding(end = 8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                                    ) {
-                                        Text(
-                                            text = "$selectedMonthFull net",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = hero.onSurfaceMuted,
-                                        )
-                                        RollingPesoText(
-                                            text = Money.formatPhp(netCentavos, showSign = true),
-                                            style = PitakaAmountStyles.hero,
-                                            color = heroNetColor,
-                                            reducedMotion = reducedMotion,
-                                            modifier = Modifier.fillMaxWidth(),
-                                        )
-                                        if (deltaLabel != null) {
-                                            Text(
-                                                text = deltaLabel,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = deltaColor,
-                                                modifier = Modifier.padding(top = 4.dp),
-                                            )
-                                        }
-                                    }
-                                    if (savingsRate != null) {
-                                        Text(
-                                            text = if (savingsRate >= 0) "Kept $savingsRate%" else "Over ${-savingsRate}%",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (savingsRate >= 0) mintOnVault else coralOnVault,
-                                            modifier = Modifier
-                                                .clip(MaterialTheme.shapes.extraSmall)
-                                                .background(hero.chipSurface)
-                                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                                        )
-                                    }
-                                }
-                            }
+                        Text(
+                            text = selectedMonthFull,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = takeawayHeadline,
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        if (deltaLabel != null) {
+                            Text(
+                                text = deltaLabel,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = deltaColor,
+                            )
+                        }
 
+                        if (incomeCentavos > 0L || expenseCentavos > 0L) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(1.dp)
-                                    .background(hero.onSurface.copy(alpha = 0.14f)),
+                                    .height(10.dp)
+                                    .clip(MaterialTheme.shapes.extraSmall)
+                                    .semantics {
+                                        contentDescription = "Income ${Money.formatPhp(incomeCentavos)}, Expenses ${Money.formatPhp(expenseCentavos)}"
+                                    }
+                                    .drawBehind {
+                                        val r = CornerRadius(size.height / 2f, size.height / 2f)
+                                        drawRoundRect(color = trackColor, cornerRadius = r)
+                                        val gapPx = if (incomeShare > 0f && expenseShare > 0f) 3.dp.toPx() else 0f
+                                        val usableW = (size.width - gapPx).coerceAtLeast(1f)
+                                        val incW = usableW * incomeShare
+                                        val expW = usableW * expenseShare
+                                        if (incW > 0.5f) {
+                                            drawRoundRect(
+                                                color = incomeBarColor,
+                                                topLeft = Offset.Zero,
+                                                size = Size(incW, size.height),
+                                                cornerRadius = r,
+                                            )
+                                        }
+                                        if (expW > 0.5f) {
+                                            drawRoundRect(
+                                                color = expenseBarColor,
+                                                topLeft = Offset(incW + gapPx, 0f),
+                                                size = Size(expW, size.height),
+                                                cornerRadius = r,
+                                            )
+                                        }
+                                    },
                             )
+                        }
 
-                            if (largeFont) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(hero.footerSurface)
-                                        .padding(start = 24.dp, end = 20.dp, top = 12.dp, bottom = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    LabelValueRow(
-                                        label = "Income",
-                                        value = Money.formatPhp(incomeCentavos, showSign = true),
-                                        labelColor = hero.onSurfaceMuted,
-                                        valueColor = mintOnVault,
+                        if (largeFont) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Column {
+                                    Text(
+                                        text = "Income",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    LabelValueRow(
-                                        label = "Expenses",
-                                        value = expenseText,
-                                        labelColor = hero.onSurfaceMuted,
-                                        valueColor = hero.onSurface,
+                                    Text(
+                                        text = Money.formatPhp(incomeCentavos, showSign = true),
+                                        style = PitakaAmountStyles.row,
+                                        color = extended.positive,
                                     )
                                 }
-                            } else {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(hero.footerSurface)
-                                        .padding(start = 24.dp, end = 20.dp, top = 12.dp, bottom = 12.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Income",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = hero.onSurfaceMuted,
-                                        )
-                                        Text(
-                                            text = Money.formatPhp(incomeCentavos, showSign = true),
-                                            style = PitakaAmountStyles.row,
-                                            color = mintOnVault,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                                        Text(
-                                            text = "Expenses",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = hero.onSurfaceMuted,
-                                        )
-                                        Text(
-                                            text = expenseText,
-                                            style = PitakaAmountStyles.row,
-                                            color = hero.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
+                                Column {
+                                    Text(
+                                        text = "Expenses",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = expenseText,
+                                        style = PitakaAmountStyles.row,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Income",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = Money.formatPhp(incomeCentavos, showSign = true),
+                                        style = PitakaAmountStyles.row,
+                                        color = extended.positive,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = "Expenses",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = expenseText,
+                                        style = PitakaAmountStyles.row,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                             }
                         }
                     }
 
+                    PitakaDivider()
+
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        SectionHeader(title = "Did income cover spending?")
                         IncomeExpenseBarChart(
                             points = state.overview.monthlySeries,
                             selectedMonth = state.selectedMonth,
@@ -754,9 +757,9 @@ fun InsightsScreen(
                 Spacer(modifier = Modifier.height(14.dp))
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    SectionHeader(title = "Spending by category · $selectedMonthShort")
+                    SectionHeader(title = "Where did $selectedMonthName's spending go?")
 
                     if (selectedSummary.expensesByCategory.isEmpty()) {
                         Text(
@@ -766,14 +769,10 @@ fun InsightsScreen(
                             modifier = Modifier.padding(vertical = 8.dp),
                         )
                     } else {
-                        CategoryDonutChart(
+                        CategoryProportionRibbon(
                             categories = selectedSummary.expensesByCategory,
                             totalExpenseCentavos = selectedSummary.expenseCentavos,
                             selectedCategoryId = inspectedCategoryId,
-                            onToggleCategory = { catId ->
-                                inspectedCategoryId = if (inspectedCategoryId == catId) null else catId
-                            },
-                            reducedMotion = reducedMotion,
                         )
                         CategorySpendBarList(
                             categories = selectedSummary.expensesByCategory,
@@ -822,7 +821,7 @@ fun InsightsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        SectionHeader(title = "Daily spending · $selectedMonthShort")
+                        SectionHeader(title = "Which days spiked in $selectedMonthName?")
                         DailySpendBarChart(
                             points = state.overview.selectedMonthDailySpend,
                             selectedEpochDay = inspectedEpochDay,
@@ -880,6 +879,7 @@ fun InsightsScreen(
 @Composable
 private fun BudgetProgressRow(
     item: CategoryBudgetProgress,
+    paceFraction: Float?,
     reducedMotion: Boolean,
     largeFont: Boolean,
     extended: PitakaExtendedColors,
@@ -893,14 +893,21 @@ private fun BudgetProgressRow(
     )
     val isNearLimit = !item.isOverPlan && item.progressFraction >= 0.85f
     val barColor = when {
-        item.isOverPlan || isNearLimit -> extended.warning
+        item.isOverPlan -> extended.negative
+        isNearLimit -> extended.warning
         else -> MaterialTheme.colorScheme.primary
+    }
+    val statusColor = when {
+        item.isOverPlan -> extended.negative
+        isNearLimit -> extended.warning
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val statusText = when {
         item.isOverPlan -> "${Money.formatPhp(-item.remainingCentavos)} over plan"
-        isNearLimit -> "Near limit · ${Money.formatPhp(item.remainingCentavos)} left"
+        isNearLimit -> "Near limit, ${Money.formatPhp(item.remainingCentavos)} left"
         else -> "${Money.formatPhp(item.remainingCentavos)} left"
     }
+    val paceTickColor = MaterialTheme.colorScheme.onSurface
 
     Column(
         modifier = Modifier
@@ -944,7 +951,7 @@ private fun BudgetProgressRow(
                     Text(
                         text = statusText,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (item.isOverPlan || isNearLimit) extended.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = statusColor,
                     )
                 }
             }
@@ -970,7 +977,7 @@ private fun BudgetProgressRow(
                     Text(
                         text = statusText,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (item.isOverPlan || isNearLimit) extended.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = statusColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -979,7 +986,7 @@ private fun BudgetProgressRow(
                     Text(
                         text = Money.formatPhp(item.spentCentavos),
                         style = PitakaAmountStyles.row,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = if (item.isOverPlan) extended.negative else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                     )
                     Text(
@@ -995,18 +1002,33 @@ private fun BudgetProgressRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 52.dp)
-                .height(6.dp)
-                .clip(CircleShape)
-                .background(extended.control)
+                .height(10.dp)
                 .drawBehind {
+                    val trackH = 6.dp.toPx()
+                    val trackTop = (size.height - trackH) / 2f
+                    val r = CornerRadius(trackH / 2f, trackH / 2f)
+                    drawRoundRect(
+                        color = extended.control,
+                        topLeft = Offset(0f, trackTop),
+                        size = Size(size.width, trackH),
+                        cornerRadius = r,
+                    )
                     val fillW = size.width * animatedBar
                     if (fillW > 0.5f) {
-                        val r = CornerRadius(size.height / 2f, size.height / 2f)
                         drawRoundRect(
                             color = barColor,
-                            topLeft = Offset.Zero,
-                            size = Size(fillW, size.height),
+                            topLeft = Offset(0f, trackTop),
+                            size = Size(fillW, trackH),
                             cornerRadius = r,
+                        )
+                    }
+                    if (paceFraction != null) {
+                        val paceX = (size.width * paceFraction).coerceIn(1.dp.toPx(), size.width - 1.dp.toPx())
+                        drawLine(
+                            color = paceTickColor,
+                            start = Offset(paceX, 0f),
+                            end = Offset(paceX, size.height),
+                            strokeWidth = 2.dp.toPx(),
                         )
                     }
                 },

@@ -1,5 +1,15 @@
 package com.pitaka.app.ui.wallets
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -17,16 +27,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -36,6 +48,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -72,6 +88,7 @@ import com.pitaka.app.ui.components.PitakaDivider
 import com.pitaka.app.ui.components.PitakaListRow
 import com.pitaka.app.ui.components.PitakaLoadingState
 import com.pitaka.app.ui.components.PitakaModalSheet
+import com.pitaka.app.ui.components.PitakaMotion
 import com.pitaka.app.ui.components.PrimaryButton
 import com.pitaka.app.ui.components.clearFocusOnDone
 import com.pitaka.app.ui.components.RollingPesoText
@@ -90,6 +107,7 @@ import com.pitaka.app.ui.components.walletMaterialCraft
 import com.pitaka.app.ui.theme.PitakaAmountStyles
 import com.pitaka.app.ui.theme.PitakaThemeDefaults
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 @Composable
 fun WalletsScreen(
@@ -130,11 +148,22 @@ fun WalletsScreen(
         }
     }
 
-    val everydayRows = remember(state.everydayWallets, largeFont) {
-        if (largeFont) state.everydayWallets.map { listOf(it) } else state.everydayWallets.chunked(2)
+    val flagshipEveryday = remember(state.everydayWallets, state.defaultWalletId) {
+        state.everydayWallets.firstOrNull { it.wallet.id == state.defaultWalletId }
     }
-    val savingsRows = remember(state.savingsWallets, largeFont) {
-        if (largeFont) state.savingsWallets.map { listOf(it) } else state.savingsWallets.chunked(2)
+    val remainingEveryday = remember(state.everydayWallets, flagshipEveryday) {
+        if (flagshipEveryday != null) {
+            state.everydayWallets.filterNot { it.wallet.id == flagshipEveryday.wallet.id }
+        } else {
+            state.everydayWallets
+        }
+    }
+    val remainingEverydayRows = remember(remainingEveryday, largeFont) {
+        if (largeFont || remainingEveryday.size <= 1) {
+            remainingEveryday.map { listOf(it) }
+        } else {
+            remainingEveryday.chunked(2)
+        }
     }
 
     val screenPadding = pitakaScreenContentPadding(
@@ -167,39 +196,58 @@ fun WalletsScreen(
             val hero = extended.brandHero
             val mintOnBlue = hero.positiveAccent
             val subtleRule = hero.onSurface.copy(alpha = 0.16f)
+            val activeCountLabel = "${state.wallets.size} active ${if (state.wallets.size == 1) "wallet" else "wallets"}"
+            val heroSummaryDesc = "Total balance ${Money.formatPhp(state.totalMoneyCentavos)}, $activeCountLabel. Everyday ${Money.formatPhp(state.everydayTotalCentavos)}, Savings ${Money.formatPhp(state.totalSavingsCentavos)}."
             Spacer(modifier = Modifier.height(12.dp))
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = hero.surface,
                 border = BorderStroke(1.dp, hero.border),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = heroSummaryDesc
+                    },
             ) {
                 Column(modifier = Modifier.fillMaxWidth().passbookSpineCraft()) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 24.dp, end = 20.dp, top = 18.dp, bottom = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                            .padding(start = 24.dp, end = 20.dp, top = 18.dp, bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "Total balance",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = hero.onSurfaceMuted,
-                            )
-                            Text(
-                                text = "${state.wallets.size} ${if (state.wallets.size == 1) "wallet" else "wallets"}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = hero.onSurface,
-                                modifier = Modifier
-                                    .clip(MaterialTheme.shapes.extraSmall)
-                                    .background(hero.chipSurface)
-                                    .padding(horizontal = 9.dp, vertical = 3.dp),
-                            )
+                        if (largeFont) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Total balance",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = hero.onSurfaceMuted,
+                                )
+                                Text(
+                                    text = activeCountLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = hero.onSurfaceMuted,
+                                )
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Total balance",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = hero.onSurfaceMuted,
+                                )
+                                Text(
+                                    text = activeCountLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = hero.onSurfaceMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                         RollingPesoText(
                             text = Money.formatPhp(state.totalMoneyCentavos),
@@ -207,6 +255,14 @@ fun WalletsScreen(
                             color = hero.onSurface,
                             reducedMotion = reducedMotion,
                             modifier = Modifier.fillMaxWidth(),
+                        )
+                        EverydaySavingsSplitBar(
+                            everydayCentavos = state.everydayTotalCentavos,
+                            savingsCentavos = state.totalSavingsCentavos,
+                            everydayColor = hero.onSurface,
+                            savingsColor = mintOnBlue,
+                            trackColor = hero.track,
+                            reducedMotion = reducedMotion,
                         )
                     }
 
@@ -261,6 +317,7 @@ fun WalletsScreen(
                                     style = PitakaAmountStyles.row,
                                     color = hero.onSurface,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             Box(
@@ -285,6 +342,7 @@ fun WalletsScreen(
                                     style = PitakaAmountStyles.row,
                                     color = mintOnBlue,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
@@ -350,109 +408,131 @@ fun WalletsScreen(
                 EmptyState(
                     title = "No wallets yet",
                     body = "Add Cash, an e-wallet, a bank account, or a savings wallet.",
+                    actionLabel = "Add wallet",
+                    onAction = { showAddWalletSheet = true },
+                    icon = Icons.Rounded.AccountBalanceWallet,
                 )
             }
         } else {
-            if (everydayRows.isNotEmpty()) {
+            if (state.everydayWallets.isNotEmpty()) {
                 item(key = "everyday_header", contentType = "section_header") {
                     Spacer(modifier = Modifier.height(14.dp))
                     SectionHeader(title = "Everyday")
                 }
+                if (flagshipEveryday != null) {
+                    item(key = "everyday_flagship_${flagshipEveryday.wallet.id}", contentType = "wallet_flagship") {
+                        FlagshipWalletSlip(
+                            item = flagshipEveryday,
+                            everydayTotalCentavos = state.everydayTotalCentavos,
+                            largeFont = largeFont,
+                            reducedMotion = reducedMotion,
+                            extended = extended,
+                            onClick = { actionWalletId = flagshipEveryday.wallet.id },
+                        )
+                        if (remainingEverydayRows.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                        }
+                    }
+                }
                 itemsIndexed(
-                    items = everydayRows,
+                    items = remainingEverydayRows,
                     key = { _, row -> "everyday_row_${row.joinToString("_") { it.wallet.id }}" },
                     contentType = { _, _ -> "wallet_grid_row" },
                 ) { index, rowItems ->
                     WalletGridRowItem(
                         rowItems = rowItems,
                         largeFont = largeFont,
-                        defaultWalletId = state.defaultWalletId,
                         reducedMotion = reducedMotion,
                         extended = extended,
                         onSelectWallet = { actionWalletId = it },
                     )
-                    if (index < everydayRows.lastIndex) {
+                    if (index < remainingEverydayRows.lastIndex) {
                         Spacer(modifier = Modifier.height(10.dp))
                     }
                 }
             }
 
-            if (savingsRows.isNotEmpty()) {
+            if (state.savingsWallets.isNotEmpty()) {
                 item(key = "savings_header", contentType = "section_header") {
                     Spacer(modifier = Modifier.height(18.dp))
                     SectionHeader(title = "Savings")
                 }
                 itemsIndexed(
-                    items = savingsRows,
-                    key = { _, row -> "savings_row_${row.joinToString("_") { it.wallet.id }}" },
-                    contentType = { _, _ -> "wallet_grid_row" },
-                ) { index, rowItems ->
-                    WalletGridRowItem(
-                        rowItems = rowItems,
+                    items = state.savingsWallets,
+                    key = { _, wallet -> "savings_slip_${wallet.wallet.id}" },
+                    contentType = { _, _ -> "wallet_alkansya_slip" },
+                ) { index, walletItem ->
+                    AlkansyaWalletSlip(
+                        item = walletItem,
+                        totalSavingsCentavos = state.totalSavingsCentavos,
+                        isDefault = walletItem.wallet.id == state.defaultWalletId,
                         largeFont = largeFont,
-                        defaultWalletId = state.defaultWalletId,
                         reducedMotion = reducedMotion,
                         extended = extended,
-                        onSelectWallet = { actionWalletId = it },
+                        onClick = { actionWalletId = walletItem.wallet.id },
                     )
-                    if (index < savingsRows.lastIndex) {
+                    if (index < state.savingsWallets.lastIndex) {
                         Spacer(modifier = Modifier.height(10.dp))
                     }
                 }
             }
 
             if (state.archivedWallets.isNotEmpty() && onSetWalletArchived != null) {
-                item(key = "archived_wallets_header", contentType = "section_header") {
-                    Spacer(modifier = Modifier.height(22.dp))
-                    SectionHeader(
-                        title = "Archived (${state.archivedWallets.size})",
-                        actionLabel = if (showArchived) "Hide" else "Show",
-                        onActionClick = { showArchived = !showArchived },
-                    )
-                    restoreError?.let { err ->
-                        Text(
-                            text = err,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier
-                                .padding(bottom = 6.dp)
-                                .semantics { liveRegion = LiveRegionMode.Polite },
+                item(key = "archived_wallets_section", contentType = "archived_section") {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Spacer(modifier = Modifier.height(22.dp))
+                        SectionHeader(
+                            title = "Archived (${state.archivedWallets.size})",
+                            actionLabel = if (showArchived) "Hide" else "Show",
+                            onActionClick = { showArchived = !showArchived },
                         )
-                    }
-                }
-                if (showArchived) {
-                    itemsIndexed(
-                        items = state.archivedWallets,
-                        key = { _, archived -> "archived_${archived.wallet.id}" },
-                        contentType = { _, _ -> "archived_wallet_row" },
-                    ) { idx, archived ->
-                        val isRestoring = restoringWalletId == archived.wallet.id
-                        PitakaListRow(
-                            title = archived.wallet.name,
-                            subtitle = "${archived.wallet.kind.displayLabel()} · ${Money.formatPhp(archived.balanceCentavos)}",
-                            leading = { WalletIcon(archived.wallet.kind) },
-                            trailing = {
-                                TextButton(
-                                    enabled = restoringWalletId == null,
-                                    onClick = {
-                                        restoreError = null
-                                        restoringWalletId = archived.wallet.id
-                                        scope.launch {
-                                            val res = onSetWalletArchived(archived.wallet.id, archived.wallet.name, false)
-                                            restoringWalletId = null
-                                            if (res.isFailure) {
-                                                restoreError = res.exceptionOrNull()?.message ?: "Could not restore wallet."
+                        restoreError?.let { err ->
+                            Text(
+                                text = err,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier
+                                    .padding(bottom = 6.dp)
+                                    .semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                        }
+                        AnimatedVisibility(
+                            visible = showArchived,
+                            enter = if (reducedMotion) EnterTransition.None else expandVertically(tween(200, easing = PitakaMotion.EaseOutExpo)) + fadeIn(tween(150)),
+                            exit = if (reducedMotion) ExitTransition.None else shrinkVertically(tween(150)) + fadeOut(tween(110)),
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                state.archivedWallets.forEachIndexed { idx, archived ->
+                                    val isRestoring = restoringWalletId == archived.wallet.id
+                                    PitakaListRow(
+                                        title = archived.wallet.name,
+                                        subtitle = "${archived.wallet.kind.displayLabel()}, ${Money.formatPhp(archived.balanceCentavos)}",
+                                        leading = { WalletIcon(archived.wallet.kind) },
+                                        trailing = {
+                                            TextButton(
+                                                enabled = restoringWalletId == null,
+                                                onClick = {
+                                                    restoreError = null
+                                                    restoringWalletId = archived.wallet.id
+                                                    scope.launch {
+                                                        val res = onSetWalletArchived(archived.wallet.id, archived.wallet.name, false)
+                                                        restoringWalletId = null
+                                                        if (res.isFailure) {
+                                                            restoreError = res.exceptionOrNull()?.message ?: "Could not restore wallet."
+                                                        }
+                                                    }
+                                                },
+                                                modifier = Modifier.heightIn(min = 48.dp),
+                                            ) {
+                                                Text(if (isRestoring) "Restoring…" else "Restore")
                                             }
-                                        }
-                                    },
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                ) {
-                                    Text(if (isRestoring) "Restoring…" else "Restore")
+                                        },
+                                    )
+                                    if (idx < state.archivedWallets.lastIndex) {
+                                        PitakaDivider(startIndent = 54.dp)
+                                    }
                                 }
-                            },
-                        )
-                        if (idx < state.archivedWallets.lastIndex) {
-                            PitakaDivider(startIndent = 54.dp)
+                            }
                         }
                     }
                 }
@@ -534,19 +614,414 @@ fun WalletsScreen(
 }
 
 @Composable
+private fun EverydaySavingsSplitBar(
+    everydayCentavos: Long,
+    savingsCentavos: Long,
+    everydayColor: androidx.compose.ui.graphics.Color,
+    savingsColor: androidx.compose.ui.graphics.Color,
+    trackColor: androidx.compose.ui.graphics.Color,
+    reducedMotion: Boolean,
+) {
+    val safeEveryday = everydayCentavos.coerceAtLeast(0L)
+    val safeSavings = savingsCentavos.coerceAtLeast(0L)
+    val positiveTotal = safeEveryday + safeSavings
+    val everydayRatio = if (positiveTotal > 0L) (safeEveryday.toFloat() / positiveTotal.toFloat()).coerceIn(0f, 1f) else 0f
+    val savingsRatio = if (positiveTotal > 0L) (safeSavings.toFloat() / positiveTotal.toFloat()).coerceIn(0f, 1f) else 0f
+    val animatedEveryday by animateFloatAsState(
+        targetValue = everydayRatio,
+        animationSpec = if (reducedMotion) snap() else tween(PitakaMotion.EnterMs, easing = PitakaMotion.EaseOutExpo),
+        label = "walletsEverydayRatio",
+    )
+    val animatedSavings by animateFloatAsState(
+        targetValue = savingsRatio,
+        animationSpec = if (reducedMotion) snap() else tween(PitakaMotion.EnterMs, easing = PitakaMotion.EaseOutExpo),
+        label = "walletsSavingsRatio",
+    )
+    val everydayPct = (everydayRatio * 100f).roundToInt()
+    val savingsPct = if (positiveTotal > 0L) (100 - everydayPct).coerceAtLeast(0) else 0
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp)
+            .height(6.dp)
+            .clip(CircleShape)
+            .semantics {
+                contentDescription = if (positiveTotal > 0L) {
+                    "$everydayPct percent Everyday, $savingsPct percent Savings"
+                } else {
+                    "No positive balance split yet"
+                }
+            }
+            .drawBehind {
+                val corner = CornerRadius(size.height / 2f, size.height / 2f)
+                drawRoundRect(color = trackColor, cornerRadius = corner)
+                val ev = animatedEveryday.coerceIn(0f, 1f)
+                val sv = animatedSavings.coerceIn(0f, 1f)
+                val hasBoth = ev > 0.005f && sv > 0.005f
+                val gapPx = if (hasBoth) 3.dp.toPx() else 0f
+                val usableW = (size.width - gapPx).coerceAtLeast(0f)
+                val evW = usableW * ev
+                val svW = usableW * sv
+                if (evW > 0.5f) {
+                    drawRoundRect(
+                        color = everydayColor,
+                        size = Size(evW, size.height),
+                        cornerRadius = corner,
+                    )
+                }
+                if (svW > 0.5f) {
+                    val svLeft = if (evW > 0.5f) evW + gapPx else 0f
+                    drawRoundRect(
+                        color = savingsColor,
+                        topLeft = Offset(svLeft, 0f),
+                        size = Size(svW.coerceAtMost((size.width - svLeft).coerceAtLeast(0f)), size.height),
+                        cornerRadius = corner,
+                    )
+                }
+            },
+    )
+}
+
+@Composable
+private fun FlagshipWalletSlip(
+    item: WalletWithBalance,
+    everydayTotalCentavos: Long,
+    largeFont: Boolean,
+    reducedMotion: Boolean,
+    extended: com.pitaka.app.ui.theme.PitakaExtendedColors,
+    onClick: () -> Unit,
+) {
+    val cardColors = extended.walletCardColors(item.wallet.kind)
+    val interactionSource = remember { MutableInteractionSource() }
+    val sharePct = if (everydayTotalCentavos > 0L && item.balanceCentavos > 0L) {
+        ((item.balanceCentavos.toDouble() / everydayTotalCentavos.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
+    } else null
+    val shareText = sharePct?.let { "$it% of Everyday" }
+    val cardDesc = buildString {
+        append(item.wallet.name)
+        append(", ")
+        append(item.wallet.kind.displayLabel())
+        append(", default wallet, ")
+        append(Money.formatPhp(item.balanceCentavos))
+        if (shareText != null) {
+            append(", ")
+            append(shareText)
+        }
+    }
+
+    Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = MaterialTheme.shapes.large,
+        color = cardColors.surface,
+        border = BorderStroke(1.dp, cardColors.border),
+        modifier = Modifier
+            .fillMaxWidth()
+            .tactilePress(
+                interactionSource = interactionSource,
+                pressedScale = 0.97f,
+                reducedMotion = reducedMotion,
+            )
+            .semantics(mergeDescendants = true) {
+                contentDescription = cardDesc
+                onClick(label = "Manage ${item.wallet.name}", action = null)
+            },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clearAndSetSemantics {}
+                .walletMaterialCraft(kind = item.wallet.kind, topOffset = 0.dp)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(cardColors.chipSurface),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = walletKindIcon(item.wallet.kind),
+                        contentDescription = null,
+                        tint = cardColors.onSurface,
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = item.wallet.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = cardColors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Text(
+                            text = "Default",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cardColors.onSurface,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(MaterialTheme.shapes.extraSmall)
+                                .background(cardColors.badgeSurface)
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                    Text(
+                        text = item.wallet.kind.displayLabel(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cardColors.onSurfaceMuted,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            if (largeFont) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    RollingPesoText(
+                        text = Money.formatPhp(item.balanceCentavos),
+                        style = PitakaAmountStyles.hero,
+                        color = cardColors.onSurface,
+                        reducedMotion = reducedMotion,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (shareText != null) {
+                        Text(
+                            text = shareText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cardColors.onSurfaceMuted,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    RollingPesoText(
+                        text = Money.formatPhp(item.balanceCentavos),
+                        style = PitakaAmountStyles.hero,
+                        color = cardColors.onSurface,
+                        reducedMotion = reducedMotion,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp),
+                    )
+                    if (shareText != null) {
+                        Text(
+                            text = shareText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cardColors.onSurfaceMuted,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlkansyaWalletSlip(
+    item: WalletWithBalance,
+    totalSavingsCentavos: Long,
+    isDefault: Boolean,
+    largeFont: Boolean,
+    reducedMotion: Boolean,
+    extended: com.pitaka.app.ui.theme.PitakaExtendedColors,
+    onClick: () -> Unit,
+) {
+    val cardColors = extended.walletCardColors(WalletKind.SAVINGS)
+    val interactionSource = remember { MutableInteractionSource() }
+    val sharePct = if (totalSavingsCentavos > 0L && item.balanceCentavos > 0L) {
+        ((item.balanceCentavos.toDouble() / totalSavingsCentavos.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
+    } else null
+    val subtitle = when {
+        sharePct != null -> "$sharePct% of Savings"
+        else -> "Alkansya savings"
+    }
+    val cardDesc = buildString {
+        append(item.wallet.name)
+        append(", Savings")
+        if (isDefault) append(", default wallet")
+        append(", ")
+        append(Money.formatPhp(item.balanceCentavos))
+        if (sharePct != null) append(", $sharePct percent of Savings")
+    }
+
+    Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = MaterialTheme.shapes.medium,
+        color = cardColors.surface,
+        border = BorderStroke(1.dp, cardColors.border),
+        modifier = Modifier
+            .fillMaxWidth()
+            .tactilePress(
+                interactionSource = interactionSource,
+                pressedScale = 0.97f,
+                reducedMotion = reducedMotion,
+            )
+            .semantics(mergeDescendants = true) {
+                contentDescription = cardDesc
+                onClick(label = "Manage ${item.wallet.name}", action = null)
+            },
+    ) {
+        if (largeFont) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clearAndSetSemantics {}
+                    .walletMaterialCraft(kind = WalletKind.SAVINGS, topOffset = 0.dp)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(cardColors.chipSurface),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = walletKindIcon(WalletKind.SAVINGS),
+                            contentDescription = null,
+                            tint = cardColors.onSurface,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = item.wallet.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = cardColors.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = if (isDefault) "Default, $subtitle" else subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cardColors.onSurfaceMuted,
+                            maxLines = 2,
+                        )
+                    }
+                }
+                RollingPesoText(
+                    text = Money.formatPhp(item.balanceCentavos),
+                    style = PitakaAmountStyles.section,
+                    color = cardColors.onSurface,
+                    reducedMotion = reducedMotion,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clearAndSetSemantics {}
+                    .walletMaterialCraft(kind = WalletKind.SAVINGS, topOffset = 0.dp)
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(cardColors.chipSurface),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = walletKindIcon(WalletKind.SAVINGS),
+                        contentDescription = null,
+                        tint = cardColors.onSurface,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = item.wallet.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = cardColors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (isDefault) {
+                            Text(
+                                text = "Default",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cardColors.onSurface,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .clip(MaterialTheme.shapes.extraSmall)
+                                    .background(cardColors.badgeSurface)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cardColors.onSurfaceMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                RollingPesoText(
+                    text = Money.formatPhp(item.balanceCentavos),
+                    style = PitakaAmountStyles.section,
+                    color = cardColors.onSurface,
+                    reducedMotion = reducedMotion,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun WalletGridRowItem(
     rowItems: List<WalletWithBalance>,
     largeFont: Boolean,
-    defaultWalletId: String?,
     reducedMotion: Boolean,
     extended: com.pitaka.app.ui.theme.PitakaExtendedColors,
     onSelectWallet: (String) -> Unit,
 ) {
-    if (largeFont) {
+    if (largeFont || rowItems.size == 1) {
         val item = rowItems.first()
         WalletGridCard(
             item = item,
-            isDefault = item.wallet.id == defaultWalletId,
             reducedMotion = reducedMotion,
             extended = extended,
             onClick = { onSelectWallet(item.wallet.id) },
@@ -562,7 +1037,6 @@ private fun WalletGridRowItem(
             rowItems.forEach { item ->
                 WalletGridCard(
                     item = item,
-                    isDefault = item.wallet.id == defaultWalletId,
                     reducedMotion = reducedMotion,
                     extended = extended,
                     onClick = { onSelectWallet(item.wallet.id) },
@@ -571,9 +1045,6 @@ private fun WalletGridRowItem(
                         .fillMaxHeight(),
                 )
             }
-            if (rowItems.size == 1) {
-                Spacer(modifier = Modifier.weight(1f))
-            }
         }
     }
 }
@@ -581,7 +1052,6 @@ private fun WalletGridRowItem(
 @Composable
 private fun WalletGridCard(
     item: WalletWithBalance,
-    isDefault: Boolean,
     reducedMotion: Boolean,
     extended: com.pitaka.app.ui.theme.PitakaExtendedColors,
     onClick: () -> Unit,
@@ -589,14 +1059,7 @@ private fun WalletGridCard(
 ) {
     val cardColors = extended.walletCardColors(item.wallet.kind)
     val interactionSource = remember { MutableInteractionSource() }
-    val cardDesc = buildString {
-        append(item.wallet.name)
-        append(", ")
-        append(item.wallet.kind.displayLabel())
-        if (isDefault) append(", default wallet")
-        append(", ")
-        append(Money.formatPhp(item.balanceCentavos))
-    }
+    val cardDesc = "${item.wallet.name}, ${item.wallet.kind.displayLabel()}, ${Money.formatPhp(item.balanceCentavos)}"
     Surface(
         onClick = onClick,
         interactionSource = interactionSource,
@@ -618,48 +1081,37 @@ private fun WalletGridCard(
             modifier = Modifier
                 .fillMaxSize()
                 .clearAndSetSemantics {}
-                .walletMaterialCraft(kind = item.wallet.kind, topOffset = 34.dp)
+                .walletMaterialCraft(kind = item.wallet.kind, topOffset = 0.dp)
                 .padding(16.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(cardColors.chipSurface),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(cardColors.chipSurface),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = walletKindIcon(item.wallet.kind),
-                        contentDescription = null,
-                        tint = cardColors.onSurface,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-                Text(
-                    text = if (isDefault) "${item.wallet.kind.displayLabel()} · Default" else item.wallet.kind.displayLabel(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = cardColors.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .padding(start = 6.dp)
-                        .clip(MaterialTheme.shapes.extraSmall)
-                        .background(cardColors.chipSurface)
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                Icon(
+                    imageVector = walletKindIcon(item.wallet.kind),
+                    contentDescription = null,
+                    tint = cardColors.onSurface,
+                    modifier = Modifier.size(19.dp),
                 )
             }
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(16.dp))
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = item.wallet.name,
-                    style = MaterialTheme.typography.labelMedium,
+                    text = item.wallet.kind.displayLabel(),
+                    style = MaterialTheme.typography.labelSmall,
                     color = cardColors.onSurfaceMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = item.wallet.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = cardColors.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -711,7 +1163,7 @@ private fun WalletActionsSheet(
             )
             Spacer(modifier = Modifier.height(4.dp))
             LabelValueRow(
-                label = if (isDefault) "${item.wallet.kind.displayLabel()} · Default" else item.wallet.kind.displayLabel(),
+                label = if (isDefault) "${item.wallet.kind.displayLabel()} (Default)" else item.wallet.kind.displayLabel(),
                 value = Money.formatPhp(item.balanceCentavos),
             )
             Spacer(modifier = Modifier.height(12.dp))
@@ -719,7 +1171,7 @@ private fun WalletActionsSheet(
                 PitakaDivider()
                 PitakaListRow(
                     title = "Rename or change type",
-                    subtitle = "Update wallet label or material kind",
+                    subtitle = "Update wallet name or wallet type",
                     onClick = onEditDetails,
                 )
             }
@@ -1033,7 +1485,7 @@ fun OpeningBalancesSheet(
                 }
 
                 PrimaryButton(
-                    text = "Save",
+                    text = "Save starting balances",
                     enabled = !isSaving,
                     isLoading = isSaving,
                     onClick = {
@@ -1119,7 +1571,7 @@ private fun AddWalletSheet(
                     errorMessage = null
                 },
                 label = { Text("Name") },
-                placeholder = { Text("Maya, BPI, Alkansya") },
+                placeholder = { Text("e.g. Maya, BPI, Alkansya") },
                 isError = nameError != null,
                 supportingText = nameError?.let { err -> { Text(err) } },
                 singleLine = true,
@@ -1306,7 +1758,7 @@ private fun SingleOpeningBalanceDialog(
                 },
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
-                Text(if (isSaving) "Saving…" else "Save")
+                Text(if (isSaving) "Saving…" else "Save balance")
             }
         },
     )
@@ -1421,7 +1873,7 @@ private fun AdjustBalanceDialog(
                 },
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
-                Text(if (isSaving) "Saving…" else "Save")
+                Text(if (isSaving) "Saving…" else "Apply adjustment")
             }
         },
     )

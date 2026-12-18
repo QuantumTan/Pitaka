@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.pitaka.app.BuildConfig
 import com.pitaka.app.data.reminders.ReminderCheckRunner
 import com.pitaka.app.data.repository.AppUpdateRepository
+import com.pitaka.app.data.repository.AuthRepository
 import com.pitaka.app.data.repository.BackupRepository
 import com.pitaka.app.data.repository.SavingsRepository
 import com.pitaka.app.data.repository.SettingsRepository
@@ -12,6 +13,7 @@ import com.pitaka.app.data.repository.TransactionRepository
 import com.pitaka.app.data.repository.WalletRepository
 import com.pitaka.app.domain.calculator.LoggingStreakCalculator
 import com.pitaka.app.domain.model.AppUpdateState
+import com.pitaka.app.domain.model.AuthSessionState
 import com.pitaka.app.domain.model.Category
 import com.pitaka.app.domain.model.CategoryDirection
 import com.pitaka.app.domain.model.RecentTransaction
@@ -43,6 +45,7 @@ class SettingsViewModel(
     private val savingsRepository: SavingsRepository? = null,
     private val transactionRepository: TransactionRepository? = null,
     private val appUpdateRepository: AppUpdateRepository? = null,
+    private val authRepository: AuthRepository? = null,
     private val zoneId: ZoneId = ZoneId.systemDefault(),
 ) : ViewModel() {
 
@@ -168,9 +171,15 @@ class SettingsViewModel(
             Triple(showStreak, streakDays, cats)
         },
         profilePartFlow,
-        appUpdateRepository?.state ?: flowOf(AppUpdateState.Idle),
-    ) { general, reminders, extra, profile, updateState ->
+        combine(
+            appUpdateRepository?.state ?: flowOf(AppUpdateState.Idle),
+            authRepository?.sessionState ?: flowOf(AuthSessionState.SignedOut),
+        ) { updateState, authSessionState ->
+            updateState to authSessionState
+        },
+    ) { general, reminders, extra, profile, updateAndAuth ->
         val (showLoggingStreak, streakDays, cats) = extra
+        val (updateState, authSessionState) = updateAndAuth
         SettingsUiState(
             themeMode = general.themeMode,
             themePalette = general.themePalette,
@@ -190,6 +199,8 @@ class SettingsViewModel(
             incomeCategories = cats.second,
             appVersionName = appUpdateRepository?.currentVersionName ?: BuildConfig.VERSION_NAME,
             updateState = updateState,
+            authSessionState = authSessionState,
+            isAuthAvailable = authRepository?.isAvailable ?: false,
         )
     }
         .distinctUntilChanged()
@@ -209,6 +220,8 @@ class SettingsViewModel(
                 profileTagline = settingsRepository.profileTagline.value,
                 profileAvatarToneIndex = settingsRepository.profileAvatarToneIndex.value,
                 memberSinceMillis = settingsRepository.firstLaunchMillis,
+                authSessionState = authRepository?.sessionState?.value ?: AuthSessionState.SignedOut,
+                isAuthAvailable = authRepository?.isAvailable ?: false,
             ),
         )
 
@@ -375,6 +388,19 @@ class SettingsViewModel(
             if (repo.state.value is AppUpdateState.UpToDate) {
                 feedbackBus.emit("Pitaka v${repo.currentVersionName} is up to date")
             }
+        }
+    }
+
+    fun signOut() {
+        val repo = authRepository ?: return
+        viewModelScope.launch {
+            repo.signOut()
+                .onSuccess {
+                    feedbackBus.emit("Signed out. Your ledger stays saved on this phone.")
+                }
+                .onFailure { error ->
+                    feedbackBus.emit(error.message ?: "Could not sign out right now")
+                }
         }
     }
 }

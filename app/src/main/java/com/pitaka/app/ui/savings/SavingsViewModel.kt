@@ -160,7 +160,7 @@ class SavingsViewModel(
             receiptSlip = PrintedReceiptSlip(
                 id = System.nanoTime(),
                 title = if (isWithdrawal) "Savings withdrawal" else "Savings deposit",
-                subtitle = "$fromName -> $toName$feeSuffix",
+                subtitle = "$fromName to $toName$feeSuffix",
                 amountText = Money.formatPhp(amountCentavos),
                 isPositive = !isWithdrawal,
             ),

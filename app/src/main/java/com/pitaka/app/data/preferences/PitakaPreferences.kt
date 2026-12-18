@@ -15,6 +15,13 @@ class PitakaPreferences(
 ) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    // Capture whether this install already existed BEFORE firstLaunchMillis writes its key.
+    private val hadExistingInstallBeforeInit: Boolean =
+        prefs.contains(KEY_FIRST_LAUNCH_MILLIS) || prefs.contains(KEY_STARTER_DATA_SEEDED)
+
+    private val _onboardingCompleted = MutableStateFlow(readInitialOnboardingCompleted())
+    val onboardingCompleted: StateFlow<Boolean> = _onboardingCompleted.asStateFlow()
+
     val firstLaunchMillis: Long = run {
         val existing = prefs.getLong(KEY_FIRST_LAUNCH_MILLIS, -1L)
         if (existing > 0L) {
@@ -275,6 +282,19 @@ class PitakaPreferences(
         prefs.edit().putBoolean(KEY_STARTER_DATA_SEEDED, true).apply()
     }
 
+    fun markOnboardingCompleted() {
+        prefs.edit().putBoolean(KEY_ONBOARDING_COMPLETED, true).apply()
+        _onboardingCompleted.value = true
+    }
+
+    private fun readInitialOnboardingCompleted(): Boolean {
+        if (prefs.contains(KEY_ONBOARDING_COMPLETED)) {
+            return prefs.getBoolean(KEY_ONBOARDING_COMPLETED, false)
+        }
+        prefs.edit().putBoolean(KEY_ONBOARDING_COMPLETED, hadExistingInstallBeforeInit).apply()
+        return hadExistingInstallBeforeInit
+    }
+
     private fun readStringSet(key: String): Set<String> =
         prefs.getStringSet(key, emptySet())
             ?.toSet()
@@ -353,6 +373,7 @@ class PitakaPreferences(
         private const val KEY_DISMISSED_UPDATE_VERSION = "dismissed_update_version"
         private const val KEY_PENDING_UPDATE_INSTALL_JSON = "pending_update_install_json"
         private const val KEY_STARTER_DATA_SEEDED = "starter_data_seeded"
+        private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
 
         val BACKUP_REMINDER_INTERVAL_MILLIS: Long = TimeUnit.DAYS.toMillis(14)
         val BACKUP_REMINDER_SNOOZE_MILLIS: Long = TimeUnit.DAYS.toMillis(3)

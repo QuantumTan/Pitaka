@@ -90,7 +90,7 @@ class RoutinesScreenTest {
             suggestedTriggerMinuteOfDay = 12 * 60,
             matchedDaysCount = 5,
             confidenceScore = 0.85f,
-            reasonSummary = "Logged 5 days on weekdays around 12:00 PM · usually ₱85.00",
+            reasonSummary = "Logged 5 days on weekdays around 12:00 PM (usually ₱85.00)",
         )
 
         val state = RoutinesUiState(
@@ -145,7 +145,8 @@ class RoutinesScreenTest {
         }
 
         composeRule.onNodeWithText("Routines").assertIsDisplayed()
-        composeRule.onNodeWithText("Needs confirmation (1)").assertIsDisplayed()
+        composeRule.onNodeWithText("Today's rhythm").assertIsDisplayed()
+        composeRule.onNodeWithText("Due routines (1)").assertIsDisplayed()
         composeRule.onNodeWithText("Recommended from your history").assertIsDisplayed()
         composeRule.onNodeWithText("Lunch").assertIsDisplayed()
 
@@ -154,5 +155,70 @@ class RoutinesScreenTest {
 
         composeRule.onNodeWithText("Dismiss").performClick()
         assertEquals(suggestion.signature, dismissedSignature)
+    }
+
+    @Test
+    fun routinesScreen_surfacesInlineErrorWhenRoutineActionFails() {
+        val pendingItem = PendingRoutineItem(
+            occurrence = RoutineOccurrence(
+                id = "occ_fail",
+                routineRuleId = sampleRule.id,
+                scheduledEpochDay = today,
+                triggerMinuteOfDay = 7 * 60,
+                expectedAmountCentavos = 15_00L,
+                status = RoutineOccurrenceStatus.PENDING,
+                confirmedAmountCentavos = null,
+                confirmedAtMillis = null,
+                transactionId = null,
+            ),
+            rule = sampleRule,
+            categoryName = "Fare & transport",
+            categoryIconKey = "directions_bus",
+            defaultWalletName = "Cash",
+        )
+        val state = RoutinesUiState(
+            todayEpochDay = today,
+            pendingOccurrences = listOf(pendingItem),
+            routines = listOf(
+                RoutineRuleItem(
+                    rule = sampleRule,
+                    categoryName = "Fare & transport",
+                    categoryIconKey = "directions_bus",
+                    defaultWalletName = "Cash",
+                    confirmedCount = 0,
+                    skippedCount = 0,
+                ),
+            ),
+            wallets = listOf(
+                WalletWithBalance(
+                    wallet = Wallet(StarterIds.WALLET_CASH_ID, "Cash", WalletKind.CASH, 0L),
+                    balanceCentavos = 50_000L,
+                ),
+            ),
+            defaultWalletId = StarterIds.WALLET_CASH_ID,
+        )
+
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                RoutinesScreen(
+                    state = state,
+                    onBack = {},
+                    onCreateRoutine = { _, _, _, _, _, _, _, _, _, _ -> Result.success("new_id") },
+                    onUpdateRoutine = { _, _, _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onSetRoutineActive = { _, _ -> Result.success(Unit) },
+                    onDeleteRoutine = { Result.success(Unit) },
+                    onConfirmOccurrence = { _, _, _, _ ->
+                        Result.failure<String>(IllegalStateException("Wallet is archived"))
+                    },
+                    onConfirmAllPending = { Result.success(Unit) },
+                    onSkipOccurrence = { Result.success(Unit) },
+                    onSkipOlderPending = { Result.success(Unit) },
+                    onDismissSuggestion = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Confirm Morning fare").performClick()
+        composeRule.onNodeWithText("Wallet is archived").assertIsDisplayed()
     }
 }

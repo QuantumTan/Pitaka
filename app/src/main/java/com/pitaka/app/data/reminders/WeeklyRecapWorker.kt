@@ -57,11 +57,11 @@ class WeeklyRecapWorker(
             val body = if (snapshot.expenseCount > 0) {
                 val entryWord = if (snapshot.expenseCount == 1) "entry" else "entries"
                 val topPart = snapshot.topCategories.firstOrNull()?.let {
-                    " · Top: ${it.categoryName}"
+                    ", top: ${it.categoryName}"
                 }.orEmpty()
                 "${Money.formatPhp(snapshot.expenseCentavos)} spent across ${snapshot.expenseCount} $entryWord$topPart"
             } else {
-                "${Money.formatPhp(snapshot.incomeCentavos)} income logged · ₱0 spent this week"
+                "${Money.formatPhp(snapshot.incomeCentavos)} income logged, ₱0 spent this week"
             }
 
             val bigText = buildString {

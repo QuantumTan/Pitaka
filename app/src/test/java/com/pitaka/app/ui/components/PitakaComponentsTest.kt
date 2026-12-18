@@ -40,7 +40,7 @@ class PitakaComponentsTest {
         val slip = PrintedReceiptSlip(
             id = 1L,
             title = "Food",
-            subtitle = "Cash · Lunch",
+            subtitle = "Cash, Lunch",
             amountText = "-₱85.00",
             isPositive = false,
         )
@@ -57,7 +57,7 @@ class PitakaComponentsTest {
         }
 
         composeRule.onNodeWithText("Food").assertIsDisplayed()
-        composeRule.onNodeWithText("Cash · Lunch").assertIsDisplayed()
+        composeRule.onNodeWithText("Cash, Lunch").assertIsDisplayed()
         composeRule.onNodeWithText("-₱85.00").assertIsDisplayed()
         composeRule.onNodeWithText("Undo").performClick()
         assertEquals(1, undoClicked)
@@ -70,7 +70,7 @@ class PitakaComponentsTest {
                 Column {
                     DebtPersonRow(
                         leftTitle = "Ana Santos",
-                        leftSubtitle = "Due Dec 20 · ₱200 paid",
+                        leftSubtitle = "Due Dec 20, ₱200 paid",
                         rightAmount = "₱300.00",
                         isSettled = false,
                     )
@@ -175,7 +175,7 @@ class PitakaComponentsTest {
         val slip = PrintedReceiptSlip(
             id = 2L,
             title = "Fare",
-            subtitle = "Cash · Jeepney",
+            subtitle = "Cash, Jeepney",
             amountText = "-₱15.00",
             isPositive = false,
         )

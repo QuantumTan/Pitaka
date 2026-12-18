@@ -25,6 +25,7 @@ interface ApkFileDownloader {
 class ApkDownloader(
     private val updatesDir: File,
     private val openStream: (String) -> Pair<InputStream, Long> = ::defaultOpenHttpsStream,
+    private val availableSpaceProvider: (File) -> Long = { it.usableSpace },
 ) : ApkFileDownloader {
 
     override suspend fun download(
@@ -38,6 +39,19 @@ class ApkDownloader(
 
         if (!updatesDir.exists()) {
             updatesDir.mkdirs()
+        }
+
+        if (update.apkSizeBytes > 0L) {
+            val requiredBytes = update.apkSizeBytes + MIN_FREE_SPACE_HEADROOM_BYTES
+            val availableBytes = runCatching { availableSpaceProvider(updatesDir) }.getOrDefault(0L)
+            if (availableBytes in 1L until requiredBytes) {
+                return@withContext Result.failure(
+                    InsufficientStorageException(
+                        requiredBytes = requiredBytes,
+                        availableBytes = availableBytes,
+                    ),
+                )
+            }
         }
 
         val partFile = File(updatesDir, PARTIAL_APK_FILE_NAME)
@@ -70,12 +84,24 @@ class ApkDownloader(
 
             if (downloaded <= 0L) {
                 partFile.delete()
-                return@withContext Result.failure(IOException("Downloaded APK is empty"))
+                return@withContext Result.failure(CorruptApkException("Downloaded APK is empty"))
             }
             if (contentLength > 0L && downloaded != contentLength) {
                 partFile.delete()
                 return@withContext Result.failure(
                     IOException("Incomplete download ($downloaded of $contentLength bytes)"),
+                )
+            }
+            if (contentLength <= 0L && update.apkSizeBytes > 0L && downloaded != update.apkSizeBytes) {
+                partFile.delete()
+                return@withContext Result.failure(
+                    IOException("Incomplete download ($downloaded of ${update.apkSizeBytes} bytes)"),
+                )
+            }
+            if (!AndroidApkVerifier.hasZipMagicHeader(partFile)) {
+                partFile.delete()
+                return@withContext Result.failure(
+                    CorruptApkException("Downloaded file is not a valid APK archive"),
                 )
             }
 
@@ -113,6 +139,7 @@ class ApkDownloader(
         private const val PARTIAL_APK_FILE_NAME = "pitaka-update.apk.part"
         private const val BUFFER_SIZE_BYTES = 16 * 1024
         private const val PROGRESS_EMIT_INTERVAL_BYTES = 32 * 1024L
+        private const val MIN_FREE_SPACE_HEADROOM_BYTES = 20L * 1024L * 1024L
         private const val CONNECT_TIMEOUT_MS = 10_000
         private const val READ_TIMEOUT_MS = 20_000
         private const val MAX_REDIRECTS = 5
@@ -173,7 +200,7 @@ class ApkDownloader(
                     }
                     else -> {
                         connection.disconnect()
-                        throw IOException("Download failed with HTTP $code")
+                        throw HttpStatusException(code, "Download failed with HTTP $code")
                     }
                 }
             }

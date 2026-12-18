@@ -12,8 +12,6 @@ import com.pitaka.app.data.repository.WalletRepository
 import com.pitaka.app.domain.calculator.Money
 import com.pitaka.app.domain.model.BudgetOverview
 import com.pitaka.app.domain.model.CategoryDirection
-import com.pitaka.app.domain.model.DebtDirection
-import com.pitaka.app.domain.model.EntryTemplate
 import com.pitaka.app.domain.usecase.ObserveBudgetOverviewUseCase
 import com.pitaka.app.domain.usecase.UndoAction
 import com.pitaka.app.ui.app.PrintedReceiptSlip
@@ -176,8 +174,8 @@ class QuickAddViewModel(
             undoAction = UndoAction.DeleteKkbExpense(transactionId = txId, debtId = debtId),
             receiptSlip = PrintedReceiptSlip(
                 id = System.nanoTime(),
-                title = "$catName · KKB",
-                subtitle = "$walletName · $cleanPerson owes ${Money.formatPhp(splitShareCentavos)}",
+                title = "$catName (KKB)",
+                subtitle = "$walletName, $cleanPerson owes ${Money.formatPhp(splitShareCentavos)}",
                 amountText = Money.formatPhp(-amountCentavos),
                 isPositive = false,
             ),
@@ -212,7 +210,7 @@ class QuickAddViewModel(
             receiptSlip = PrintedReceiptSlip(
                 id = System.nanoTime(),
                 title = catName,
-                subtitle = if (note.isNotBlank()) "$walletName · ${note.trim()}" else walletName,
+                subtitle = if (note.isNotBlank()) "$walletName, ${note.trim()}" else walletName,
                 amountText = formatted,
                 isPositive = false,
             ),
@@ -247,7 +245,7 @@ class QuickAddViewModel(
             receiptSlip = PrintedReceiptSlip(
                 id = System.nanoTime(),
                 title = catName,
-                subtitle = if (note.isNotBlank()) "$walletName · ${note.trim()}" else walletName,
+                subtitle = if (note.isNotBlank()) "$walletName, ${note.trim()}" else walletName,
                 amountText = formatted,
                 isPositive = true,
             ),
@@ -280,7 +278,7 @@ class QuickAddViewModel(
             receiptSlip = PrintedReceiptSlip(
                 id = System.nanoTime(),
                 title = "Transfer",
-                subtitle = "$fromName -> $toName$feeSuffix",
+                subtitle = "$fromName to $toName$feeSuffix",
                 amountText = Money.formatPhp(amountCentavos),
                 isPositive = false,
             ),

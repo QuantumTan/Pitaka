@@ -2,10 +2,17 @@ package com.pitaka.app.ui.insights
 
 import android.app.Application
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToKeyAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
+import com.pitaka.app.domain.model.BudgetOverview
+import com.pitaka.app.domain.model.Category
+import com.pitaka.app.domain.model.CategoryBudgetProgress
+import com.pitaka.app.domain.model.CategoryDirection
 import com.pitaka.app.domain.model.CategorySpend
 import com.pitaka.app.domain.model.DailySpendPoint
 import com.pitaka.app.domain.model.InsightsOverview
@@ -91,13 +98,19 @@ class InsightsScreenTest {
         composeRule.onNodeWithText("12M").assertIsDisplayed().performClick()
         assertEquals(InsightsRange.TWELVE_MONTHS, selectedRange)
 
-        composeRule.onNodeWithText("Cash").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Cash").performScrollTo().assertIsDisplayed().performClick()
         assertEquals("w_cash", selectedWallet)
 
+        composeRule.onNodeWithText("You kept ₱5,000.00", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Did income cover spending?").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Open Dec in History").performScrollTo().performClick()
         assertEquals(dec2026, openedHistoryMonth)
 
-        composeRule.onNodeWithText("Food").performScrollTo().assertIsDisplayed()
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("insights_categories_section")
+        composeRule.onNodeWithText("Where did December's spending go?").assertIsDisplayed()
+        composeRule.onNodeWithText("Food").assertIsDisplayed()
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("insights_daily_section")
+        composeRule.onNodeWithText("Which days spiked in December?").assertIsDisplayed()
     }
 
     @Test
@@ -123,6 +136,7 @@ class InsightsScreenTest {
         }
 
         composeRule.onNodeWithText("No cashflow data yet").assertIsDisplayed()
+        composeRule.onNodeWithText("Open History").assertIsDisplayed()
     }
 
     @Test
@@ -150,6 +164,52 @@ class InsightsScreenTest {
         }
 
         composeRule.onNodeWithText("December 2026").assertIsDisplayed()
+        composeRule.onNodeWithText("Jul 2026 to Dec 2026").assertDoesNotExist()
         composeRule.onNodeWithText("Jul 2026 – Dec 2026").assertDoesNotExist()
+    }
+
+    @Test
+    fun insightsScreen_budgetsHeroExposesProgressContentDescription() {
+        val food = Category(
+            id = "cat_food",
+            name = "Food",
+            direction = CategoryDirection.EXPENSE,
+            iconKey = "restaurant",
+        )
+        val state = InsightsUiState(
+            range = InsightsRange.SIX_MONTHS,
+            anchorMonth = dec2026,
+            selectedMonth = dec2026,
+            budgetOverview = BudgetOverview(
+                totalPlannedCentavos = 500_000L,
+                totalBudgetedSpentCentavos = 250_000L,
+                budgetedCategories = listOf(
+                    CategoryBudgetProgress(
+                        category = food,
+                        limitCentavos = 500_000L,
+                        spentCentavos = 250_000L,
+                    ),
+                ),
+                unbudgetedCategories = emptyList(),
+            ),
+        )
+
+        composeRule.setContent {
+            PitakaTheme {
+                InsightsScreen(
+                    state = state,
+                    onBack = {},
+                    onSelectRange = {},
+                    onSelectMonth = {},
+                    onPreviousAnchorMonth = {},
+                    onNextAnchorMonth = {},
+                    onSelectWalletFilter = {},
+                    onOpenMonthInHistory = {},
+                    initialSection = InsightsSection.BUDGETS,
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("50 percent of monthly plan spent, ₱2,500.00 left").assertIsDisplayed()
     }
 }

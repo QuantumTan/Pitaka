@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -24,6 +25,7 @@ import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pitaka.app.data.security.AppLockHelper
 import com.pitaka.app.domain.model.DebtDirection
 import com.pitaka.app.domain.model.ThemeMode
@@ -33,7 +35,9 @@ import com.pitaka.app.ui.app.NotificationNavTarget
 import com.pitaka.app.ui.app.PitakaApp
 import com.pitaka.app.ui.app.PitakaSplashOverlay
 import com.pitaka.app.ui.app.PitakaTab
+import com.pitaka.app.ui.auth.AuthViewModel
 import com.pitaka.app.ui.dues.BillsUtangSection
+import com.pitaka.app.ui.onboarding.OnboardingFlow
 import com.pitaka.app.ui.theme.PitakaTheme
 import com.pitaka.app.ui.widget.PitakaQuickWidgetProvider
 
@@ -43,6 +47,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private var lockError by mutableStateOf<String?>(null)
+    private var lockErrorAttemptId by mutableIntStateOf(0)
     private var pendingNavTarget by mutableStateOf<NotificationNavTarget?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -91,7 +96,8 @@ class MainActivity : FragmentActivity() {
             }
 
             var showSplash by rememberSaveable { mutableStateOf(true) }
-            val needsUnlock = state.appLockEnabled && !isUnlocked
+            val needsOnboarding = !state.onboardingCompleted
+            val needsUnlock = !needsOnboarding && state.appLockEnabled && !isUnlocked
             LaunchedEffect(needsUnlock, showSplash) {
                 if (needsUnlock && !showSplash) {
                     if (!AppLockHelper.canAuthenticate(this@MainActivity)) {
@@ -109,29 +115,41 @@ class MainActivity : FragmentActivity() {
                 palette = state.themePalette,
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    // Keep PitakaApp mounted underneath AppLockGate so ActivityResult launchers
-                    // (SAF backup/restore, CSV export, receipt picker) and unsaved drafts survive
-                    // backgrounding. Hide from TalkBack while locked so amounts cannot leak.
-                    PitakaApp(
-                        container = container,
-                        appViewModel = appViewModel,
-                        requestedNavTarget = if (needsUnlock) null else pendingNavTarget,
-                        onNavTargetConsumed = { pendingNavTarget = null },
-                        modifier = if (needsUnlock) {
-                            Modifier.semantics { hideFromAccessibility() }
-                        } else {
-                            Modifier
-                        },
-                    )
-
-                    if (needsUnlock) {
-                        BackHandler(enabled = true) {
-                            moveTaskToBack(true)
-                        }
-                        AppLockGate(
-                            errorMessage = lockError,
-                            onUnlockClick = { triggerUnlockPrompt() },
+                    if (needsOnboarding) {
+                        val authViewModel: AuthViewModel = viewModel(factory = container.viewModelFactory)
+                        OnboardingFlow(
+                            authViewModel = authViewModel,
+                            onContinueOffline = appViewModel::completeOnboardingAsGuest,
+                            onAuthenticated = {
+                                // AuthRepository already marks onboarding completed on sign-in/sign-up.
+                            },
                         )
+                    } else {
+                        // Keep PitakaApp mounted underneath AppLockGate so ActivityResult launchers
+                        // (SAF backup/restore, CSV export, receipt picker) and unsaved drafts survive
+                        // backgrounding. Hide from TalkBack while locked so amounts cannot leak.
+                        PitakaApp(
+                            container = container,
+                            appViewModel = appViewModel,
+                            requestedNavTarget = if (needsUnlock) null else pendingNavTarget,
+                            onNavTargetConsumed = { pendingNavTarget = null },
+                            modifier = if (needsUnlock) {
+                                Modifier.semantics { hideFromAccessibility() }
+                            } else {
+                                Modifier
+                            },
+                        )
+
+                        if (needsUnlock) {
+                            BackHandler(enabled = true) {
+                                moveTaskToBack(true)
+                            }
+                            AppLockGate(
+                                errorMessage = lockError,
+                                errorAttemptId = lockErrorAttemptId,
+                                onUnlockClick = { triggerUnlockPrompt() },
+                            )
+                        }
                     }
 
                     if (showSplash) {
@@ -177,6 +195,7 @@ class MainActivity : FragmentActivity() {
             },
             onError = { message ->
                 lockError = message
+                lockErrorAttemptId++
             },
         )
     }

@@ -1,13 +1,22 @@
 package com.pitaka.app.data.repository
 
+import android.content.Intent
+import android.content.pm.PackageInstaller
 import com.pitaka.app.data.preferences.PitakaPreferences
 import com.pitaka.app.data.update.ApkFileDownloader
+import com.pitaka.app.data.update.ApkInstallEvent
+import com.pitaka.app.data.update.ApkPackageInstaller
+import com.pitaka.app.data.update.ApkVerificationResult
+import com.pitaka.app.data.update.UpdateApkVerifier
+import com.pitaka.app.data.update.UpdateErrorMapper
 import com.pitaka.app.data.update.UpdateReleaseSource
 import com.pitaka.app.domain.model.AppUpdateState
 import com.pitaka.app.domain.model.AppVersion
 import com.pitaka.app.domain.model.AvailableUpdate
 import com.pitaka.app.domain.model.PendingUpdateInstall
+import com.pitaka.app.domain.model.UpdateErrorKind
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,6 +28,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 interface UpdatePreferenceStore {
@@ -50,15 +60,24 @@ class AppUpdateRepository(
     private val releaseSource: UpdateReleaseSource,
     private val apkDownloader: ApkFileDownloader,
     private val preferenceStore: UpdatePreferenceStore,
+    private val apkVerifier: UpdateApkVerifier = UpdateApkVerifier { ApkVerificationResult.Valid },
     private val nowProvider: () -> Long = { System.currentTimeMillis() },
     private val autoCheckIntervalMillis: Long = DEFAULT_AUTO_CHECK_INTERVAL_MILLIS,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val _state = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
     val state: StateFlow<AppUpdateState> = _state.asStateFlow()
 
+    private val _pendingConfirmIntent = MutableStateFlow<Intent?>(null)
+    val pendingConfirmIntent: StateFlow<Intent?> = _pendingConfirmIntent.asStateFlow()
+
     private var downloadJob: Job? = null
+    private var installJob: Job? = null
     private var activeDownloadToken: Any? = null
     private var lastDiscoveredUpdate: AvailableUpdate? = null
+    private var activeInstallSessionId: Int = -1
+    private var activeInstallUpdate: AvailableUpdate? = null
+    private var activeInstallApkPath: String? = null
 
     private val pendingJson = Json {
         ignoreUnknownKeys = true
@@ -72,7 +91,8 @@ class AppUpdateRepository(
         val currentState = _state.value
         if (currentState is AppUpdateState.Downloading ||
             currentState is AppUpdateState.ReadyToInstall ||
-            currentState is AppUpdateState.NeedsInstallPermission
+            currentState is AppUpdateState.NeedsInstallPermission ||
+            currentState is AppUpdateState.Installing
         ) {
             return true
         }
@@ -88,17 +108,27 @@ class AppUpdateRepository(
         val pendingVersion = AppVersion.parse(pending.update.versionName)
         val apkFile = File(pending.apkFilePath)
         val isNewer = currentVersion != null && pendingVersion != null && pendingVersion > currentVersion
-        val fileValid = withContext(Dispatchers.IO) { apkFile.isFile && apkFile.length() > 0L }
+        val fileValid = withContext(ioDispatcher) { apkFile.isFile && apkFile.length() > 0L }
 
         if (!isNewer || !fileValid) {
             preferenceStore.pendingUpdateInstallJson = null
             if (!isNewer) {
-                withContext(Dispatchers.IO) { apkDownloader.cleanupOldDownloads() }
+                withContext(ioDispatcher) { apkDownloader.cleanupOldDownloads() }
             }
             return false
         }
 
         lastDiscoveredUpdate = pending.update
+        val verification = withContext(ioDispatcher) { apkVerifier.verify(apkFile) }
+        if (verification is ApkVerificationResult.Invalid) {
+            handleVerificationFailure(
+                invalid = verification,
+                update = pending.update,
+                apkFile = apkFile,
+            )
+            return true
+        }
+
         _state.value = if (canInstallPackages()) {
             AppUpdateState.ReadyToInstall(
                 update = pending.update,
@@ -118,7 +148,8 @@ class AppUpdateRepository(
         if (currentState is AppUpdateState.Downloading ||
             currentState is AppUpdateState.Checking ||
             currentState is AppUpdateState.ReadyToInstall ||
-            currentState is AppUpdateState.NeedsInstallPermission
+            currentState is AppUpdateState.NeedsInstallPermission ||
+            currentState is AppUpdateState.Installing
         ) {
             return
         }
@@ -137,12 +168,10 @@ class AppUpdateRepository(
         val result = releaseSource.fetchLatestRelease()
         if (result.isFailure) {
             if (manual) {
-                val detail = result.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
-                _state.value = AppUpdateState.Error(
-                    message = detail?.let { "Could not check for updates ($it)" }
-                        ?: "Could not check for updates. Check your internet connection.",
-                    update = lastDiscoveredUpdate,
-                    isDownloadError = false,
+                val error = result.exceptionOrNull() ?: IOException("Update check failed")
+                _state.value = UpdateErrorMapper.fromCheckThrowable(
+                    error = error,
+                    lastUpdate = lastDiscoveredUpdate,
                 )
             } else {
                 _state.value = if (previousState is AppUpdateState.Available) previousState else AppUpdateState.Idle
@@ -166,7 +195,7 @@ class AppUpdateRepository(
         } else {
             lastDiscoveredUpdate = null
             preferenceStore.pendingUpdateInstallJson = null
-            withContext(Dispatchers.IO) {
+            withContext(ioDispatcher) {
                 apkDownloader.cleanupOldDownloads()
             }
             _state.value = if (manual) {
@@ -180,10 +209,14 @@ class AppUpdateRepository(
     fun dismissPromptForVersion(versionName: String) {
         preferenceStore.dismissedUpdateVersion = versionName
         preferenceStore.pendingUpdateInstallJson = null
+        clearActiveInstallTracking()
         val current = _state.value
         if (current is AppUpdateState.Available && current.update.versionName == versionName) {
             _state.value = current.copy(showDialog = false)
-        } else if (current is AppUpdateState.ReadyToInstall || current is AppUpdateState.NeedsInstallPermission) {
+        } else if (current is AppUpdateState.ReadyToInstall ||
+            current is AppUpdateState.NeedsInstallPermission ||
+            current is AppUpdateState.Installing
+        ) {
             val update = lastDiscoveredUpdate
             _state.value = if (update != null) {
                 AppUpdateState.Available(
@@ -215,9 +248,12 @@ class AppUpdateRepository(
             is AppUpdateState.Error -> current.update
             is AppUpdateState.ReadyToInstall -> current.update
             is AppUpdateState.NeedsInstallPermission -> current.update
+            is AppUpdateState.Installing -> current.update
             else -> lastDiscoveredUpdate
         } ?: return
 
+        lastDiscoveredUpdate = update
+        clearActiveInstallTracking()
         val token = Any()
         activeDownloadToken = token
         downloadJob?.cancel()
@@ -241,6 +277,17 @@ class AppUpdateRepository(
                 if (activeDownloadToken !== token) return@launch
                 if (downloadResult.isSuccess) {
                     val file = downloadResult.getOrThrow()
+                    val verification = withContext(ioDispatcher) { apkVerifier.verify(file) }
+                    if (activeDownloadToken !== token) return@launch
+                    if (verification is ApkVerificationResult.Invalid) {
+                        handleVerificationFailure(
+                            invalid = verification,
+                            update = update,
+                            apkFile = file,
+                        )
+                        return@launch
+                    }
+
                     preferenceStore.pendingUpdateInstallJson = pendingJson.encodeToString(
                         PendingUpdateInstall(
                             update = update,
@@ -259,11 +306,10 @@ class AppUpdateRepository(
                         )
                     }
                 } else {
-                    _state.value = AppUpdateState.Error(
-                        message = downloadResult.exceptionOrNull()?.message
-                            ?: "Download failed. Please try again.",
+                    val error = downloadResult.exceptionOrNull() ?: IOException("Download failed")
+                    _state.value = UpdateErrorMapper.fromDownloadThrowable(
+                        error = error,
                         update = update,
-                        isDownloadError = true,
                     )
                 }
             } catch (_: CancellationException) {
@@ -296,6 +342,177 @@ class AppUpdateRepository(
         }
     }
 
+    fun startInstall(
+        scope: CoroutineScope,
+        apkInstaller: ApkPackageInstaller,
+    ) {
+        val (update, apkFilePath) = when (val current = _state.value) {
+            is AppUpdateState.ReadyToInstall -> current.update to current.apkFilePath
+            is AppUpdateState.Error -> {
+                val u = current.update ?: return
+                val path = current.apkFilePath ?: return
+                u to path
+            }
+            else -> return
+        }
+
+        if (!apkInstaller.canRequestPackageInstalls()) {
+            _state.value = AppUpdateState.NeedsInstallPermission(
+                update = update,
+                apkFilePath = apkFilePath,
+            )
+            return
+        }
+
+        lastDiscoveredUpdate = update
+        installJob?.cancel()
+        activeInstallSessionId = -1
+        activeInstallUpdate = update
+        activeInstallApkPath = apkFilePath
+        _pendingConfirmIntent.value = null
+        _state.value = AppUpdateState.Installing(
+            update = update,
+            apkFilePath = apkFilePath,
+        )
+
+        installJob = scope.launch {
+            try {
+                val apkFile = File(apkFilePath)
+                val verification = withContext(ioDispatcher) { apkVerifier.verify(apkFile) }
+                if (verification is ApkVerificationResult.Invalid) {
+                    clearActiveInstallTracking()
+                    handleVerificationFailure(
+                        invalid = verification,
+                        update = update,
+                        apkFile = apkFile,
+                    )
+                    return@launch
+                }
+
+                val sessionResult = apkInstaller.installApk(apkFile)
+                if (sessionResult.isSuccess) {
+                    activeInstallSessionId = sessionResult.getOrThrow()
+                } else {
+                    val error = sessionResult.exceptionOrNull() ?: IOException("Install launch failed")
+                    clearActiveInstallTracking()
+                    _state.value = UpdateErrorMapper.fromInstallLaunchThrowable(
+                        error = error,
+                        update = update,
+                        apkFilePath = apkFilePath,
+                    )
+                }
+            } catch (_: CancellationException) {
+                // Cancellation is handled by cancelInstalling / dismissPromptForVersion
+            }
+        }
+    }
+
+    fun cancelInstalling(apkInstaller: ApkPackageInstaller? = null) {
+        val sessionId = activeInstallSessionId
+        val update = activeInstallUpdate ?: (_state.value as? AppUpdateState.Installing)?.update ?: lastDiscoveredUpdate
+        val apkPath = activeInstallApkPath ?: (_state.value as? AppUpdateState.Installing)?.apkFilePath
+        clearActiveInstallTracking()
+        if (sessionId >= 0) {
+            apkInstaller?.abandonSession(sessionId)
+        }
+        _state.value = when {
+            update != null && apkPath != null && File(apkPath).isFile -> AppUpdateState.ReadyToInstall(
+                update = update,
+                apkFilePath = apkPath,
+            )
+            update != null -> AppUpdateState.Available(
+                update = update,
+                currentVersionName = currentVersionName,
+                showDialog = false,
+            )
+            else -> AppUpdateState.Idle
+        }
+    }
+
+    fun onInstallEvent(event: ApkInstallEvent) {
+        if (activeInstallSessionId >= 0 && event.sessionId >= 0 && event.sessionId != activeInstallSessionId) {
+            return
+        }
+        val currentState = _state.value
+        val update = activeInstallUpdate
+            ?: (currentState as? AppUpdateState.Installing)?.update
+            ?: (currentState as? AppUpdateState.ReadyToInstall)?.update
+            ?: lastDiscoveredUpdate
+        val apkPath = activeInstallApkPath
+            ?: (currentState as? AppUpdateState.Installing)?.apkFilePath
+            ?: (currentState as? AppUpdateState.ReadyToInstall)?.apkFilePath
+
+        when (event) {
+            is ApkInstallEvent.PendingUserAction -> {
+                _pendingConfirmIntent.value = event.confirmIntent
+            }
+
+            is ApkInstallEvent.Succeeded -> {
+                clearActiveInstallTracking()
+                preferenceStore.pendingUpdateInstallJson = null
+                runCatching { apkDownloader.cleanupOldDownloads() }
+                _state.value = AppUpdateState.Idle
+            }
+
+            is ApkInstallEvent.Aborted -> {
+                clearActiveInstallTracking()
+                _state.value = when {
+                    update != null && apkPath != null -> AppUpdateState.ReadyToInstall(
+                        update = update,
+                        apkFilePath = apkPath,
+                    )
+                    update != null -> AppUpdateState.Available(
+                        update = update,
+                        currentVersionName = currentVersionName,
+                        showDialog = false,
+                    )
+                    else -> AppUpdateState.Idle
+                }
+            }
+
+            is ApkInstallEvent.Failed -> {
+                clearActiveInstallTracking()
+                val shouldPurgeApk = event.status == PackageInstaller.STATUS_FAILURE_INVALID ||
+                    event.status == PackageInstaller.STATUS_FAILURE_CONFLICT
+                if (shouldPurgeApk) {
+                    preferenceStore.pendingUpdateInstallJson = null
+                    apkPath?.let { path -> runCatching { File(path).delete() } }
+                }
+                if (update != null) {
+                    _state.value = UpdateErrorMapper.fromInstallStatus(
+                        status = event.status,
+                        statusMessage = event.statusMessage,
+                        update = update,
+                        apkFilePath = if (shouldPurgeApk) null else apkPath,
+                    )
+                }
+            }
+        }
+    }
+
+    fun consumePendingConfirmIntent() {
+        _pendingConfirmIntent.value = null
+    }
+
+    fun reportInstallLaunchFailure(error: Throwable) {
+        val currentState = _state.value
+        val update = activeInstallUpdate
+            ?: (currentState as? AppUpdateState.Installing)?.update
+            ?: (currentState as? AppUpdateState.ReadyToInstall)?.update
+            ?: lastDiscoveredUpdate
+        val apkPath = activeInstallApkPath
+            ?: (currentState as? AppUpdateState.Installing)?.apkFilePath
+            ?: (currentState as? AppUpdateState.ReadyToInstall)?.apkFilePath
+        clearActiveInstallTracking()
+        if (update != null) {
+            _state.value = UpdateErrorMapper.fromInstallLaunchThrowable(
+                error = error,
+                update = update,
+                apkFilePath = apkPath,
+            )
+        }
+    }
+
     fun markPermissionGrantedAndReady() {
         val current = _state.value
         if (current is AppUpdateState.NeedsInstallPermission) {
@@ -322,7 +539,38 @@ class AppUpdateRepository(
         }
     }
 
+    private suspend fun handleVerificationFailure(
+        invalid: ApkVerificationResult.Invalid,
+        update: AvailableUpdate,
+        apkFile: File,
+    ) {
+        preferenceStore.pendingUpdateInstallJson = null
+        if (invalid.kind in PURGEABLE_VERIFICATION_ERRORS) {
+            withContext(ioDispatcher) {
+                runCatching { apkFile.delete() }
+            }
+        }
+        _state.value = invalid.toErrorState(update)
+    }
+
+    private fun clearActiveInstallTracking() {
+        installJob?.cancel()
+        installJob = null
+        activeInstallSessionId = -1
+        activeInstallUpdate = null
+        activeInstallApkPath = null
+        _pendingConfirmIntent.value = null
+    }
+
     companion object {
         val DEFAULT_AUTO_CHECK_INTERVAL_MILLIS: Long = TimeUnit.HOURS.toMillis(6)
+
+        private val PURGEABLE_VERIFICATION_ERRORS = setOf(
+            UpdateErrorKind.CORRUPT_APK,
+            UpdateErrorKind.SIGNATURE_MISMATCH,
+            UpdateErrorKind.PACKAGE_MISMATCH,
+            UpdateErrorKind.VERSION_DOWNGRADE,
+            UpdateErrorKind.INCOMPATIBLE_DEVICE,
+        )
     }
 }

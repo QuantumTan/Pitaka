@@ -10,7 +10,6 @@ import com.pitaka.app.domain.calculator.Money
 import com.pitaka.app.domain.model.BillRecurrence
 import com.pitaka.app.domain.model.CategoryDirection
 import com.pitaka.app.domain.model.DebtDirection
-import com.pitaka.app.domain.model.DebtPayment
 import com.pitaka.app.domain.model.PlannedFlowDirection
 import com.pitaka.app.ui.app.PrintedReceiptSlip
 import com.pitaka.app.ui.app.UiFeedbackBus
@@ -190,7 +189,7 @@ class DuesViewModel(
             receiptSlip = PrintedReceiptSlip(
                 id = System.nanoTime(),
                 title = billTitle,
-                subtitle = if (isIncome) "$walletName · Income received" else "$walletName · Bill paid",
+                subtitle = if (isIncome) "$walletName, income received" else "$walletName, bill paid",
                 amountText = if (isIncome) {
                     Money.formatPhp(actualAmountCentavos, showSign = true)
                 } else {
@@ -259,7 +258,7 @@ class DuesViewModel(
             message = "Saved payment ${Money.formatPhp(amountCentavos)}",
             receiptSlip = PrintedReceiptSlip(
                 id = System.nanoTime(),
-                title = if (isCollecting) "Collected · $personName" else "Paid · $personName",
+                title = if (isCollecting) "Collected from $personName" else "Paid $personName",
                 subtitle = walletName,
                 amountText = if (isCollecting) {
                     Money.formatPhp(amountCentavos, showSign = true)

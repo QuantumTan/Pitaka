@@ -31,6 +31,7 @@ class SettingsRepository(
     val profileTagline: StateFlow<String> get() = preferences.profileTagline
     val profileAvatarToneIndex: StateFlow<Int> get() = preferences.profileAvatarToneIndex
     val dismissedRoutineSuggestions: StateFlow<Set<String>> get() = preferences.dismissedRoutineSuggestions
+    val onboardingCompleted: StateFlow<Boolean> get() = preferences.onboardingCompleted
     val firstLaunchMillis: Long get() = preferences.firstLaunchMillis
 
     fun setThemeMode(mode: ThemeMode) = preferences.setThemeMode(mode)
@@ -86,4 +87,6 @@ class SettingsRepository(
     ): Boolean = preferences.isBackupReminderDue(nowMillis = nowMillis, hasUserData = hasUserData)
 
     fun markStarterDataSeeded() = preferences.markStarterDataSeeded()
+
+    fun markOnboardingCompleted() = preferences.markOnboardingCompleted()
 }

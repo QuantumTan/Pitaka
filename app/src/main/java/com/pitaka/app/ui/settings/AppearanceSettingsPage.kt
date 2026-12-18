@@ -10,6 +10,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -150,7 +152,7 @@ internal fun AppearanceSettingsPage(
         item(key = "appearance_footer", contentType = "footer") {
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Semantic colors for income, expenses, and physical wallet materials stay consistent across themes.",
+                text = "Income, expense, and wallet colors stay familiar in every theme.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -158,6 +160,7 @@ internal fun AppearanceSettingsPage(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AppearanceLivePreview(
     themePalette: ThemePalette,
@@ -185,39 +188,20 @@ private fun AppearanceLivePreview(
                         .padding(start = 22.dp, end = 18.dp, top = 16.dp, bottom = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = themePalette.displayName(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = hero.onSurfaceMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(MaterialTheme.shapes.extraSmall)
-                                .background(hero.chipSurface)
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
-                        ) {
-                            Text(
-                                text = "Preview",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = hero.onSurface,
-                            )
-                        }
-                    }
+                    Text(
+                        text = themePalette.displayName(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = hero.onSurfaceMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
 
                     Text(
                         text = "₱24,850.00",
                         style = PitakaAmountStyles.section,
                         color = hero.onSurface,
                         modifier = Modifier.clearAndSetSemantics {
-                            contentDescription = "Theme preview for ${themePalette.displayName()}. Sample balance colors only."
+                            contentDescription = "Theme sample for ${themePalette.displayName()}. Sample balance colors only."
                         },
                     )
                 }
@@ -229,87 +213,27 @@ private fun AppearanceLivePreview(
                         .background(subtleRule),
                 )
 
-                if (largeFont) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(hero.footerSurface)
-                            .clearAndSetSemantics {}
-                            .padding(start = 22.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "In",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = hero.onSurfaceMuted,
-                            )
-                            Text(
-                                text = "+₱32,000",
-                                style = PitakaAmountStyles.compact,
-                                color = hero.positiveAccent,
-                            )
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "Out",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = hero.onSurfaceMuted,
-                            )
-                            Text(
-                                text = "-₱7,150",
-                                style = PitakaAmountStyles.compact,
-                                color = hero.negativeAccent,
-                            )
-                        }
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(hero.footerSurface)
-                            .clearAndSetSemantics {}
-                            .padding(start = 22.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "In",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = hero.onSurfaceMuted,
-                            )
-                            Text(
-                                text = "+₱32,000",
-                                style = PitakaAmountStyles.compact,
-                                color = hero.positiveAccent,
-                            )
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "Out",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = hero.onSurfaceMuted,
-                            )
-                            Text(
-                                text = "-₱7,150",
-                                style = PitakaAmountStyles.compact,
-                                color = hero.negativeAccent,
-                            )
-                        }
-                    }
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(hero.footerSurface)
+                        .clearAndSetSemantics {}
+                        .padding(start = 22.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    SpecimenFlowFigure(
+                        label = "In",
+                        amount = "+₱32,000",
+                        labelColor = hero.onSurfaceMuted,
+                        amountColor = hero.positiveAccent,
+                    )
+                    SpecimenFlowFigure(
+                        label = "Out",
+                        amount = "-₱7,150",
+                        labelColor = hero.onSurfaceMuted,
+                        amountColor = hero.negativeAccent,
+                    )
                 }
             }
         }
@@ -322,69 +246,14 @@ private fun AppearanceLivePreview(
                 .fillMaxWidth()
                 .clearAndSetSemantics {},
         ) {
-            if (largeFont) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(MaterialTheme.shapes.small)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AccountBalanceWallet,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text = "Sample ledger entry",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "Groceries · Everyday",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(MaterialTheme.shapes.small)
-                            .background(MaterialTheme.colorScheme.primary)
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                    ) {
-                        Text(
-                            text = "Active",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                    }
-                }
-            } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -408,36 +277,81 @@ private fun AppearanceLivePreview(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = "Sample ledger entry",
+                            text = "Groceries",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
+                            maxLines = if (largeFont) 2 else 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "Groceries · Everyday",
+                            text = "Everyday wallet",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
+                            maxLines = if (largeFont) 2 else 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .clip(MaterialTheme.shapes.small)
-                            .background(MaterialTheme.colorScheme.primary)
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                    ) {
+                    if (!largeFont) {
                         Text(
-                            text = "Active",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimary,
+                            text = "-₱840.00",
+                            style = PitakaAmountStyles.compact,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
+
+                if (largeFont) {
+                    Text(
+                        text = "-₱840.00",
+                        style = PitakaAmountStyles.compact,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(extended.control),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.62f)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun SpecimenFlowFigure(
+    label: String,
+    amount: String,
+    labelColor: Color,
+    amountColor: Color,
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = labelColor,
+        )
+        Text(
+            text = amount,
+            style = PitakaAmountStyles.compact,
+            color = amountColor,
+        )
     }
 }
 
@@ -574,10 +488,8 @@ private fun PalettePassbookSwatch(
                 val chipPad = 4.dp.toPx()
                 val dotRadius = 3.2.dp.toPx()
                 onDrawBehind {
-                    // Hero passbook cover
                     drawRect(color = heroSurface)
 
-                    // Bottom passbook band
                     val bandTop = size.height * 0.68f
                     drawRect(
                         color = heroFooter,
@@ -585,7 +497,6 @@ private fun PalettePassbookSwatch(
                         size = Size(size.width, size.height - bandTop),
                     )
 
-                    // Stitched spine along left edge
                     drawLine(
                         color = Color.White.copy(alpha = 0.28f),
                         start = Offset(spineX, spineInsetY),
@@ -595,7 +506,6 @@ private fun PalettePassbookSwatch(
                         cap = StrokeCap.Round,
                     )
 
-                    // Tinted paper corner chip + primary clasp dot
                     val chipW = size.width * 0.42f
                     val chipH = size.height * 0.36f
                     val chipLeft = size.width - chipW - chipPad

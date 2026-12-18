@@ -69,7 +69,7 @@ class SavingsDeadlineWorker(
                 title = "${dueGoals.size} Alkansya deadlines near"
                 body = dueGoals.take(3).joinToString(", ") { it.goal.name }
                 inboxLines = dueGoals.take(5).map { item ->
-                    "${item.goal.name} · ${formatGoalSummary(item, todayEpochDay)}"
+                    "${item.goal.name}: ${formatGoalSummary(item, todayEpochDay)}"
                 }
                 inboxSummary = if (dueGoals.size > 5) {
                     "+${dueGoals.size - 5} more goals"
@@ -115,9 +115,9 @@ class SavingsDeadlineWorker(
                 val pct = ((item.allocatedCentavos.toFloat() / target.toFloat()) * 100f)
                     .roundToInt()
                     .coerceIn(0, 100)
-                "${Money.formatPhp(remaining)} left ($pct%) · $whenLabel"
+                "${Money.formatPhp(remaining)} left ($pct%), $whenLabel"
             } else {
-                "${Money.formatPhp(item.allocatedCentavos)} saved · $whenLabel"
+                "${Money.formatPhp(item.allocatedCentavos)} saved, $whenLabel"
             }
         }
     }

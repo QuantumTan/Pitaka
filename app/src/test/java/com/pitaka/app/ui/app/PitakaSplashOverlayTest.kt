@@ -1,14 +1,18 @@
 package com.pitaka.app.ui.app
 
 import android.app.Application
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import com.pitaka.app.ui.components.PitakaLogoMark
 import com.pitaka.app.ui.theme.PitakaTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,7 +44,7 @@ class PitakaSplashOverlayTest {
     }
 
     @Test
-    fun splashOverlay_displaysWordmarkAndFinishesAfterAnimation() {
+    fun splashOverlay_displaysWordmarkAndFinishesAfterSingleBeat() {
         var finishCount = 0
         composeRule.mainClock.autoAdvance = false
 
@@ -53,16 +57,16 @@ class PitakaSplashOverlayTest {
             }
         }
 
-        // Advance into the hold window after the coin catch, wordmark wave, and tagline have settled.
-        composeRule.mainClock.advanceTimeBy(950L)
+        composeRule.mainClock.advanceTimeBy(280L)
         composeRule.onNodeWithTag("pitaka_splash_overlay").assertIsDisplayed()
-        composeRule.onNodeWithTag("pitaka_splash_wordmark").assertIsDisplayed()
+        composeRule.onNodeWithTag("pitaka_splash_wordmark", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Pitaka").assertIsDisplayed()
-        composeRule.onNodeWithText("Every peso, made clear").assertIsDisplayed()
+        assertTrue(
+            composeRule.onAllNodesWithText("Every peso, made clear").fetchSemanticsNodes().isEmpty(),
+        )
         assertEquals(0, finishCount)
 
-        // Advance past the radial iris reveal to confirm completion.
-        composeRule.mainClock.advanceTimeBy(900L)
+        composeRule.mainClock.advanceTimeBy(600L)
         composeRule.waitForIdle()
         assertEquals(1, finishCount)
     }
@@ -81,10 +85,36 @@ class PitakaSplashOverlayTest {
             }
         }
 
-        composeRule.mainClock.advanceTimeBy(950L)
+        composeRule.mainClock.advanceTimeBy(280L)
         composeRule.onNodeWithTag("pitaka_splash_overlay").assertIsDisplayed()
         composeRule.onNodeWithText("Pitaka").assertIsDisplayed()
-        composeRule.onNodeWithText("Every peso, made clear").assertIsDisplayed()
+
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.waitForIdle()
+        assertEquals(1, finishCount)
+    }
+
+    @Test
+    fun splashOverlay_exposesAccessibleClickToSkip() {
+        var finishCount = 0
+        composeRule.mainClock.autoAdvance = false
+
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                PitakaSplashOverlay(
+                    onFinished = { finishCount++ },
+                    reducedMotion = false,
+                )
+            }
+        }
+
+        composeRule.mainClock.advanceTimeBy(100L)
+        val overlay = composeRule.onNodeWithTag("pitaka_splash_overlay")
+        val clickAction = overlay.fetchSemanticsNode().config[SemanticsActions.OnClick]
+        assertEquals("Skip launch screen", clickAction.label)
+
+        overlay.performClick()
+        assertEquals(1, finishCount)
 
         composeRule.mainClock.advanceTimeBy(900L)
         composeRule.waitForIdle()

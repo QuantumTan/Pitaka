@@ -1,22 +1,39 @@
 package com.pitaka.app.data.repository
 
+import android.app.Application
+import android.content.Intent
+import android.content.pm.PackageInstaller
 import com.pitaka.app.data.update.ApkFileDownloader
+import com.pitaka.app.data.update.ApkInstallEvent
+import com.pitaka.app.data.update.ApkPackageInstaller
+import com.pitaka.app.data.update.ApkVerificationResult
+import com.pitaka.app.data.update.UpdateApkVerifier
+import com.pitaka.app.data.update.UpdateErrorMapper
 import com.pitaka.app.data.update.UpdateReleaseSource
 import com.pitaka.app.domain.model.AppUpdateState
 import com.pitaka.app.domain.model.AvailableUpdate
+import com.pitaka.app.domain.model.UpdateErrorKind
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
 class AppUpdateRepositoryTest {
 
     @get:Rule
@@ -50,12 +67,25 @@ class AppUpdateRepositoryTest {
             if (shouldFail) return Result.failure(IOException("Download interrupted"))
             onProgress(512L, 1024L)
             onProgress(1024L, 1024L)
-            file.writeBytes(byteArrayOf(1, 2, 3, 4))
+            file.writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04))
             return Result.success(file)
         }
 
         override fun cleanupOldDownloads() {
             cleanedUp = true
+        }
+    }
+
+    private class FakePackageInstaller(
+        var canInstall: Boolean = true,
+        var nextInstallResult: Result<Int> = Result.success(42),
+    ) : ApkPackageInstaller {
+        val abandonedSessions = mutableListOf<Int>()
+        override fun canRequestPackageInstalls(): Boolean = canInstall
+        override fun createUnknownSourcesSettingsIntent(): Intent = Intent()
+        override suspend fun installApk(apkFile: File): Result<Int> = nextInstallResult
+        override fun abandonSession(sessionId: Int) {
+            abandonedSessions += sessionId
         }
     }
 
@@ -172,6 +202,7 @@ class AppUpdateRepositoryTest {
             releaseSource = source,
             apkDownloader = downloader,
             preferenceStore = prefs,
+            ioDispatcher = StandardTestDispatcher(testScheduler),
         )
 
         repo.checkForUpdates(manual = true)
@@ -187,16 +218,104 @@ class AppUpdateRepositoryTest {
     }
 
     @Test
+    fun preFlightSignatureMismatchFailsWithBackupGuidanceAndDeletesIncompatibleApk() = runTest {
+        val apkFile = tempFolder.newFile("pitaka-mismatch.apk")
+        val prefs = FakePrefs()
+        val source = FakeReleaseSource(Result.success(update("0.2.0")))
+        val downloader = FakeDownloader(apkFile)
+        val rejectingVerifier = UpdateApkVerifier {
+            ApkVerificationResult.Invalid(
+                kind = UpdateErrorKind.SIGNATURE_MISMATCH,
+                title = "Can't install over this build",
+                message = "Signing keys differ.",
+                guidance = UpdateErrorMapper.BACKUP_AND_REINSTALL_GUIDANCE,
+            )
+        }
+        val repo = AppUpdateRepository(
+            currentVersionName = "0.1.0",
+            releaseSource = source,
+            apkDownloader = downloader,
+            preferenceStore = prefs,
+            apkVerifier = rejectingVerifier,
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        repo.checkForUpdates(manual = true)
+        repo.startDownload(scope = this, canInstallPackages = { true })
+        advanceUntilIdle()
+
+        val err = repo.state.value as AppUpdateState.Error
+        assertEquals(UpdateErrorKind.SIGNATURE_MISMATCH, err.kind)
+        assertTrue(err.suggestsBackupAndReinstall)
+        assertNull(prefs.pendingUpdateInstallJson)
+        assertFalse(apkFile.exists())
+    }
+
+    @Test
+    fun packageInstallerSessionHandlesPendingConfirmAbortAndConflictFailure() = runTest {
+        val apkFile = tempFolder.newFile("pitaka-session.apk")
+        val prefs = FakePrefs()
+        val source = FakeReleaseSource(Result.success(update("0.2.0")))
+        val downloader = FakeDownloader(apkFile)
+        val installer = FakePackageInstaller(canInstall = true, nextInstallResult = Result.success(77))
+        val repo = AppUpdateRepository(
+            currentVersionName = "0.1.0",
+            releaseSource = source,
+            apkDownloader = downloader,
+            preferenceStore = prefs,
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        repo.checkForUpdates(manual = true)
+        repo.startDownload(scope = this, canInstallPackages = { true })
+        advanceUntilIdle()
+        assertTrue(repo.state.value is AppUpdateState.ReadyToInstall)
+
+        // Start install session
+        repo.startInstall(scope = this, apkInstaller = installer)
+        advanceUntilIdle()
+        assertTrue(repo.state.value is AppUpdateState.Installing)
+
+        // Pending user confirmation intent arrives
+        val confirmIntent = Intent("android.content.pm.action.CONFIRM_INSTALL")
+        repo.onInstallEvent(ApkInstallEvent.PendingUserAction(sessionId = 77, confirmIntent = confirmIntent))
+        assertNotNull(repo.pendingConfirmIntent.value)
+        repo.consumePendingConfirmIntent()
+        assertNull(repo.pendingConfirmIntent.value)
+
+        // User taps Cancel -> returns cleanly to ReadyToInstall
+        repo.onInstallEvent(ApkInstallEvent.Aborted(sessionId = 77, statusMessage = "User canceled"))
+        assertTrue(repo.state.value is AppUpdateState.ReadyToInstall)
+
+        // Retry install, then Android reports STATUS_FAILURE_CONFLICT
+        repo.startInstall(scope = this, apkInstaller = installer)
+        advanceUntilIdle()
+        repo.onInstallEvent(
+            ApkInstallEvent.Failed(
+                sessionId = 77,
+                status = PackageInstaller.STATUS_FAILURE_CONFLICT,
+                statusMessage = "INSTALL_FAILED_UPDATE_INCOMPATIBLE",
+            ),
+        )
+        val err = repo.state.value as AppUpdateState.Error
+        assertEquals(UpdateErrorKind.SIGNATURE_MISMATCH, err.kind)
+        assertTrue(err.suggestsBackupAndReinstall)
+        assertNull(prefs.pendingUpdateInstallJson)
+    }
+
+    @Test
     fun resumesPersistedDownloadedApkAfterProcessRestartAndDistinguishesErrorKinds() = runTest {
         val apkFile = tempFolder.newFile("pitaka-restart.apk")
         val prefs = FakePrefs()
         val source = FakeReleaseSource(Result.success(update("0.2.0")))
         val downloader = FakeDownloader(apkFile)
+        val testDispatcher = StandardTestDispatcher(testScheduler)
         val firstSessionRepo = AppUpdateRepository(
             currentVersionName = "0.1.0",
             releaseSource = source,
             apkDownloader = downloader,
             preferenceStore = prefs,
+            ioDispatcher = testDispatcher,
         )
 
         firstSessionRepo.checkForUpdates(manual = true)
@@ -211,6 +330,7 @@ class AppUpdateRepositoryTest {
             releaseSource = source,
             apkDownloader = downloader,
             preferenceStore = prefs,
+            ioDispatcher = testDispatcher,
         )
         val resumed = restartedRepo.resumePendingInstallIfAny(canInstallPackages = { true })
         assertTrue(resumed)
@@ -227,6 +347,7 @@ class AppUpdateRepositoryTest {
             releaseSource = source,
             apkDownloader = downloader,
             preferenceStore = prefs,
+            ioDispatcher = testDispatcher,
         )
         assertFalse(upgradedRepo.resumePendingInstallIfAny(canInstallPackages = { true }))
         assertEquals(null, prefs.pendingUpdateInstallJson)
@@ -238,6 +359,7 @@ class AppUpdateRepositoryTest {
             releaseSource = errSource,
             apkDownloader = downloader.apply { shouldFail = true },
             preferenceStore = FakePrefs(),
+            ioDispatcher = testDispatcher,
         )
         errRepo.checkForUpdates(manual = true)
         val checkErr = errRepo.state.value as AppUpdateState.Error

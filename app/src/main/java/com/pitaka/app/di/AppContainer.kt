@@ -5,12 +5,16 @@ import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.pitaka.app.BuildConfig
+import com.pitaka.app.data.auth.AuthDataSource
+import com.pitaka.app.data.auth.FirebaseAuthDataSource
+import com.pitaka.app.data.auth.NoOpAuthDataSource
 import com.pitaka.app.data.backup.PitakaBackupManager
 import com.pitaka.app.data.local.PitakaDatabase
 import com.pitaka.app.data.media.ReceiptStorageManager
 import com.pitaka.app.data.preferences.PitakaPreferences
 import com.pitaka.app.data.reminders.ReminderCheckRunner
 import com.pitaka.app.data.repository.AppUpdateRepository
+import com.pitaka.app.data.repository.AuthRepository
 import com.pitaka.app.data.repository.BackupRepository
 import com.pitaka.app.data.repository.BillRepository
 import com.pitaka.app.data.repository.BudgetRepository
@@ -22,6 +26,7 @@ import com.pitaka.app.data.repository.SettingsRepository
 import com.pitaka.app.data.repository.TemplateRepository
 import com.pitaka.app.data.repository.TransactionRepository
 import com.pitaka.app.data.repository.WalletRepository
+import com.pitaka.app.data.update.AndroidApkVerifier
 import com.pitaka.app.data.update.ApkDownloader
 import com.pitaka.app.data.update.ApkInstaller
 import com.pitaka.app.data.update.GitHubReleaseUpdateSource
@@ -36,6 +41,7 @@ import com.pitaka.app.domain.usecase.ObserveSavingsOverviewUseCase
 import com.pitaka.app.domain.usecase.PerformUndoUseCase
 import com.pitaka.app.ui.app.AppViewModel
 import com.pitaka.app.ui.app.UiFeedbackBus
+import com.pitaka.app.ui.auth.AuthViewModel
 import com.pitaka.app.ui.dues.DuesViewModel
 import com.pitaka.app.ui.history.HistoryViewModel
 import com.pitaka.app.ui.home.HomeViewModel
@@ -75,6 +81,19 @@ class AppContainer(
     val budgetRepository: BudgetRepository by lazy { BudgetRepository(database) }
     val routineRepository: RoutineRepository by lazy { RoutineRepository(database) }
     val settingsRepository: SettingsRepository by lazy { SettingsRepository(preferences) }
+    val authDataSource: AuthDataSource by lazy {
+        if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+            NoOpAuthDataSource()
+        } else {
+            FirebaseAuthDataSource(appContext)
+        }
+    }
+    val authRepository: AuthRepository by lazy {
+        AuthRepository(
+            dataSource = authDataSource,
+            settingsRepository = settingsRepository,
+        )
+    }
     val backupRepository: BackupRepository by lazy {
         BackupRepository(
             backupManager = backupManager,
@@ -145,6 +164,7 @@ class AppContainer(
             releaseSource = releaseSource,
             apkDownloader = ApkDownloader(File(appContext.cacheDir, "updates")),
             preferenceStore = PreferencesUpdateStore(preferences),
+            apkVerifier = AndroidApkVerifier(appContext),
             autoCheckIntervalMillis = if (BuildConfig.DEBUG) 0L else AppUpdateRepository.DEFAULT_AUTO_CHECK_INTERVAL_MILLIS,
         )
     }
@@ -159,6 +179,15 @@ class AppContainer(
         )
     }
 
+    suspend fun hasExistingUserData(): Boolean {
+        if (database.transactionDao().countAll() > 0) return true
+        if (database.walletDao().getAll().any { it.openingBalanceCentavos != 0L }) return true
+        if (database.billDao().getAllRules().isNotEmpty()) return true
+        if (database.debtDao().getAllPeople().isNotEmpty()) return true
+        if (database.savingsGoalDao().getAllGoals().isNotEmpty()) return true
+        return false
+    }
+
     val viewModelFactory: ViewModelProvider.Factory by lazy {
         object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -168,6 +197,13 @@ class AppContainer(
                     performUndoUseCase = performUndo,
                     feedbackBus = feedbackBus,
                     appUpdateRepository = appUpdateRepository,
+                    authRepository = authRepository,
+                    hasExistingUserData = ::hasExistingUserData,
+                ) as T
+
+                modelClass.isAssignableFrom(AuthViewModel::class.java) -> AuthViewModel(
+                    authRepository = authRepository,
+                    feedbackBus = feedbackBus,
                 ) as T
 
                 modelClass.isAssignableFrom(HomeViewModel::class.java) -> HomeViewModel(
@@ -228,6 +264,7 @@ class AppContainer(
                     savingsRepository = savingsRepository,
                     transactionRepository = transactionRepository,
                     appUpdateRepository = appUpdateRepository,
+                    authRepository = authRepository,
                 ) as T
 
                 modelClass.isAssignableFrom(InsightsViewModel::class.java) -> InsightsViewModel(

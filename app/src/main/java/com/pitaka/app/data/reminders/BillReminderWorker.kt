@@ -60,10 +60,10 @@ class BillReminderWorker(
                 val whenLabel = PitakaNotificationHelper.formatRelativeDueLabel(
                     item.occurrence.dueEpochDay - todayEpochDay,
                 )
-                "${Money.formatPhp(item.occurrence.expectedAmountCentavos)} · $whenLabel"
+                "${Money.formatPhp(item.occurrence.expectedAmountCentavos)}, $whenLabel"
             } else {
                 val preview = dueBills.take(3).joinToString(", ") { it.rule.title }
-                "${Money.formatPhp(totalDue)} total · $preview"
+                "${Money.formatPhp(totalDue)} total: $preview"
             }
 
             val inboxLines = if (dueBills.size > 1) {
@@ -71,7 +71,7 @@ class BillReminderWorker(
                     val whenLabel = PitakaNotificationHelper.formatRelativeDueLabel(
                         item.occurrence.dueEpochDay - todayEpochDay,
                     )
-                    "${item.rule.title} · ${Money.formatPhp(item.occurrence.expectedAmountCentavos)} · $whenLabel"
+                    "${item.rule.title}: ${Money.formatPhp(item.occurrence.expectedAmountCentavos)}, $whenLabel"
                 }
             } else {
                 emptyList()

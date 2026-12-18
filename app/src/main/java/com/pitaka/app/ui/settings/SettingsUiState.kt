@@ -2,6 +2,7 @@ package com.pitaka.app.ui.settings
 
 import com.pitaka.app.BuildConfig
 import com.pitaka.app.domain.model.AppUpdateState
+import com.pitaka.app.domain.model.AuthSessionState
 import com.pitaka.app.domain.model.Category
 import com.pitaka.app.domain.model.ReminderPreferences
 import com.pitaka.app.domain.model.ThemeMode
@@ -26,6 +27,8 @@ data class SettingsUiState(
     val incomeCategories: List<Category> = emptyList(),
     val appVersionName: String = BuildConfig.VERSION_NAME,
     val updateState: AppUpdateState = AppUpdateState.Idle,
+    val authSessionState: AuthSessionState = AuthSessionState.SignedOut,
+    val isAuthAvailable: Boolean = true,
 ) {
     val billRemindersEnabled: Boolean get() = reminders.billRemindersEnabled
     val billReminderHour: Int get() = reminders.billReminderHour

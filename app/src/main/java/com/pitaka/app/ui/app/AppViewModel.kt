@@ -1,14 +1,19 @@
 package com.pitaka.app.ui.app
 
+import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pitaka.app.data.repository.AppUpdateRepository
+import com.pitaka.app.data.repository.AuthRepository
 import com.pitaka.app.data.repository.SettingsRepository
+import com.pitaka.app.data.update.ApkPackageInstaller
 import com.pitaka.app.domain.model.AppUpdateState
+import com.pitaka.app.domain.model.AuthSessionState
 import com.pitaka.app.domain.model.ThemeMode
 import com.pitaka.app.domain.model.ThemePalette
 import com.pitaka.app.domain.usecase.PerformUndoUseCase
 import com.pitaka.app.domain.usecase.UndoAction
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -23,6 +28,7 @@ data class AppUiState(
     val themePalette: ThemePalette = ThemePalette.COBALT,
     val appLockEnabled: Boolean = false,
     val hideInRecents: Boolean = false,
+    val onboardingCompleted: Boolean = true,
 )
 
 class AppViewModel(
@@ -30,6 +36,8 @@ class AppViewModel(
     private val performUndoUseCase: PerformUndoUseCase,
     private val feedbackBus: UiFeedbackBus,
     private val appUpdateRepository: AppUpdateRepository? = null,
+    private val authRepository: AuthRepository? = null,
+    private val hasExistingUserData: (suspend () -> Boolean)? = null,
 ) : ViewModel() {
 
     val uiState: StateFlow<AppUiState> = combine(
@@ -37,12 +45,14 @@ class AppViewModel(
         settingsRepository.themePalette,
         settingsRepository.appLockEnabled,
         settingsRepository.hideInRecents,
-    ) { themeMode, themePalette, appLockEnabled, hideInRecents ->
+        settingsRepository.onboardingCompleted,
+    ) { themeMode, themePalette, appLockEnabled, hideInRecents, onboardingCompleted ->
         AppUiState(
             themeMode = themeMode,
             themePalette = themePalette,
             appLockEnabled = appLockEnabled,
             hideInRecents = hideInRecents,
+            onboardingCompleted = onboardingCompleted,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -52,13 +62,36 @@ class AppViewModel(
             themePalette = settingsRepository.themePalette.value,
             appLockEnabled = settingsRepository.appLockEnabled.value,
             hideInRecents = settingsRepository.hideInRecents.value,
+            onboardingCompleted = settingsRepository.onboardingCompleted.value,
         ),
     )
+
+    init {
+        if (!settingsRepository.onboardingCompleted.value) {
+            if (authRepository?.sessionState?.value is AuthSessionState.SignedIn) {
+                settingsRepository.markOnboardingCompleted()
+            } else if (hasExistingUserData != null) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    val hasData = runCatching { hasExistingUserData.invoke() }.getOrDefault(false)
+                    if (hasData) {
+                        settingsRepository.markOnboardingCompleted()
+                    }
+                }
+            }
+        }
+    }
+
+    fun completeOnboardingAsGuest() {
+        settingsRepository.markOnboardingCompleted()
+    }
 
     val feedbackEvents: Flow<FeedbackEvent> = feedbackBus.events
 
     val updateState: StateFlow<AppUpdateState> =
         appUpdateRepository?.state ?: MutableStateFlow(AppUpdateState.Idle)
+
+    val pendingInstallConfirmIntent: StateFlow<Intent?> =
+        appUpdateRepository?.pendingConfirmIntent ?: MutableStateFlow(null)
 
     val isAppLockEnabledNow: Boolean
         get() = settingsRepository.appLockEnabled.value
@@ -149,6 +182,25 @@ class AppViewModel(
 
     fun onInstallPermissionGranted() {
         appUpdateRepository?.markPermissionGrantedAndReady()
+    }
+
+    fun installReadyUpdate(apkInstaller: ApkPackageInstaller) {
+        appUpdateRepository?.startInstall(
+            scope = viewModelScope,
+            apkInstaller = apkInstaller,
+        )
+    }
+
+    fun cancelInstallingUpdate(apkInstaller: ApkPackageInstaller? = null) {
+        appUpdateRepository?.cancelInstalling(apkInstaller)
+    }
+
+    fun consumePendingInstallConfirmIntent() {
+        appUpdateRepository?.consumePendingConfirmIntent()
+    }
+
+    fun reportInstallLaunchFailure(error: Throwable) {
+        appUpdateRepository?.reportInstallLaunchFailure(error)
     }
 
     fun dismissUpdateError() {

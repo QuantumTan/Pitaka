@@ -90,6 +90,39 @@ class GitHubReleaseUpdateSourceTest {
     }
 
     @Test
+    fun surfacesTypedErrorsForMalformedJsonIncompleteReleaseAndHttpFailures() = runTest {
+        val malformedSource = GitHubReleaseUpdateSource(
+            repositorySlug = "QuantumTan/Pitaka",
+            httpGet = { "{not-valid-json" },
+        )
+        assertTrue(malformedSource.fetchLatestRelease().exceptionOrNull() is InvalidReleaseDataException)
+
+        val incompleteSource = GitHubReleaseUpdateSource(
+            repositorySlug = "QuantumTan/Pitaka",
+            httpGet = {
+                """
+                {"tag_name":"v0.2.0","draft":false,"prerelease":false,"body":"Notes","assets":[]}
+                """.trimIndent()
+            },
+        )
+        assertTrue(incompleteSource.fetchLatestRelease().exceptionOrNull() is IncompleteReleaseException)
+
+        val rateLimitSource = GitHubReleaseUpdateSource(
+            repositorySlug = "QuantumTan/Pitaka",
+            httpGet = { throw RateLimitException() },
+        )
+        assertTrue(rateLimitSource.fetchLatestRelease().exceptionOrNull() is RateLimitException)
+
+        val notFoundSource = GitHubReleaseUpdateSource(
+            repositorySlug = "QuantumTan/Pitaka",
+            httpGet = { throw GitHubReleaseUpdateSource.ReleaseNotFoundException() },
+        )
+        val notFoundResult = notFoundSource.fetchLatestRelease()
+        assertTrue(notFoundResult.isSuccess)
+        assertNull(notFoundResult.getOrThrow())
+    }
+
+    @Test
     fun returnsNullWithoutNetworkCallWhenRepoSlugBlank() = runTest {
         var called = false
         val source = GitHubReleaseUpdateSource(

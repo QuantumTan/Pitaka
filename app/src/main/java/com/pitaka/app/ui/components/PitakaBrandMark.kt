@@ -13,9 +13,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -28,12 +28,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.pitaka.app.ui.theme.PitakaTheme
-
-private val LogoSheenColors = listOf(
-    Color.Transparent,
-    Color.White.copy(alpha = 0.28f),
-    Color.Transparent,
-)
 
 /**
  * Minimal geometric bifold wallet brand mark matching ic_launcher_foreground.xml
@@ -195,16 +189,26 @@ fun PitakaLogoMark(
                         clipPath(tilePath) {
                             clipRect(left = 0f, top = 0f, right = this.size.width, bottom = flapClipBottom + 2f * s) {
                                 val lift = clampedBillPeek * 11f * s
+                                val billEdge = Stroke(width = 1.2f * s)
+                                val billEdgeColor = markColor.copy(alpha = 0.38f)
                                 if (billAccentSecondary.alpha > 0f) {
                                     rotate(
                                         degrees = -11f * clampedBillPeek,
                                         pivot = Offset(px(46f), py(43f)),
                                     ) {
+                                        val topLeft = Offset(px(36f), py(42f) - lift * 0.85f)
                                         drawRoundRect(
                                             color = billAccentSecondary,
-                                            topLeft = Offset(px(36f), py(42f) - lift * 0.85f),
+                                            topLeft = topLeft,
                                             size = Size(billWidth, billHeight),
                                             cornerRadius = billCorner,
+                                        )
+                                        drawRoundRect(
+                                            color = billEdgeColor,
+                                            topLeft = topLeft,
+                                            size = Size(billWidth, billHeight),
+                                            cornerRadius = billCorner,
+                                            style = billEdge,
                                         )
                                     }
                                 }
@@ -213,11 +217,19 @@ fun PitakaLogoMark(
                                         degrees = 9f * clampedBillPeek,
                                         pivot = Offset(px(60f), py(43f)),
                                     ) {
+                                        val topLeft = Offset(px(48f), py(42f) - lift)
                                         drawRoundRect(
                                             color = billAccentPrimary,
-                                            topLeft = Offset(px(48f), py(42f) - lift),
+                                            topLeft = topLeft,
                                             size = Size(billWidth, billHeight),
                                             cornerRadius = billCorner,
+                                        )
+                                        drawRoundRect(
+                                            color = billEdgeColor,
+                                            topLeft = topLeft,
+                                            size = Size(billWidth, billHeight),
+                                            cornerRadius = billCorner,
+                                            style = billEdge,
                                         )
                                     }
                                 }
@@ -244,22 +256,8 @@ fun PitakaLogoMark(
                             center = dotCenter,
                         )
                     }
-
-                    val sheen = sheenProgressProvider()
-                    if (sheen in 0.001f..0.999f) {
-                        clipPath(tilePath) {
-                            val travel = tileSize * 2.4f
-                            val centerX = -tileSize * 0.7f + sheen * travel
-                            val bandHalf = tileSize * 0.32f
-                            drawRect(
-                                brush = Brush.linearGradient(
-                                    colors = LogoSheenColors,
-                                    start = Offset(centerX - bandHalf, 0f),
-                                    end = Offset(centerX + bandHalf, tileSize),
-                                ),
-                            )
-                        }
-                    }
+                    // Preserve sheenProgressProvider call for callers without washing out pastel dark tiles.
+                    sheenProgressProvider()
                 }
             },
     )

@@ -64,10 +64,10 @@ class UtangReminderWorker(
                 val whenLabel = PitakaNotificationHelper.formatRelativeDueLabel(diff)
                 if (item.debt.direction == DebtDirection.I_OWE) {
                     title = "Utang due: ${item.personName}"
-                    body = "You owe ${Money.formatPhp(item.remainingCentavos)} · $whenLabel"
+                    body = "You owe ${Money.formatPhp(item.remainingCentavos)}, $whenLabel"
                 } else {
                     title = "Utang to collect: ${item.personName}"
-                    body = "Owes you ${Money.formatPhp(item.remainingCentavos)} · $whenLabel"
+                    body = "Owes you ${Money.formatPhp(item.remainingCentavos)}, $whenLabel"
                 }
                 inboxLines = emptyList()
                 inboxSummary = null
@@ -83,12 +83,12 @@ class UtangReminderWorker(
                         add("${owedToMe.size} to collect (${Money.formatPhp(owedToMe.sumOf { it.remainingCentavos })})")
                     }
                 }
-                body = parts.joinToString(" · ")
+                body = parts.joinToString(", ")
                 inboxLines = dueDebts.take(5).map { item ->
                     val diff = (item.debt.dueEpochDay ?: todayEpochDay) - todayEpochDay
                     val whenLabel = PitakaNotificationHelper.formatRelativeDueLabel(diff)
                     val verb = if (item.debt.direction == DebtDirection.I_OWE) "You owe" else "Owes you"
-                    "${item.personName} · $verb ${Money.formatPhp(item.remainingCentavos)} · $whenLabel"
+                    "${item.personName}: $verb ${Money.formatPhp(item.remainingCentavos)}, $whenLabel"
                 }
                 inboxSummary = if (dueDebts.size > 5) {
                     "+${dueDebts.size - 5} more utang"

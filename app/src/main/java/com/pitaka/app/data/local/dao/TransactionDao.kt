@@ -170,6 +170,9 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions ORDER BY occurredAtMillis ASC, createdAtMillis ASC")
     suspend fun getAll(): List<TransactionEntity>
 
+    @Query("SELECT COUNT(*) FROM transactions")
+    suspend fun countAll(): Int
+
     @Query("DELETE FROM transactions")
     suspend fun deleteAll()
 

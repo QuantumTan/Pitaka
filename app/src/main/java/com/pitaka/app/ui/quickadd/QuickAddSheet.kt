@@ -24,6 +24,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -41,8 +42,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -51,11 +55,13 @@ import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Dialpad
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Handshake
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.AlertDialog
@@ -64,7 +70,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -91,6 +96,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -103,13 +109,17 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
 import com.pitaka.app.data.media.ReceiptStorageManager
 import com.pitaka.app.domain.calculator.AmountExpressionEvaluator
 import com.pitaka.app.domain.calculator.Money
@@ -123,6 +133,7 @@ import com.pitaka.app.ui.app.LocalSuppressNextAppLock
 import com.pitaka.app.ui.components.CATEGORY_ICON_OPTIONS
 import com.pitaka.app.ui.components.PitakaChip
 import com.pitaka.app.ui.components.PitakaDatePickerDialog
+import com.pitaka.app.ui.components.PitakaDivider
 import com.pitaka.app.ui.components.PitakaModalSheet
 import com.pitaka.app.ui.components.PitakaMotion
 import com.pitaka.app.ui.components.PitakaSlidingSegmentBar
@@ -515,13 +526,18 @@ internal fun FastEntryForm(
         expression = applyKeypadInput(expression, key)
     }
 
+    val largeFont = LocalDensity.current.fontScale >= 1.35f
+    val fontScale = LocalDensity.current.fontScale
+    val canSavePreset = (if (useTextLogging) parsedTextEntry?.amountCentavos else evaluatedCentavos)
+        .let { it != null && it > 0L } &&
+        (if (useTextLogging) (parsedTextEntry?.categoryId ?: selectedCategoryId) else selectedCategoryId) != null
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // Framed high-contrast fintech Amount Stage paired with Type / Keypad toggle.
         Surface(
             shape = MaterialTheme.shapes.large,
             color = if (extended.isDark) MaterialTheme.colorScheme.background else extended.control,
@@ -535,169 +551,187 @@ internal fun FastEntryForm(
             ),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    RollingPesoText(
-                        text = stageAmountText,
-                        style = PitakaAmountStyles.keypadDisplay,
-                        color = when {
-                            !stageHasAmount -> MaterialTheme.colorScheme.onSurfaceVariant
-                            !isExpense -> extended.positive
-                            else -> MaterialTheme.colorScheme.onSurface
-                        },
-                        reducedMotion = reducedMotion,
-                        digitDurationMs = 110,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (hasOperator && evaluatedCentavos != null) {
-                        Text(
-                            text = "= ${Money.formatPhp(evaluatedCentavos)}",
-                            style = PitakaAmountStyles.row,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        RollingPesoText(
+                            text = stageAmountText,
+                            style = PitakaAmountStyles.keypadDisplay,
+                            color = when {
+                                !stageHasAmount -> MaterialTheme.colorScheme.onSurfaceVariant
+                                !isExpense -> extended.positive
+                                else -> MaterialTheme.colorScheme.onSurface
+                            },
+                            reducedMotion = reducedMotion,
+                            digitDurationMs = 110,
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                    } else if (selectedWallet != null) {
-                        Text(
-                            text = "${selectedWallet.wallet.name} · ${Money.formatPhp(selectedWallet.balanceCentavos)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                PitakaChip(
-                    label = if (useTextLogging) "Keypad" else "Type",
-                    selected = useTextLogging,
-                    leadingIcon = if (useTextLogging) Icons.Outlined.Dialpad else Icons.Outlined.Keyboard,
-                    onClick = {
-                        useTextLogging = !useTextLogging
-                        errorMessage = null
-                    },
-                    reducedMotion = reducedMotion,
-                )
-            }
-        }
-
-        // Compact 1-tap Wallet, Date, Note row
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            PitakaChip(
-                label = selectedWallet?.wallet?.name ?: "Wallet",
-                selected = showWalletPicker,
-                leadingIcon = selectedWallet?.wallet?.kind?.let(::walletKindIcon),
-                onClick = {
-                    showWalletPicker = !showWalletPicker
-                    if (showWalletPicker) showDatePickerRow = false
-                },
-                reducedMotion = reducedMotion,
-            )
-            PitakaChip(
-                label = formatTransactionDateChipLabel(selectedDate, today),
-                selected = showDatePickerRow || selectedDate != today,
-                leadingIcon = Icons.Outlined.CalendarToday,
-                onClick = {
-                    showDatePickerRow = !showDatePickerRow
-                    if (showDatePickerRow) showWalletPicker = false
-                },
-                reducedMotion = reducedMotion,
-            )
-            PitakaChip(
-                label = if (note.isNotBlank()) "Note ✓" else "Note",
-                selected = showNoteField || note.isNotBlank(),
-                onClick = { showNoteField = !showNoteField },
-                reducedMotion = reducedMotion,
-            )
-            PitakaChip(
-                label = if (receiptFileName != null) "Receipt ✓" else "Receipt",
-                selected = receiptFileName != null,
-                leadingIcon = Icons.Outlined.PhotoCamera,
-                onClick = {
-                    if (receiptFileName != null) {
-                        showReceiptOptionsDialog = true
-                    } else {
-                        suppressNextAppLock()
-                        runCatching {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        if (hasOperator && evaluatedCentavos != null) {
+                            Text(
+                                text = "= ${Money.formatPhp(evaluatedCentavos)}",
+                                style = PitakaAmountStyles.row,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                             )
                         }
                     }
-                },
-                reducedMotion = reducedMotion,
-            )
-            if (isExpense && onSaveWithKkbSplit != null) {
-                PitakaChip(
-                    label = if (showKkbSplit) "KKB on" else "Split (KKB)",
-                    selected = showKkbSplit,
-                    leadingIcon = Icons.Rounded.Handshake,
-                    onClick = { showKkbSplit = !showKkbSplit },
-                    reducedMotion = reducedMotion,
-                )
-            }
-            if (evaluatedCentavos != null && evaluatedCentavos > 0L && selectedCategoryId != null) {
-                PitakaChip(
-                    label = "Save preset",
-                    selected = false,
-                    leadingIcon = Icons.Outlined.BookmarkBorder,
-                    onClick = {
-                        val catName = categories.firstOrNull { it.id == selectedCategoryId }?.name.orEmpty()
-                        templateTitleInput = note.trim().ifBlank { catName }
-                        showSaveTemplateDialog = true
-                    },
-                    reducedMotion = reducedMotion,
-                )
-            }
-        }
-
-        if (templates.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                templates.take(8).forEach { template ->
-                    val isApplied = activeTemplateId == template.id
                     PitakaChip(
-                        label = "${template.title} · ${formatCompactTemplateAmount(template.amountCentavos)}",
-                        selected = isApplied,
-                        leadingIcon = if (isApplied) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
+                        label = if (useTextLogging) "Keypad" else "Type",
+                        selected = useTextLogging,
+                        leadingIcon = if (useTextLogging) Icons.Outlined.Dialpad else Icons.Outlined.Keyboard,
                         onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            useTextLogging = false
-                            textLogInput = ""
-                            expression = formatCentavosForKeypad(template.amountCentavos)
-                            selectedCategoryId = template.categoryId
-                            if (template.walletId != null && wallets.any { it.wallet.id == template.walletId }) {
-                                selectedWalletId = template.walletId
-                            }
-                            note = template.note
-                            activeTemplateId = template.id
+                            useTextLogging = !useTextLogging
                             errorMessage = null
                         },
                         reducedMotion = reducedMotion,
                     )
                 }
-                PitakaChip(
-                    label = "Manage",
-                    selected = false,
-                    onClick = { managingTemplate = templates.firstOrNull() },
-                    reducedMotion = reducedMotion,
-                )
+
+                PitakaDivider()
+
+                val walletFooterContent: @Composable (Modifier) -> Unit = { cellModifier ->
+                    val walletExpandedRotation by animateFloatAsState(
+                        targetValue = if (showWalletPicker) 180f else 0f,
+                        animationSpec = if (reducedMotion) snap() else tween(160),
+                        label = "walletPickerChevron",
+                    )
+                    Row(
+                        modifier = cellModifier
+                            .heightIn(min = 48.dp)
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "Choose wallet",
+                            ) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showWalletPicker = !showWalletPicker
+                                if (showWalletPicker) showDatePickerRow = false
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (selectedWallet != null) {
+                            ToneIcon(
+                                icon = walletKindIcon(selectedWallet.wallet.kind),
+                                tone = extended.walletTone(selectedWallet.wallet.kind),
+                                size = 28.dp,
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            Text(
+                                text = selectedWallet?.wallet?.name ?: "Wallet",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (showWalletPicker) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (selectedWallet != null) {
+                                Text(
+                                    text = Money.formatPhp(selectedWallet.balanceCentavos),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = if (showWalletPicker) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier
+                                .size(18.dp)
+                                .graphicsLayer { rotationZ = walletExpandedRotation },
+                        )
+                    }
+                }
+
+                val dateFooterContent: @Composable (Modifier) -> Unit = { cellModifier ->
+                    val dateHighlighted = showDatePickerRow || selectedDate != today
+                    Row(
+                        modifier = cellModifier
+                            .heightIn(min = 48.dp)
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "Choose date",
+                            ) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showDatePickerRow = !showDatePickerRow
+                                if (showDatePickerRow) showWalletPicker = false
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CalendarToday,
+                            contentDescription = null,
+                            tint = if (dateHighlighted) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = formatTransactionDateChipLabel(selectedDate, today),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (dateHighlighted) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                if (largeFont) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        walletFooterContent(Modifier.fillMaxWidth())
+                        PitakaDivider()
+                        dateFooterContent(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        walletFooterContent(Modifier.weight(1f))
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .fillMaxHeight()
+                                .padding(vertical = 8.dp)
+                                .background(extended.divider),
+                        )
+                        dateFooterContent(Modifier)
+                    }
+                }
             }
         }
 
@@ -756,6 +790,7 @@ internal fun FastEntryForm(
                     PitakaChip(
                         label = "${item.wallet.name} (${Money.formatPhp(item.balanceCentavos)})",
                         selected = item.wallet.id == selectedWalletId,
+                        leadingIcon = walletKindIcon(item.wallet.kind),
                         onClick = {
                             selectedWalletId = item.wallet.id
                             showWalletPicker = false
@@ -764,6 +799,142 @@ internal fun FastEntryForm(
                         reducedMotion = reducedMotion,
                     )
                 }
+            }
+        }
+
+        val showKkbTool = isExpense && onSaveWithKkbSplit != null
+        val toolItems: List<@Composable (Modifier) -> Unit> = buildList {
+            add { m ->
+                QuickAddToolButton(
+                    label = "Note",
+                    icon = if (note.isNotBlank()) Icons.Rounded.Check else Icons.Outlined.EditNote,
+                    active = showNoteField || note.isNotBlank(),
+                    stateLabel = if (note.isNotBlank()) "Added" else null,
+                    reducedMotion = reducedMotion,
+                    onClick = { showNoteField = !showNoteField },
+                    modifier = m,
+                )
+            }
+            add { m ->
+                QuickAddToolButton(
+                    label = "Receipt",
+                    icon = if (receiptFileName != null) Icons.Rounded.Check else Icons.Outlined.PhotoCamera,
+                    active = receiptFileName != null,
+                    stateLabel = if (receiptFileName != null) "Attached" else null,
+                    reducedMotion = reducedMotion,
+                    onClick = {
+                        if (receiptFileName != null) {
+                            showReceiptOptionsDialog = true
+                        } else {
+                            suppressNextAppLock()
+                            runCatching {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                )
+                            }
+                        }
+                    },
+                    modifier = m,
+                )
+            }
+            if (showKkbTool) {
+                add { m ->
+                    QuickAddToolButton(
+                        label = "Split",
+                        spokenLabel = "Split (KKB)",
+                        icon = if (showKkbSplit) Icons.Rounded.Check else Icons.Rounded.Handshake,
+                        active = showKkbSplit,
+                        stateLabel = if (showKkbSplit) "On" else null,
+                        reducedMotion = reducedMotion,
+                        onClick = { showKkbSplit = !showKkbSplit },
+                        modifier = m,
+                    )
+                }
+            }
+            add { m ->
+                QuickAddToolButton(
+                    label = "Preset",
+                    spokenLabel = "Save preset",
+                    icon = Icons.Outlined.BookmarkBorder,
+                    active = false,
+                    enabled = canSavePreset,
+                    reducedMotion = reducedMotion,
+                    onClick = {
+                        val effectiveCat = if (useTextLogging) {
+                            parsedTextEntry?.categoryId ?: selectedCategoryId
+                        } else {
+                            selectedCategoryId
+                        }
+                        val catName = categories.firstOrNull { it.id == effectiveCat }?.name.orEmpty()
+                        templateTitleInput = note.trim().ifBlank { catName }
+                        showSaveTemplateDialog = true
+                    },
+                    modifier = m,
+                )
+            }
+        }
+        if (largeFont) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                toolItems.chunked(2).forEach { rowTools ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        rowTools.forEach { renderTool ->
+                            renderTool(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                toolItems.forEach { renderTool ->
+                    renderTool(Modifier.weight(1f))
+                }
+            }
+        }
+
+        if (templates.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                templates.take(8).forEach { template ->
+                    val isApplied = activeTemplateId == template.id
+                    PitakaChip(
+                        label = "${template.title} ${formatCompactTemplateAmount(template.amountCentavos)}",
+                        selected = isApplied,
+                        leadingIcon = if (isApplied) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            useTextLogging = false
+                            textLogInput = ""
+                            expression = formatCentavosForKeypad(template.amountCentavos)
+                            selectedCategoryId = template.categoryId
+                            if (template.walletId != null && wallets.any { it.wallet.id == template.walletId }) {
+                                selectedWalletId = template.walletId
+                            }
+                            note = template.note
+                            activeTemplateId = template.id
+                            errorMessage = null
+                        },
+                        reducedMotion = reducedMotion,
+                    )
+                }
+                PitakaChip(
+                    label = "Manage",
+                    selected = false,
+                    onClick = { managingTemplate = templates.firstOrNull() },
+                    reducedMotion = reducedMotion,
+                )
             }
         }
 
@@ -846,11 +1017,11 @@ internal fun FastEntryForm(
             }
         }
 
-        // Category strip (always starts unselected so entries aren't miscategorized)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+                .horizontalScroll(rememberScrollState())
+                .selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             categories.forEach { category ->
@@ -879,7 +1050,7 @@ internal fun FastEntryForm(
                         .clip(MaterialTheme.shapes.medium)
                         .selectable(
                             selected = isSelected,
-                            role = Role.Tab,
+                            role = Role.RadioButton,
                             interactionSource = categoryInteraction,
                             indication = ripple(color = MaterialTheme.colorScheme.primary),
                             onClick = {
@@ -912,24 +1083,35 @@ internal fun FastEntryForm(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             if (budget != null) {
-                                val budgetSummary = "${formatCompactTemplateAmount(budget.spentCentavos)}/${formatCompactTemplateAmount(budget.limitCentavos)}" +
-                                    if (budget.isOverPlan) " · Over" else ""
-                                Text(
-                                    text = budgetSummary,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (budget.isOverPlan) {
-                                        extended.warning
-                                    } else if (isSelected) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1,
-                                    modifier = Modifier.semantics {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.semantics(mergeDescendants = true) {
                                         contentDescription = "Spent ${Money.formatPhp(budget.spentCentavos)} of ${Money.formatPhp(budget.limitCentavos)} budget" +
                                             if (budget.isOverPlan) ", over budget" else ""
                                     },
-                                )
+                                ) {
+                                    Text(
+                                        text = "${formatCompactTemplateAmount(budget.spentCentavos)}/${formatCompactTemplateAmount(budget.limitCentavos)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (budget.isOverPlan) {
+                                            extended.warning
+                                        } else if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                    )
+                                    if (budget.isOverPlan) {
+                                        Text(
+                                            text = "Over",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = extended.negative,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -965,14 +1147,16 @@ internal fun FastEntryForm(
             val parsed = parsedTextEntry
             val effectiveDate = if (parsed.date != today) parsed.date else selectedDate
             val effectiveNote = parsed.note.ifBlank { note }
-            val parsedWalletName = wallets.firstOrNull { it.wallet.id == parsed.walletId }?.wallet?.name ?: "Wallet"
-            val parsedCatName = categories.firstOrNull { it.id == parsed.categoryId }?.name
+            val effectiveWalletId = parsed.walletId ?: selectedWalletId
+            val effectiveCategoryId = parsed.categoryId ?: selectedCategoryId
+            val parsedWalletName = wallets.firstOrNull { it.wallet.id == effectiveWalletId }?.wallet?.name ?: "Wallet"
+            val parsedCatName = categories.firstOrNull { it.id == effectiveCategoryId }?.name
             val focusManager = LocalFocusManager.current
 
             fun submitTextLog() {
                 val centavos = parsed.amountCentavos
-                val walletId = parsed.walletId ?: selectedWalletId
-                val categoryId = parsed.categoryId ?: selectedCategoryId
+                val walletId = effectiveWalletId
+                val categoryId = effectiveCategoryId
                 if (centavos == null || centavos <= 0L) {
                     errorMessage = "Include an amount, e.g. \"kape 120 gcash\"."
                     return
@@ -1039,55 +1223,41 @@ internal fun FastEntryForm(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (textLogInput.isNotBlank()) {
-                    val previewParts = buildList {
+                    val previewSummary = buildList {
                         parsed.amountCentavos?.let { add(Money.formatPhp(it)) }
                         parsedCatName?.let { add(it) }
                         add(parsedWalletName)
                         add(formatTransactionDateChipLabel(effectiveDate, today))
                         if (effectiveNote.isNotBlank()) add("\"$effectiveNote\"")
+                    }.joinToString(", ")
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = extended.resiboPaper,
+                        border = BorderStroke(1.dp, extended.resiboBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("quick_add_text_preview")
+                            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                    ) {
+                        Text(
+                            text = previewSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (parsed.amountCentavos != null) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
                     }
-                    Text(
-                        text = previewParts.joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (parsed.amountCentavos != null) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    )
                 }
                 PrimaryButton(
-                    text = "Save",
+                    text = if (isExpense) "Log expense" else "Log income",
                     isLoading = isSaving,
                     onClick = ::submitTextLog,
                 )
             }
         } else {
-        // 1-tap Philippine Peso denomination quick-add pills
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            QuickAddDenominations.forEach { (pesos, label) ->
-                PitakaChip(
-                    label = label,
-                    selected = false,
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        errorMessage = null
-                        val currentCentavos = AmountExpressionEvaluator.evaluateCentavos(expression) ?: 0L
-                        val updated = currentCentavos + pesos * 100L
-                        expression = formatCentavosForKeypad(updated)
-                    },
-                    reducedMotion = reducedMotion,
-                )
-            }
-        }
-
-        // Thumb-zone 4x4 numeric expression keypad inside a tactile tray
         Surface(
             shape = MaterialTheme.shapes.large,
             color = if (extended.isDark) MaterialTheme.colorScheme.background else extended.control,
@@ -1097,14 +1267,73 @@ internal fun FastEntryForm(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            val renderDenominationKey: @Composable (Int, String, Modifier) -> Unit = { pesos, label, keyModifier ->
+                val billInteraction = remember { MutableInteractionSource() }
+                Surface(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        errorMessage = null
+                        val currentCentavos = AmountExpressionEvaluator.evaluateCentavos(expression) ?: 0L
+                        val updated = currentCentavos + pesos * 100L
+                        expression = formatCentavosForKeypad(updated)
+                    },
+                    interactionSource = billInteraction,
+                    shape = MaterialTheme.shapes.small,
+                    color = if (extended.isDark) extended.fill else MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, extended.divider),
+                    modifier = keyModifier
+                        .heightIn(min = 38.dp)
+                        .tactilePress(
+                            interactionSource = billInteraction,
+                            pressedScale = 0.94f,
+                            reducedMotion = reducedMotion,
+                        ),
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            if (largeFont) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    QuickAddDenominations.forEach { (pesos, label) ->
+                        renderDenominationKey(pesos, label, Modifier)
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    QuickAddDenominations.forEach { (pesos, label) ->
+                        renderDenominationKey(pesos, label, Modifier.weight(1f))
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 KeypadButton("1", Modifier.weight(1f).fillMaxHeight()) { appendKey("1") }
                 KeypadButton("2", Modifier.weight(1f).fillMaxHeight()) { appendKey("2") }
@@ -1115,7 +1344,7 @@ internal fun FastEntryForm(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .heightIn(min = 52.dp)
+                        .heightIn(min = 48.dp)
                         .tactilePress(
                             interactionSource = backspaceInteraction,
                             pressedScale = 0.92f,
@@ -1170,7 +1399,7 @@ internal fun FastEntryForm(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 KeypadButton("4", Modifier.weight(1f).fillMaxHeight()) { appendKey("4") }
                 KeypadButton("5", Modifier.weight(1f).fillMaxHeight()) { appendKey("5") }
@@ -1181,7 +1410,7 @@ internal fun FastEntryForm(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 KeypadButton("7", Modifier.weight(1f).fillMaxHeight()) { appendKey("7") }
                 KeypadButton("8", Modifier.weight(1f).fillMaxHeight()) { appendKey("8") }
@@ -1192,7 +1421,7 @@ internal fun FastEntryForm(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 KeypadButton(".", Modifier.weight(1f).fillMaxHeight(), spokenLabel = "Decimal point") { appendKey(".") }
                 KeypadButton("0", Modifier.weight(1f).fillMaxHeight()) { appendKey("0") }
@@ -1208,13 +1437,14 @@ internal fun FastEntryForm(
                     label = "quickAddSaveFgColor",
                 )
                 val saveInteraction = remember { MutableInteractionSource() }
+                val useCompactSaveIcon = fontScale >= 1.4f
                 Button(
                     interactionSource = saveInteraction,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = saveBgColor,
                         contentColor = saveFgColor,
                     ),
-                    shape = MaterialTheme.shapes.medium,
+                    shape = MaterialTheme.shapes.small,
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
                     onClick = {
                         if (isSaving) return@Button
@@ -1276,8 +1506,18 @@ internal fun FastEntryForm(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .heightIn(min = 52.dp)
-                        .tactilePress(saveInteraction, pressedScale = 0.94f, reducedMotion = reducedMotion || isSaving),
+                        .heightIn(min = 48.dp)
+                        .tactilePress(saveInteraction, pressedScale = 0.94f, reducedMotion = reducedMotion || isSaving)
+                        .semantics {
+                            if (isSaving) {
+                                disabled()
+                                contentDescription = "Saving"
+                                stateDescription = "Saving"
+                                liveRegion = LiveRegionMode.Polite
+                            } else if (useCompactSaveIcon) {
+                                contentDescription = "Save"
+                            }
+                        },
                 ) {
                     if (isSaving) {
                         CircularProgressIndicator(
@@ -1285,15 +1525,16 @@ internal fun FastEntryForm(
                             strokeWidth = 2.dp,
                             color = LocalContentColor.current,
                         )
+                    } else if (useCompactSaveIcon) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp),
+                        )
                     } else {
-                        val saveLabelStyle = if (LocalDensity.current.fontScale >= 1.35f) {
-                            MaterialTheme.typography.labelMedium
-                        } else {
-                            MaterialTheme.typography.labelLarge
-                        }
                         Text(
                             text = "Save",
-                            style = saveLabelStyle,
+                            style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1408,8 +1649,9 @@ internal fun FastEntryForm(
     }
 
     if (showSaveTemplateDialog) {
-        val amountCentavos = evaluatedCentavos ?: 0L
-        val categoryId = selectedCategoryId
+        val amountCentavos = (if (useTextLogging) parsedTextEntry?.amountCentavos else evaluatedCentavos) ?: 0L
+        val categoryId = if (useTextLogging) parsedTextEntry?.categoryId ?: selectedCategoryId else selectedCategoryId
+        val walletId = if (useTextLogging) parsedTextEntry?.walletId ?: selectedWalletId else selectedWalletId
         AlertDialog(
             onDismissRequest = { showSaveTemplateDialog = false },
             shape = MaterialTheme.shapes.large,
@@ -1448,7 +1690,7 @@ internal fun FastEntryForm(
                         val catId = categoryId ?: return@TextButton
                         showSaveTemplateDialog = false
                         scope.launch {
-                            onSaveTemplate(title, amountCentavos, selectedWalletId, catId, note)
+                            onSaveTemplate(title, amountCentavos, walletId, catId, note)
                         }
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
@@ -1614,6 +1856,84 @@ private fun formatCompactTemplateAmount(centavos: Long): String {
 }
 
 @Composable
+private fun QuickAddToolButton(
+    label: String,
+    icon: ImageVector,
+    active: Boolean,
+    reducedMotion: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    spokenLabel: String? = null,
+    stateLabel: String? = null,
+) {
+    val extended = PitakaThemeDefaults.colors
+    val haptics = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val containerColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+        active -> MaterialTheme.colorScheme.primaryContainer
+        else -> extended.control
+    }
+    val contentColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+        active -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val borderColor = when {
+        !enabled -> extended.divider.copy(alpha = 0.5f)
+        active -> MaterialTheme.colorScheme.primary
+        else -> extended.divider
+    }
+
+    Surface(
+        onClick = {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        },
+        enabled = enabled,
+        interactionSource = interactionSource,
+        shape = MaterialTheme.shapes.small,
+        color = containerColor,
+        contentColor = contentColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .tactilePress(
+                interactionSource = interactionSource,
+                pressedScale = 0.95f,
+                reducedMotion = reducedMotion || !enabled,
+            )
+            .semantics(mergeDescendants = true) {
+                if (spokenLabel != null) contentDescription = spokenLabel
+                if (stateLabel != null) stateDescription = stateLabel
+            },
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = contentColor,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = if (spokenLabel != null) Modifier.clearAndSetSemantics {} else Modifier,
+            )
+        }
+    }
+}
+
+@Composable
 private fun KeypadButton(
     label: String,
     modifier: Modifier = Modifier,
@@ -1638,7 +1958,7 @@ private fun KeypadButton(
         onClick = onClick,
         interactionSource = interactionSource,
         modifier = modifier
-            .heightIn(min = 52.dp)
+            .heightIn(min = 48.dp)
             .tactilePress(
                 interactionSource = interactionSource,
                 pressedScale = 0.92f,
@@ -1665,6 +1985,7 @@ private fun KeypadButton(
                 style = PitakaAmountStyles.keypadKey,
                 color = contentColor,
                 maxLines = 1,
+                modifier = if (spokenLabel != null) Modifier.clearAndSetSemantics {} else Modifier,
             )
         }
     }
@@ -1711,6 +2032,7 @@ internal fun TransferEntryForm(
     }
 
     val fromWallet = wallets.firstOrNull { it.wallet.id == fromWalletId }
+    val toWallet = wallets.firstOrNull { it.wallet.id == toWalletId }
     val targetWallets = remember(wallets, fromWalletId) {
         wallets.filter { it.wallet.id != fromWalletId }
     }
@@ -1783,116 +2105,369 @@ internal fun TransferEntryForm(
         label = "transferSwapRotation",
     )
 
+    val transferAmountNow = parsedAmount?.takeIf { it > 0L }
+    val transferFeeNow = (parsedFee ?: 0L).coerceAtLeast(0L)
+    val totalOutNow = if (transferAmountNow != null) transferAmountNow + transferFeeNow else null
+    val largeFont = LocalDensity.current.fontScale >= 1.35f
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
-            Text(
-                text = "From wallet",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.semantics { heading() },
-            )
-            if (wallets.size >= 2) {
-                val swapInteraction = remember { MutableInteractionSource() }
-                Surface(
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        val oldFrom = fromWalletId
-                        fromWalletId = toWalletId
-                        toWalletId = oldFrom
-                        swapTurns += 1f
-                        clearErrors()
-                    },
-                    interactionSource = swapInteraction,
-                    shape = MaterialTheme.shapes.small,
-                    color = extended.control,
-                    border = BorderStroke(1.dp, extended.divider),
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = extended.fill,
+                border = BorderStroke(1.dp, extended.divider),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .tactilePress(
-                            interactionSource = swapInteraction,
-                            pressedScale = 0.95f,
-                            reducedMotion = reducedMotion,
-                        )
-                        .semantics(mergeDescendants = true) {
-                            contentDescription = "Swap wallets"
-                        },
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    if (largeFont) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (fromWallet != null) {
+                                    ToneIcon(
+                                        icon = walletKindIcon(fromWallet.wallet.kind),
+                                        tone = extended.walletTone(fromWallet.wallet.kind),
+                                        size = 32.dp,
+                                    )
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(
+                                        text = "From wallet",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.semantics { heading() },
+                                    )
+                                    Text(
+                                        text = fromWallet?.wallet?.name ?: "Choose wallet",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (fromWallet != null) {
+                                Text(
+                                    text = Money.formatPhp(fromWallet.balanceCentavos),
+                                    style = PitakaAmountStyles.row,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (totalOutNow != null) {
+                                    val postFrom = fromWallet.balanceCentavos - totalOutNow
+                                    Text(
+                                        text = "After ${Money.formatPhp(postFrom)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (postFrom < 0L) extended.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                if (fromWallet != null) {
+                                    ToneIcon(
+                                        icon = walletKindIcon(fromWallet.wallet.kind),
+                                        tone = extended.walletTone(fromWallet.wallet.kind),
+                                        size = 32.dp,
+                                    )
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(
+                                        text = "From wallet",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.semantics { heading() },
+                                    )
+                                    Text(
+                                        text = fromWallet?.wallet?.name ?: "Choose wallet",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (fromWallet != null) {
+                                Column(
+                                    horizontalAlignment = Alignment.End,
+                                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                                ) {
+                                    Text(
+                                        text = Money.formatPhp(fromWallet.balanceCentavos),
+                                        style = PitakaAmountStyles.row,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (totalOutNow != null) {
+                                        val postFrom = fromWallet.balanceCentavos - totalOutNow
+                                        Text(
+                                            text = "After ${Money.formatPhp(postFrom)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (postFrom < 0L) extended.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("transfer_from_wallets"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SwapVert,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .size(16.dp)
-                                .graphicsLayer { rotationZ = animatedSwapDeg },
-                        )
-                        Text(
-                            text = "Swap",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.clearAndSetSemantics {},
-                        )
+                        wallets.forEach { item ->
+                            PitakaChip(
+                                label = "${item.wallet.name} (${Money.formatPhp(item.balanceCentavos)})",
+                                selected = item.wallet.id == fromWalletId,
+                                leadingIcon = walletKindIcon(item.wallet.kind),
+                                onClick = {
+                                    fromWalletId = item.wallet.id
+                                    if (toWalletId == item.wallet.id) {
+                                        toWalletId = wallets.firstOrNull { it.wallet.id != item.wallet.id }?.wallet?.id
+                                    }
+                                    clearErrors()
+                                },
+                                reducedMotion = reducedMotion,
+                            )
+                        }
                     }
                 }
             }
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            wallets.forEach { item ->
-                PitakaChip(
-                    label = "${item.wallet.name} (${Money.formatPhp(item.balanceCentavos)})",
-                    selected = item.wallet.id == fromWalletId,
-                    onClick = {
-                        fromWalletId = item.wallet.id
-                        if (toWalletId == item.wallet.id) {
-                            toWalletId = wallets.firstOrNull { it.wallet.id != item.wallet.id }?.wallet?.id
-                        }
-                        clearErrors()
-                    },
-                    reducedMotion = reducedMotion,
-                )
-            }
-        }
 
-        Text(
-            text = "To wallet",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.semantics { heading() },
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            targetWallets.forEach { item ->
-                PitakaChip(
-                    label = item.wallet.name,
-                    selected = item.wallet.id == toWalletId,
-                    onClick = {
-                        toWalletId = item.wallet.id
-                        clearErrors()
-                    },
-                    reducedMotion = reducedMotion,
-                )
+            if (wallets.size >= 2) {
+                val swapInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PitakaDivider(modifier = Modifier.fillMaxWidth())
+                    Surface(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val oldFrom = fromWalletId
+                            fromWalletId = toWalletId
+                            toWalletId = oldFrom
+                            swapTurns += 1f
+                            clearErrors()
+                        },
+                        interactionSource = swapInteraction,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .tactilePress(
+                                interactionSource = swapInteraction,
+                                pressedScale = 0.92f,
+                                reducedMotion = reducedMotion,
+                            )
+                            .semantics {
+                                contentDescription = "Swap wallets"
+                            },
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.SwapVert,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .graphicsLayer { rotationZ = animatedSwapDeg },
+                            )
+                        }
+                    }
+                }
+            } else {
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = extended.fill,
+                border = BorderStroke(1.dp, extended.divider),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (largeFont) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (toWallet != null) {
+                                    ToneIcon(
+                                        icon = walletKindIcon(toWallet.wallet.kind),
+                                        tone = extended.walletTone(toWallet.wallet.kind),
+                                        size = 32.dp,
+                                    )
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(
+                                        text = "To wallet",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.semantics { heading() },
+                                    )
+                                    Text(
+                                        text = toWallet?.wallet?.name ?: "Choose destination",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (toWallet != null) {
+                                Text(
+                                    text = Money.formatPhp(toWallet.balanceCentavos),
+                                    style = PitakaAmountStyles.row,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (transferAmountNow != null) {
+                                    val postTo = toWallet.balanceCentavos + transferAmountNow
+                                    Text(
+                                        text = "After ${Money.formatPhp(postTo)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = extended.positive,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                if (toWallet != null) {
+                                    ToneIcon(
+                                        icon = walletKindIcon(toWallet.wallet.kind),
+                                        tone = extended.walletTone(toWallet.wallet.kind),
+                                        size = 32.dp,
+                                    )
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(
+                                        text = "To wallet",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.semantics { heading() },
+                                    )
+                                    Text(
+                                        text = toWallet?.wallet?.name ?: "Choose destination",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (toWallet != null) {
+                                Column(
+                                    horizontalAlignment = Alignment.End,
+                                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                                ) {
+                                    Text(
+                                        text = Money.formatPhp(toWallet.balanceCentavos),
+                                        style = PitakaAmountStyles.row,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (transferAmountNow != null) {
+                                        val postTo = toWallet.balanceCentavos + transferAmountNow
+                                        Text(
+                                            text = "After ${Money.formatPhp(postTo)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = extended.positive,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("transfer_to_wallets"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        targetWallets.forEach { item ->
+                            PitakaChip(
+                                label = item.wallet.name,
+                                selected = item.wallet.id == toWalletId,
+                                leadingIcon = walletKindIcon(item.wallet.kind),
+                                onClick = {
+                                    toWalletId = item.wallet.id
+                                    clearErrors()
+                                },
+                                reducedMotion = reducedMotion,
+                            )
+                        }
+                    }
+                }
             }
         }
 

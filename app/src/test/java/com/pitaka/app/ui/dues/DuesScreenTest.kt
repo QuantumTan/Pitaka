@@ -117,8 +117,10 @@ class DuesScreenTest {
 
         composeRule.onNodeWithText("Overdue (1)").assertIsDisplayed()
         composeRule.onNodeWithText("Meralco").assertIsDisplayed()
+        composeRule.onNodeWithText("Pay ₱2,500.00").assertIsDisplayed()
         composeRule.onNodeWithText("Upcoming (1)").assertIsDisplayed()
         composeRule.onNodeWithText("Fiber Internet").assertIsDisplayed()
+        composeRule.onNodeWithText("Pay ₱1,699.00").assertIsDisplayed()
     }
 
     @Test
@@ -333,9 +335,11 @@ class DuesScreenTest {
             }
         }
 
-        // Dated utang appears right on Timeline alongside planned income.
+        // Dated utang appears right on Timeline alongside planned income, without redundant Details button.
         composeRule.onNodeWithText("Carlo").assertIsDisplayed()
         composeRule.onNodeWithText("Sweldo").assertIsDisplayed()
+        composeRule.onNodeWithText("Details").assertDoesNotExist()
+        composeRule.onNodeWithText("Schedule").assertIsDisplayed()
 
         // Tapping Receive opens income-worded sheet (not Pay / Pay from / Mark paid).
         composeRule.onNodeWithText("Receive").performClick()
@@ -431,5 +435,81 @@ class DuesScreenTest {
 
         composeRule.onNodeWithText("Loading bills & utang…").assertIsDisplayed()
         composeRule.onNodeWithText("No bills yet").assertDoesNotExist()
+    }
+
+    @Test
+    fun paidBillRow_receivedIncomeShowsReceivedInsteadOfBayadStamp() {
+        val today = LocalDate.of(2026, 6, 10).toEpochDay()
+        val receivedIncome = BillOccurrenceItem(
+            occurrence = BillOccurrence(
+                id = "occ_inc_paid",
+                billRuleId = "rule_inc_1",
+                dueEpochDay = today,
+                expectedAmountCentavos = 2_000_000L,
+                status = BillOccurrenceStatus.PAID,
+                paidAmountCentavos = 2_000_000L,
+                paidAtMillis = 1_700_000_000_000L,
+            ),
+            rule = BillRule(
+                id = "rule_inc_1",
+                title = "Sweldo",
+                defaultAmountCentavos = 2_000_000L,
+                categoryId = "cat_salary",
+                defaultWalletId = "w_bpi",
+                recurrence = BillRecurrence.MONTHLY,
+                dayOfMonth = 10,
+                secondDayOfMonth = null,
+                direction = PlannedFlowDirection.INCOME,
+            ),
+            categoryName = "Salary",
+        )
+
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                PaidBillRow(item = receivedIncome, onClick = {})
+            }
+        }
+
+        composeRule.onNodeWithText("Sweldo").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Received").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Paid in full").assertDoesNotExist()
+        composeRule.onNodeWithText("BAYAD").assertDoesNotExist()
+    }
+
+    @Test
+    fun paidBillRow_paidExpenseBillShowsBayadStamp() {
+        val today = LocalDate.of(2026, 6, 10).toEpochDay()
+        val paidExpense = BillOccurrenceItem(
+            occurrence = BillOccurrence(
+                id = "occ_exp_paid",
+                billRuleId = "rule_exp_1",
+                dueEpochDay = today,
+                expectedAmountCentavos = 180_000L,
+                status = BillOccurrenceStatus.PAID,
+                paidAmountCentavos = 180_000L,
+                paidAtMillis = 1_700_000_000_000L,
+            ),
+            rule = BillRule(
+                id = "rule_exp_1",
+                title = "Meralco",
+                defaultAmountCentavos = 180_000L,
+                categoryId = "cat_bills",
+                defaultWalletId = "w_bpi",
+                recurrence = BillRecurrence.MONTHLY,
+                dayOfMonth = 10,
+                secondDayOfMonth = null,
+                direction = PlannedFlowDirection.EXPENSE,
+            ),
+            categoryName = "Bills",
+        )
+
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                PaidBillRow(item = paidExpense, onClick = {})
+            }
+        }
+
+        composeRule.onNodeWithText("Meralco").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Paid in full").assertIsDisplayed()
     }
 }

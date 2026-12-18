@@ -17,6 +17,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,13 +28,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -62,6 +64,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedback
@@ -89,23 +92,15 @@ import com.pitaka.app.ui.components.PrimaryButton
 import com.pitaka.app.ui.components.ScreenPadding
 import com.pitaka.app.ui.components.SecondaryButton
 import com.pitaka.app.ui.components.tactilePress
-import com.pitaka.app.ui.theme.PitakaAmountStyles
 import com.pitaka.app.ui.theme.PitakaDisplayFamily
 import com.pitaka.app.ui.theme.PitakaExtendedColors
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.TextStyle as DateTextStyle
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/**
- * Tactile, event-driven topbar check-in badge.
- * Uses synchronized color transitions, rolling day-count animation, tactile press physics,
- * and a single-shot spring pop + expanding ring ripple when checking in or extending a streak.
- * Never runs infinite loops and collapses cleanly under reduced motion.
- */
 @Composable
 fun CheckInStreakBadge(
     streak: LoggingStreakSummary,
@@ -180,7 +175,7 @@ fun CheckInStreakBadge(
     val statusPhrase = when {
         streak.loggedToday -> "logged today"
         streak.markedNoSpendToday -> "no gastos checked in today"
-        else -> "open today"
+        else -> "not checked in yet today"
     }
     val accessibilityLabel = "Logging streak: ${streak.currentStreakDays} $dayWord, $statusPhrase. Open check-in passbook"
 
@@ -292,10 +287,6 @@ fun CheckInStreakBadge(
     }
 }
 
-/**
- * Tactile Check-in Passbook modal sheet opened from the topbar streak badge.
- * Displays real streak totals, a 7-day punchcard stamp strip, and direct check-in actions.
- */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CheckInPassbookSheet(
@@ -340,12 +331,12 @@ fun CheckInPassbookSheet(
 
     val helperCopy = when {
         streak.loggedToday -> "Today's ledger entry kept your check-in rhythm going."
-        streak.markedNoSpendToday -> "Marked as a no-gastos day. No fake ₱0 transaction needed."
+        streak.markedNoSpendToday -> "Recorded as a no-spend day."
         streak.currentStreakDays > 0 -> {
             val word = if (streak.currentStreakDays == 1) "day" else "days"
-            "Log an entry or mark today as no gastos to extend your ${streak.currentStreakDays}-$word streak."
+            "Log an entry or tap today's card to mark no gastos and extend your ${streak.currentStreakDays}-$word streak."
         }
-        else -> "Log any transaction or mark a no-gastos day to start your daily check-in rhythm."
+        else -> "Log any transaction or tap today's card to mark a no-gastos day."
     }
 
     val largeFont = LocalDensity.current.fontScale >= 1.35f
@@ -359,7 +350,6 @@ fun CheckInPassbookSheet(
                 .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            // Passbook summary card with ink-stamped status seal
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.large,
@@ -454,35 +444,15 @@ fun CheckInPassbookSheet(
 
                     PitakaDivider()
 
-                    if (largeFont) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            PassbookMetric(label = "Best streak", value = "${streak.bestStreakDays}d")
-                            PassbookMetric(label = "Last 7 days", value = "${streak.activeDaysLast7} / 7")
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            PassbookMetric(
-                                label = "Best streak",
-                                value = "${streak.bestStreakDays}d",
-                                modifier = Modifier.weight(1f),
-                            )
-                            PassbookMetric(
-                                label = "Last 7 days",
-                                value = "${streak.activeDaysLast7} / 7",
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
+                    LastSevenDaysInkBar(
+                        activeDaysLast7 = streak.activeDaysLast7,
+                        bestStreakDays = streak.bestStreakDays,
+                        largeFont = largeFont,
+                        extended = extended,
+                    )
                 }
             }
 
-            // 7-day punchcard strip
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -494,18 +464,62 @@ fun CheckInPassbookSheet(
                     modifier = Modifier.semantics { heading() },
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    slots.forEachIndexed { index, slot ->
-                        PunchcardDayCell(
-                            slot = slot,
-                            index = index,
-                            reducedMotion = reducedMotion,
-                            extended = extended,
-                            modifier = Modifier.weight(1f),
-                        )
+                val canTapTodayCell = !streak.loggedToday
+                if (largeFont) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            slots.take(4).forEachIndexed { index, slot ->
+                                PunchcardDayCell(
+                                    slot = slot,
+                                    index = index,
+                                    reducedMotion = reducedMotion,
+                                    extended = extended,
+                                    haptics = haptics,
+                                    onTapToday = if (slot.isToday && canTapTodayCell) onToggleNoSpendToday else null,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            slots.drop(4).forEachIndexed { offset, slot ->
+                                PunchcardDayCell(
+                                    slot = slot,
+                                    index = offset + 4,
+                                    reducedMotion = reducedMotion,
+                                    extended = extended,
+                                    haptics = haptics,
+                                    onTapToday = if (slot.isToday && canTapTodayCell) onToggleNoSpendToday else null,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        slots.forEachIndexed { index, slot ->
+                            PunchcardDayCell(
+                                slot = slot,
+                                index = index,
+                                reducedMotion = reducedMotion,
+                                extended = extended,
+                                haptics = haptics,
+                                onTapToday = if (slot.isToday && canTapTodayCell) onToggleNoSpendToday else null,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
 
@@ -541,12 +555,19 @@ fun CheckInPassbookSheet(
                     PunchcardLegendItem(
                         label = "Open",
                         marker = {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(extended.divider),
-                            )
+                            val ringColor = MaterialTheme.colorScheme.outline
+                            Canvas(modifier = Modifier.size(11.dp)) {
+                                val strokePx = 1.4.dp.toPx()
+                                val dashEffect = PathEffect.dashPathEffect(
+                                    floatArrayOf(2.4.dp.toPx(), 1.8.dp.toPx()),
+                                    0f,
+                                )
+                                drawCircle(
+                                    color = ringColor,
+                                    radius = (size.minDimension - strokePx) / 2f,
+                                    style = Stroke(width = strokePx, pathEffect = dashEffect),
+                                )
+                            }
                         },
                     )
                 }
@@ -559,7 +580,6 @@ fun CheckInPassbookSheet(
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
 
-            // Direct actions
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -676,23 +696,30 @@ private fun CheckInStatusStamp(
             )
         }
     } else {
+        val outlineColor = MaterialTheme.colorScheme.outline
         Box(
             modifier = Modifier
-                .clip(MaterialTheme.shapes.extraSmall)
-                .background(extended.control)
-                .border(1.dp, extended.divider, MaterialTheme.shapes.extraSmall)
-                .padding(horizontal = 9.dp, vertical = 5.dp),
+                .drawBehind {
+                    val strokePx = 1.dp.toPx()
+                    val radiusPx = 6.dp.toPx()
+                    val dashEffect = PathEffect.dashPathEffect(
+                        floatArrayOf(4.dp.toPx(), 3.dp.toPx()),
+                        0f,
+                    )
+                    drawRoundRect(
+                        color = outlineColor,
+                        topLeft = Offset(strokePx / 2f, strokePx / 2f),
+                        size = Size(size.width - strokePx, size.height - strokePx),
+                        cornerRadius = CornerRadius(radiusPx, radiusPx),
+                        style = Stroke(width = strokePx, pathEffect = dashEffect),
+                    )
+                }
+                .padding(horizontal = 10.dp, vertical = 5.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "OPEN TODAY",
-                style = TextStyle(
-                    fontFamily = PitakaDisplayFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    lineHeight = 14.sp,
-                    letterSpacing = 0.6.sp,
-                ),
+                text = "Unstamped",
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
             )
@@ -701,28 +728,81 @@ private fun CheckInStatusStamp(
 }
 
 @Composable
-private fun PassbookMetric(
-    label: String,
-    value: String,
+private fun LastSevenDaysInkBar(
+    activeDaysLast7: Int,
+    bestStreakDays: Int,
+    largeFont: Boolean,
+    extended: PitakaExtendedColors,
     modifier: Modifier = Modifier,
 ) {
+    val filledCount = activeDaysLast7.coerceIn(0, 7)
+    val unfilledBorder = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+
     Column(
-        modifier = modifier.semantics(mergeDescendants = true) {},
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {},
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (largeFont) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Last 7 days",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "$filledCount / 7",
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                    color = extended.resiboInk,
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Last 7 days",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "$filledCount / 7",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = extended.resiboInk,
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            repeat(7) { segmentIndex ->
+                val isInked = segmentIndex < filledCount
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(7.dp)
+                        .clip(RoundedCornerShape(3.5.dp))
+                        .background(if (isInked) extended.positive else extended.control)
+                        .then(
+                            if (isInked) {
+                                Modifier
+                            } else {
+                                Modifier.border(1.dp, unfilledBorder, RoundedCornerShape(3.5.dp))
+                            },
+                        ),
+                )
+            }
+        }
+
         Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
+            text = "Best: ${bestStreakDays}d",
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = value,
-            style = PitakaAmountStyles.section,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -733,6 +813,8 @@ private fun PunchcardDayCell(
     index: Int,
     reducedMotion: Boolean,
     extended: PitakaExtendedColors,
+    haptics: HapticFeedback,
+    onTapToday: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val date = remember(slot.epochDay) { LocalDate.ofEpochDay(slot.epochDay) }
@@ -743,23 +825,14 @@ private fun PunchcardDayCell(
         date.dayOfWeek.getDisplayName(DateTextStyle.SHORT, Locale.US)
     }
 
-    val cellScale = remember { Animatable(if (reducedMotion) 1f else 0.82f) }
+    val cellScale = remember { Animatable(1f) }
     var previousStatus by remember { mutableStateOf(slot.status) }
-
-    LaunchedEffect(Unit) {
-        if (reducedMotion) {
-            cellScale.snapTo(1f)
-        } else {
-            delay(index * 24L)
-            cellScale.animateTo(1f, PitakaMotion.TactileSpring)
-        }
-    }
 
     LaunchedEffect(slot.status, reducedMotion) {
         val justStamped = previousStatus == CheckInDayStatus.OPEN && slot.status != CheckInDayStatus.OPEN
         previousStatus = slot.status
         if (justStamped && !reducedMotion) {
-            cellScale.snapTo(1.22f)
+            cellScale.snapTo(1.24f)
             cellScale.animateTo(1f, PitakaMotion.StampSlamSpring)
         }
     }
@@ -773,7 +846,7 @@ private fun PunchcardDayCell(
         slot.status == CheckInDayStatus.LOGGED -> extended.positive.copy(alpha = 0.55f)
         slot.status == CheckInDayStatus.NO_SPEND -> extended.positive.copy(alpha = 0.55f)
         slot.isToday -> MaterialTheme.colorScheme.primary
-        else -> extended.divider
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
     }
     val bgColor by animateColorAsState(
         targetValue = targetBg,
@@ -789,18 +862,43 @@ private fun PunchcardDayCell(
     val statusText = when (slot.status) {
         CheckInDayStatus.LOGGED -> "logged"
         CheckInDayStatus.NO_SPEND -> "no gastos"
-        CheckInDayStatus.OPEN -> "open"
+        CheckInDayStatus.OPEN -> if (slot.isToday) "not checked in yet today" else "open"
     }
     val cellDescription = buildString {
         append("$weekdayFull ${date.dayOfMonth}")
         if (slot.isToday) append(", today")
         append(", $statusText")
     }
+    val tapInteraction = remember { MutableInteractionSource() }
+    val ringColor = if (slot.isToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
 
     Column(
-        modifier = modifier.clearAndSetSemantics {
-            contentDescription = cellDescription
-        },
+        modifier = modifier
+            .then(
+                if (onTapToday != null) {
+                    Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(
+                            interactionSource = tapInteraction,
+                            indication = ripple(color = MaterialTheme.colorScheme.primary),
+                            role = Role.Button,
+                            onClickLabel = if (slot.status == CheckInDayStatus.NO_SPEND) {
+                                "Undo no gastos check-in"
+                            } else {
+                                "Mark no gastos today"
+                            },
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onTapToday()
+                            },
+                        )
+                } else {
+                    Modifier
+                },
+            )
+            .clearAndSetSemantics {
+                contentDescription = cellDescription
+            },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
@@ -814,7 +912,18 @@ private fun PunchcardDayCell(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 42.dp)
+                .heightIn(min = 48.dp)
+                .then(
+                    if (onTapToday != null) {
+                        Modifier.tactilePress(
+                            interactionSource = tapInteraction,
+                            pressedScale = 0.92f,
+                            reducedMotion = reducedMotion,
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
                 .graphicsLayer {
                     scaleX = cellScale.value
                     scaleY = cellScale.value
@@ -858,18 +967,18 @@ private fun PunchcardDayCell(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    CheckInDayStatus.OPEN -> Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (slot.isToday) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
-                                },
-                            ),
-                    )
+                    CheckInDayStatus.OPEN -> Canvas(modifier = Modifier.size(16.dp)) {
+                        val strokePx = 1.5.dp.toPx()
+                        val dashEffect = PathEffect.dashPathEffect(
+                            floatArrayOf(3.dp.toPx(), 2.5.dp.toPx()),
+                            0f,
+                        )
+                        drawCircle(
+                            color = ringColor,
+                            radius = (size.minDimension - strokePx) / 2f,
+                            style = Stroke(width = strokePx, pathEffect = dashEffect),
+                        )
+                    }
                 }
             }
         }

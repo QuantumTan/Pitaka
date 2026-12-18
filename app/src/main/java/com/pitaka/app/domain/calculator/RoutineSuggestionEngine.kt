@@ -236,7 +236,7 @@ object RoutineSuggestionEngine {
             "weekends" -> "on weekends"
             else -> "on ${RoutineScheduleCalculator.formatDaysSummary(inferredMask)}"
         }
-        val reason = "Logged ${distinctDays.size} days $schedulePhrase around $timeLabel · $amountPhrase"
+        val reason = "Logged ${distinctDays.size} days $schedulePhrase around $timeLabel ($amountPhrase)"
 
         return RoutineSuggestion(
             signature = signature,
@@ -398,7 +398,7 @@ object RoutineSuggestionEngine {
                 categoryId = StarterIds.CAT_EXPENSE_FARE_ID,
                 daysMask = RoutineScheduleCalculator.DAYS_WEEKDAYS,
                 triggerMinute = 7 * 60,
-                reason = "Quick-start template · Weekdays at 7:00 AM",
+                reason = "Starter template, weekdays at 7:00 AM",
             ),
             PresetSpec(
                 id = "preset_afternoon_fare",
@@ -408,7 +408,7 @@ object RoutineSuggestionEngine {
                 categoryId = StarterIds.CAT_EXPENSE_FARE_ID,
                 daysMask = RoutineScheduleCalculator.DAYS_WEEKDAYS,
                 triggerMinute = 17 * 60,
-                reason = "Quick-start template · Weekdays at 5:00 PM",
+                reason = "Starter template, weekdays at 5:00 PM",
             ),
             PresetSpec(
                 id = "preset_daily_lunch",
@@ -418,7 +418,7 @@ object RoutineSuggestionEngine {
                 categoryId = StarterIds.CAT_EXPENSE_FOOD_ID,
                 daysMask = RoutineScheduleCalculator.DAYS_WEEKDAYS,
                 triggerMinute = 12 * 60,
-                reason = "Quick-start template · Weekdays at 12:00 PM",
+                reason = "Starter template, weekdays at 12:00 PM",
             ),
             PresetSpec(
                 id = "preset_daily_baon",
@@ -428,7 +428,7 @@ object RoutineSuggestionEngine {
                 categoryId = StarterIds.CAT_INCOME_ALLOWANCE_ID,
                 daysMask = RoutineScheduleCalculator.DAYS_WEEKDAYS,
                 triggerMinute = 7 * 60,
-                reason = "Quick-start template · Weekdays at 7:00 AM",
+                reason = "Starter template, weekdays at 7:00 AM",
             ),
         )
 

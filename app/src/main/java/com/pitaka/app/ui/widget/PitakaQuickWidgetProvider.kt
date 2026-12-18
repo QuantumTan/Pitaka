@@ -17,7 +17,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -51,13 +50,13 @@ class PitakaQuickWidgetProvider : AppWidgetProvider() {
 
     private suspend fun loadWidgetSnapshot(context: Context): WidgetSnapshot {
         val app = context.applicationContext as? PitakaApplication
-            ?: return WidgetSnapshot("₱0.00", "Today · ₱0.00", false)
+            ?: return WidgetSnapshot("₱0.00", "Today: ₱0.00", false)
         val container = app.container
         val appLockOn = container.settingsRepository.appLockEnabled.value
         if (appLockOn) {
             return WidgetSnapshot(
                 everydayText = "₱ ••••••",
-                todayText = "Locked · Tap to open",
+                todayText = "Locked, tap to open",
                 masked = true,
             )
         }
@@ -78,9 +77,9 @@ class PitakaQuickWidgetProvider : AppWidgetProvider() {
             .sumOf { it.amountCentavos }
 
         val todayLabel = if (todaySpent > 0L) {
-            "Today · ${Money.formatPhp(todaySpent)} spent"
+            "Today: ${Money.formatPhp(todaySpent)} spent"
         } else {
-            "Today · No gastos yet"
+            "No gastos yet today"
         }
         return WidgetSnapshot(
             everydayText = Money.formatPhp(everydayCentavos),

@@ -1,5 +1,12 @@
 package com.pitaka.app.ui.savings
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -36,6 +44,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -44,6 +54,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pitaka.app.domain.model.GoalAllocationDirection
 import com.pitaka.app.domain.calculator.Money
@@ -101,6 +112,7 @@ internal fun GoalEditorSheet(
     var showDatePicker by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
+    val targetFocusRequester = remember { FocusRequester() }
 
     val deadlineLabel = remember(deadlineEpochDay) {
         deadlineEpochDay?.let { LocalDate.ofEpochDay(it).format(TargetDateFormatter) } ?: "No target date"
@@ -161,6 +173,9 @@ internal fun GoalEditorSheet(
                     capitalization = KeyboardCapitalization.Sentences,
                     imeAction = ImeAction.Next,
                 ),
+                keyboardActions = KeyboardActions(
+                    onNext = { targetFocusRequester.requestFocus() },
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -182,7 +197,9 @@ internal fun GoalEditorSheet(
                     imeAction = ImeAction.Done,
                 ),
                 keyboardActions = clearFocusOnDone(),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(targetFocusRequester),
             )
 
             Text(
@@ -201,7 +218,8 @@ internal fun GoalEditorSheet(
                         role = Role.Button,
                         onClickLabel = "Pick target date",
                         onClick = { showDatePicker = true },
-                    ),
+                    )
+                    .semantics(mergeDescendants = true) {},
             ) {
                 Row(
                     modifier = Modifier
@@ -222,7 +240,7 @@ internal fun GoalEditorSheet(
                     )
                     Icon(
                         imageVector = Icons.Rounded.CalendarToday,
-                        contentDescription = "Pick target date",
+                        contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }
@@ -240,9 +258,9 @@ internal fun GoalEditorSheet(
                     reducedMotion = reducedMotion,
                 )
                 listOf(
-                    today.plusMonths(3).toEpochDay() to "+3 months",
-                    today.plusMonths(6).toEpochDay() to "+6 months",
-                    today.plusYears(1).toEpochDay() to "+1 year",
+                    today.plusMonths(3).toEpochDay() to "In 3 months",
+                    today.plusMonths(6).toEpochDay() to "In 6 months",
+                    today.plusYears(1).toEpochDay() to "In 1 year",
                 ).forEach { (epochDay, label) ->
                     PitakaChip(
                         label = label,
@@ -426,6 +444,7 @@ internal fun AllocateWithinSavingsContent(
     var amountError by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
+    val noteFocusRequester = remember { FocusRequester() }
 
     val availableCentavos = if (direction == GoalAllocationDirection.ALLOCATE) {
         wallet.unallocatedCentavos
@@ -443,10 +462,12 @@ internal fun AllocateWithinSavingsContent(
         Text(
             text = goal.goal.name,
             style = MaterialTheme.typography.titleLarge,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.semantics { heading() },
         )
         Text(
-            text = "Internal split only. Wallet balance stays the same.",
+            text = "Moves money inside ${wallet.wallet.name} without changing its total balance.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -489,6 +510,9 @@ internal fun AllocateWithinSavingsContent(
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Decimal,
                 imeAction = ImeAction.Next,
+            ),
+            keyboardActions = KeyboardActions(
+                onNext = { noteFocusRequester.requestFocus() },
             ),
             modifier = Modifier.fillMaxWidth(),
         )
@@ -536,7 +560,9 @@ internal fun AllocateWithinSavingsContent(
                 imeAction = ImeAction.Done,
             ),
             keyboardActions = clearFocusOnDone(),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(noteFocusRequester),
         )
 
         if (errorMessage != null) {
@@ -549,7 +575,7 @@ internal fun AllocateWithinSavingsContent(
         }
 
         PrimaryButton(
-            text = "Save",
+            text = if (direction == GoalAllocationDirection.ALLOCATE) "Set aside" else "Release",
             enabled = !isSaving,
             isLoading = isSaving,
             onClick = {
@@ -619,28 +645,33 @@ internal fun SavingsTransferSheet(
     val extended = PitakaThemeDefaults.colors
     val reducedMotion = rememberReducedMotionEnabled()
 
-    var selectedSavingsId by rememberSaveable { mutableStateOf(savingsWallet.wallet.id) }
+    val transferKey = "${savingsWallet.wallet.id}_${goal?.goal?.id.orEmpty()}_$isDeposit"
+    var selectedSavingsId by rememberSaveable(transferKey) { mutableStateOf(savingsWallet.wallet.id) }
     val activeSavingsWallet = allSavingsWallets.firstOrNull { it.wallet.id == selectedSavingsId } ?: savingsWallet
 
-    var counterpartWalletId by rememberSaveable {
+    var counterpartWalletId by rememberSaveable(transferKey) {
         mutableStateOf(everydayWallets.firstOrNull()?.wallet?.id)
     }
-    var amountInput by rememberSaveable { mutableStateOf("") }
-    var feeInput by rememberSaveable { mutableStateOf("0") }
-    var note by rememberSaveable { mutableStateOf("") }
+    var amountInput by rememberSaveable(transferKey) { mutableStateOf("") }
+    var feeInput by rememberSaveable(transferKey) { mutableStateOf("0") }
+    var showFeeField by rememberSaveable(transferKey) { mutableStateOf(false) }
+    var note by rememberSaveable(transferKey) { mutableStateOf("") }
     var amountError by remember { mutableStateOf<String?>(null) }
     var feeError by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showLowBalanceWarning by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
+    val feeFocusRequester = remember { FocusRequester() }
+    val noteFocusRequester = remember { FocusRequester() }
 
     val counterpartWallet = everydayWallets.firstOrNull { it.wallet.id == counterpartWalletId }
     val parsedAmount = Money.parsePesosToCentavos(amountInput)
     val parsedFee = if (feeInput.trim().isEmpty()) 0L else Money.parsePesosToCentavos(feeInput)
+    val isFeeExpanded = showFeeField || (parsedFee ?: 0L) > 0L
 
     val title = when {
         isDeposit && goal != null -> "Add money to ${goal.goal.name}"
-        isDeposit -> "Add money to ${activeSavingsWallet.wallet.name}"
+        isDeposit -> "Deposit to ${activeSavingsWallet.wallet.name}"
         goal != null -> "Withdraw from ${goal.goal.name}"
         else -> "Withdraw from ${activeSavingsWallet.wallet.name}"
     }
@@ -709,10 +740,12 @@ internal fun SavingsTransferSheet(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleLarge,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.semantics { heading() },
             )
             Text(
-                text = "Transfer only. Not counted as income or expense.",
+                text = "Moves money between wallets without changing your spending total.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -812,6 +845,15 @@ internal fun SavingsTransferSheet(
                         keyboardType = KeyboardType.Decimal,
                         imeAction = ImeAction.Next,
                     ),
+                    keyboardActions = KeyboardActions(
+                        onNext = {
+                            if (isFeeExpanded) {
+                                feeFocusRequester.requestFocus()
+                            } else {
+                                noteFocusRequester.requestFocus()
+                            }
+                        },
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -853,43 +895,65 @@ internal fun SavingsTransferSheet(
                     }
                 }
 
-                OutlinedTextField(
-                    value = feeInput,
-                    onValueChange = {
-                        feeInput = it
-                        feeError = null
-                        showLowBalanceWarning = false
-                        errorMessage = null
-                    },
-                    label = { Text("Transfer fee (optional)") },
-                    prefix = { Text("₱ ") },
-                    isError = feeError != null,
-                    supportingText = feeError?.let { err -> { Text(err) } },
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.small,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Decimal,
-                        imeAction = ImeAction.Next,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                if (!isFeeExpanded) {
+                    TextButton(
+                        onClick = { showFeeField = true },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text("Add fee", color = MaterialTheme.colorScheme.primary)
+                    }
+                }
 
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                AnimatedVisibility(
+                    visible = isFeeExpanded,
+                    enter = if (reducedMotion) EnterTransition.None else expandVertically() + fadeIn(),
+                    exit = if (reducedMotion) ExitTransition.None else shrinkVertically() + fadeOut(),
                 ) {
-                    listOf("0" to "₱0", "15" to "₱15", "25" to "₱25").forEach { (value, label) ->
-                        PitakaChip(
-                            label = label,
-                            selected = feeInput.trim() == value,
-                            onClick = {
-                                feeInput = value
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = feeInput,
+                            onValueChange = {
+                                feeInput = it
                                 feeError = null
                                 showLowBalanceWarning = false
                                 errorMessage = null
                             },
-                            reducedMotion = reducedMotion,
+                            label = { Text("Transfer fee (optional)") },
+                            prefix = { Text("₱ ") },
+                            isError = feeError != null,
+                            supportingText = feeError?.let { err -> { Text(err) } },
+                            singleLine = true,
+                            shape = MaterialTheme.shapes.small,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Decimal,
+                                imeAction = ImeAction.Next,
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onNext = { noteFocusRequester.requestFocus() },
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(feeFocusRequester),
                         )
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf("0" to "₱0", "15" to "₱15", "25" to "₱25").forEach { (value, label) ->
+                                PitakaChip(
+                                    label = label,
+                                    selected = feeInput.trim() == value,
+                                    onClick = {
+                                        feeInput = value
+                                        feeError = null
+                                        showLowBalanceWarning = false
+                                        errorMessage = null
+                                    },
+                                    reducedMotion = reducedMotion,
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -904,7 +968,9 @@ internal fun SavingsTransferSheet(
                         imeAction = ImeAction.Done,
                     ),
                     keyboardActions = clearFocusOnDone(),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(noteFocusRequester),
                 )
 
                 if (showLowBalanceWarning && parsedAmount != null && parsedFee != null && counterpartWallet != null) {
@@ -962,7 +1028,7 @@ internal fun SavingsTransferSheet(
 
                 if (!showLowBalanceWarning) {
                     PrimaryButton(
-                        text = if (isDeposit) "Confirm deposit" else "Confirm withdrawal",
+                        text = if (isDeposit) "Deposit" else "Withdraw",
                         enabled = !isSaving,
                         isLoading = isSaving,
                         onClick = { submit(ignoreLowBalanceWarning = false) },

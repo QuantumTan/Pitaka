@@ -216,7 +216,7 @@ class ObserveHomeOverviewUseCase(
                     UpcomingDueItem(
                         id = "bill_${item.occurrence.id}",
                         title = item.rule.title,
-                        subtitle = if (isIncome) "Planned income · ${item.categoryName}" else item.categoryName,
+                        subtitle = if (isIncome) "Planned income, ${item.categoryName}" else item.categoryName,
                         amountCentavos = item.occurrence.expectedAmountCentavos,
                         dueEpochDay = item.occurrence.dueEpochDay,
                         isBill = true,
@@ -231,7 +231,7 @@ class ObserveHomeOverviewUseCase(
                     UpcomingDueItem(
                         id = "debt_${item.debt.id}",
                         title = item.personName,
-                        subtitle = if (item.debt.note.isNotBlank()) "$label · ${item.debt.note}" else label,
+                        subtitle = if (item.debt.note.isNotBlank()) "$label, ${item.debt.note}" else label,
                         amountCentavos = item.remainingCentavos,
                         dueEpochDay = item.debt.dueEpochDay!!,
                         isBill = false,

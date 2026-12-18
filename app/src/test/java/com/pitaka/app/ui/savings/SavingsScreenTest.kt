@@ -3,7 +3,13 @@ package com.pitaka.app.ui.savings
 import android.app.Application
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -111,10 +117,11 @@ class SavingsScreenTest {
         }
 
         composeRule.onNodeWithText("Maya Savings").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Unallocated savings").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Unallocated").assertIsDisplayed()
         composeRule.onNodeWithText("New Laptop").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Emergency Fund").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("No target set").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Edit").assertDoesNotExist()
     }
 
     @Test
@@ -152,7 +159,9 @@ class SavingsScreenTest {
 
         composeRule.onNodeWithText("Amount").performTextInput("3500")
         composeRule.onNodeWithText("Unallocated available: ₱3,000.00").assertIsDisplayed()
-        composeRule.onNodeWithText("Save").performClick()
+        composeRule.onNode(
+            hasText("Set aside") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button),
+        ).performClick()
 
         composeRule.onNodeWithText("Only ₱3,000.00 unallocated in Maya Savings.").performScrollTo().assertIsDisplayed()
         assertEquals(false, saveCalled)
@@ -197,8 +206,9 @@ class SavingsScreenTest {
             }
         }
 
-        composeRule.onNodeWithText("Unallocated savings").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("+ Create first goal in Savings").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Unallocated").assertIsDisplayed()
+        composeRule.onNodeWithText("No goals in Savings").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Create first goal").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -264,6 +274,58 @@ class SavingsScreenTest {
         composeRule.onNodeWithText("December: -₱1,000.00").assertIsDisplayed()
         composeRule.onNodeWithText("100%").assertDoesNotExist()
         composeRule.onNodeWithText("Add goal").performClick()
-        composeRule.onNodeWithContentDescription("Pick target date").assertIsDisplayed()
+        composeRule.onNodeWithText("No target date").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Pick target date").assertDoesNotExist()
+        composeRule.onNode(
+            SemanticsMatcher("has onClickLabel Pick target date") { node ->
+                node.config.getOrNull(SemanticsActions.OnClick)?.label == "Pick target date"
+            },
+        ).assertIsDisplayed()
+    }
+
+    @Test
+    fun savingsGrowthChart_displaysComputedGrowthHeadline() {
+        val wallet = Wallet(
+            id = "w_sav",
+            name = "Alkansya",
+            kind = WalletKind.SAVINGS,
+            openingBalanceCentavos = 1_000_000L,
+        )
+        val overview = SavingsOverview(
+            totalSavingsCentavos = 1_000_000L,
+            totalAllocatedCentavos = 0L,
+            totalUnallocatedCentavos = 1_000_000L,
+            thisMonthFlow = SavingsMonthlyFlow(addedCentavos = 500_000L, withdrawnCentavos = 0L),
+            growthHistory = listOf(
+                SavingsMonthPoint(YearMonth.of(2026, 11), 500_000L),
+                SavingsMonthPoint(dec2026, 1_000_000L),
+            ),
+            walletBreakdowns = listOf(
+                SavingsWalletBreakdown(
+                    wallet = wallet,
+                    walletBalanceCentavos = 1_000_000L,
+                    goals = emptyList(),
+                ),
+            ),
+        )
+
+        composeRule.setContent {
+            PitakaTheme {
+                SavingsScreen(
+                    currentMonth = dec2026,
+                    savingsOverview = overview,
+                    everydayWallets = emptyList(),
+                    contentPadding = PaddingValues(),
+                    onOpenWallets = {},
+                    onCreateGoal = { _, _, _, _ -> Result.success(Unit) },
+                    onUpdateGoal = { _, _, _, _ -> Result.success(Unit) },
+                    onDeleteGoal = { _, _ -> Result.success(Unit) },
+                    onAllocateWithinSavings = { _, _, _, _ -> Result.success(Unit) },
+                    onTransferForSavings = { _, _, _, _, _, _, _ -> Result.success(Unit) },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Grew +₱5,000.00 over 2 months").performScrollTo().assertIsDisplayed()
     }
 }
