@@ -63,8 +63,8 @@ android {
         targetSdk = 36
         // Increment whenever PitakaDatabase.DATABASE_VERSION bumps or a new APK is distributed
         // so Android blocks accidental downgrades to an older schema.
-        versionCode = 5
-        versionName = "0.2.1"
+        versionCode = 6
+        versionName = "0.2.2"
 
         buildConfigField("String", "UPDATE_GITHUB_REPO", "\"$updateGithubRepo\"")
         manifestPlaceholders["appLabel"] = "Pitaka"

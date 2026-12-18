@@ -3,6 +3,7 @@ package com.pitaka.app.ui.auth
 import android.app.Application
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -147,6 +148,13 @@ class AuthScreenTest {
                 )
             }
         }
+
+        val submitBounds = composeRule.onNodeWithTag("auth_submit_button").getUnclippedBoundsInRoot()
+        val googleBounds = composeRule.onNodeWithTag("auth_google_button").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Continue with Google must appear below the primary email submit button",
+            googleBounds.top >= submitBounds.bottom,
+        )
 
         composeRule.onNodeWithTag("auth_google_button").performScrollTo().assertIsDisplayed().performClick()
         composeRule.waitForIdle()

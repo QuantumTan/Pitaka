@@ -93,7 +93,6 @@ import com.pitaka.app.ui.components.PrimaryButton
 import com.pitaka.app.ui.components.ScreenPadding
 import com.pitaka.app.ui.components.ScreenTitle
 import com.pitaka.app.ui.components.SecondaryButton
-import com.pitaka.app.ui.components.passbookSpineCraft
 import com.pitaka.app.ui.components.rememberReducedMotionEnabled
 import com.pitaka.app.ui.components.tactilePress
 import com.pitaka.app.ui.theme.PitakaThemeDefaults
@@ -197,7 +196,7 @@ fun AuthScreen(
                 .safeDrawingPadding()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = ScreenPadding, vertical = 12.dp),
+                .padding(horizontal = ScreenPadding, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(
@@ -211,152 +210,97 @@ fun AuthScreen(
                     onBack = onBack,
                 )
 
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = extended.fill,
-                    border = BorderStroke(1.dp, extended.divider),
-                    modifier = Modifier.fillMaxWidth(),
+                // Clean open brand header
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
                 ) {
+                    PitakaLogoMark(
+                        size = 48.dp,
+                        contentDescription = null,
+                    )
                     Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Text(
+                            text = headingText,
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        Text(
+                            text = subtitleText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                // Mode switcher (Sign in / Sign up)
+                PitakaSlidingSegmentBar(
+                    options = AuthMode.entries,
+                    selectedOption = state.mode,
+                    labelFor = { mode ->
+                        when (mode) {
+                            AuthMode.SIGN_IN -> "Sign in"
+                            AuthMode.SIGN_UP -> "Sign up"
+                        }
+                    },
+                    onSelect = onSelectMode,
+                    reducedMotion = reducedMotion,
+                )
+
+                if (!state.isAuthAvailable) {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = extended.warningContainer,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .passbookSpineCraft(
-                                stitchColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-                            )
-                            .padding(start = 26.dp, end = 20.dp, top = 22.dp, bottom = 22.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                            .testTag("auth_unavailable_banner"),
                     ) {
                         Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            PitakaLogoMark(
-                                size = 46.dp,
+                            Icon(
+                                imageVector = Icons.Outlined.Info,
                                 contentDescription = null,
+                                tint = extended.warning,
+                                modifier = Modifier.size(18.dp),
                             )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = headingText,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.semantics { heading() },
-                                )
-                                Text(
-                                    text = subtitleText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-
-                        GoogleSignInButton(
-                            isLoading = state.isGoogleSubmitting,
-                            enabled = !state.isBusy,
-                            reducedMotion = reducedMotion,
-                            onClick = {
-                                focusManager.clearFocus()
-                                onGoogleSignIn()
-                            },
-                            modifier = Modifier.testTag("auth_google_button"),
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            PitakaDivider(modifier = Modifier.weight(1f))
                             Text(
-                                text = "or with email",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            PitakaDivider(modifier = Modifier.weight(1f))
-                        }
-
-                        PitakaSlidingSegmentBar(
-                            options = AuthMode.entries,
-                            selectedOption = state.mode,
-                            labelFor = { mode ->
-                                when (mode) {
-                                    AuthMode.SIGN_IN -> "Sign in"
-                                    AuthMode.SIGN_UP -> "Sign up"
-                                }
-                            },
-                            onSelect = onSelectMode,
-                            reducedMotion = reducedMotion,
-                        )
-
-                        if (!state.isAuthAvailable) {
-                            Surface(
-                                shape = MaterialTheme.shapes.small,
-                                color = extended.warningContainer,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("auth_unavailable_banner"),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Info,
-                                        contentDescription = null,
-                                        tint = extended.warning,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Text(
-                                        text = "Sign-in is not configured in this build. You can still use Pitaka offline.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = extended.warning,
-                                    )
-                                }
-                            }
-                        }
-
-                        AnimatedVisibility(
-                            visible = isSignUp,
-                            enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(140)) + expandVertically(),
-                            exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(110)) + shrinkVertically(),
-                        ) {
-                            OutlinedTextField(
-                                value = state.displayName,
-                                onValueChange = onDisplayNameChanged,
-                                label = { Text("Name (optional)") },
-                                singleLine = true,
-                                enabled = !state.isBusy,
-                                shape = MaterialTheme.shapes.small,
-                                keyboardOptions = KeyboardOptions(
-                                    capitalization = KeyboardCapitalization.Words,
-                                    imeAction = ImeAction.Next,
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onNext = { focusManager.moveFocus(FocusDirection.Down) },
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("auth_name_field"),
+                                text = "Sign-in is not configured in this build. You can still use Pitaka offline.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = extended.warning,
                             )
                         }
+                    }
+                }
 
+                // Email & Password fields
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    AnimatedVisibility(
+                        visible = isSignUp,
+                        enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(140)) + expandVertically(),
+                        exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(110)) + shrinkVertically(),
+                    ) {
                         OutlinedTextField(
-                            value = state.email,
-                            onValueChange = onEmailChanged,
-                            label = { Text("Email") },
+                            value = state.displayName,
+                            onValueChange = onDisplayNameChanged,
+                            label = { Text("Name (optional)") },
                             singleLine = true,
                             enabled = !state.isBusy,
-                            isError = state.emailError != null,
-                            supportingText = state.emailError?.let { error ->
-                                { Text(text = error) }
-                            },
                             shape = MaterialTheme.shapes.small,
                             keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Email,
+                                capitalization = KeyboardCapitalization.Words,
                                 imeAction = ImeAction.Next,
                             ),
                             keyboardActions = KeyboardActions(
@@ -364,43 +308,123 @@ fun AuthScreen(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("auth_email_field"),
+                                .testTag("auth_name_field"),
                         )
+                    }
 
+                    OutlinedTextField(
+                        value = state.email,
+                        onValueChange = onEmailChanged,
+                        label = { Text("Email") },
+                        singleLine = true,
+                        enabled = !state.isBusy,
+                        isError = state.emailError != null,
+                        supportingText = state.emailError?.let { error ->
+                            { Text(text = error) }
+                        },
+                        shape = MaterialTheme.shapes.small,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Email,
+                            imeAction = ImeAction.Next,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onNext = { focusManager.moveFocus(FocusDirection.Down) },
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_email_field"),
+                    )
+
+                    OutlinedTextField(
+                        value = state.password,
+                        onValueChange = onPasswordChanged,
+                        label = { Text("Password") },
+                        singleLine = true,
+                        enabled = !state.isBusy,
+                        isError = state.passwordError != null,
+                        supportingText = state.passwordError?.let { error ->
+                            { Text(text = error) }
+                        } ?: if (isSignUp) {
+                            { Text("At least 6 characters") }
+                        } else {
+                            null
+                        },
+                        visualTransformation = if (passwordVisible) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { passwordVisible = !passwordVisible },
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (passwordVisible) {
+                                        Icons.Outlined.VisibilityOff
+                                    } else {
+                                        Icons.Outlined.Visibility
+                                    },
+                                    contentDescription = if (passwordVisible) {
+                                        "Hide password"
+                                    } else {
+                                        "Show password"
+                                    },
+                                )
+                            }
+                        },
+                        shape = MaterialTheme.shapes.small,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = if (isSignUp) ImeAction.Next else ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onNext = { focusManager.moveFocus(FocusDirection.Down) },
+                            onDone = {
+                                focusManager.clearFocus()
+                                if (!isSignUp) onSubmit()
+                            },
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_password_field"),
+                    )
+
+                    AnimatedVisibility(
+                        visible = isSignUp,
+                        enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(140)) + expandVertically(),
+                        exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(110)) + shrinkVertically(),
+                    ) {
                         OutlinedTextField(
-                            value = state.password,
-                            onValueChange = onPasswordChanged,
-                            label = { Text("Password") },
+                            value = state.confirmPassword,
+                            onValueChange = onConfirmPasswordChanged,
+                            label = { Text("Confirm password") },
                             singleLine = true,
                             enabled = !state.isBusy,
-                            isError = state.passwordError != null,
-                            supportingText = state.passwordError?.let { error ->
+                            isError = state.confirmPasswordError != null,
+                            supportingText = state.confirmPasswordError?.let { error ->
                                 { Text(text = error) }
-                            } ?: if (isSignUp) {
-                                { Text("At least 6 characters") }
-                            } else {
-                                null
                             },
-                            visualTransformation = if (passwordVisible) {
+                            visualTransformation = if (confirmPasswordVisible) {
                                 VisualTransformation.None
                             } else {
                                 PasswordVisualTransformation()
                             },
                             trailingIcon = {
                                 IconButton(
-                                    onClick = { passwordVisible = !passwordVisible },
+                                    onClick = { confirmPasswordVisible = !confirmPasswordVisible },
                                     modifier = Modifier.size(48.dp),
                                 ) {
                                     Icon(
-                                        imageVector = if (passwordVisible) {
+                                        imageVector = if (confirmPasswordVisible) {
                                             Icons.Outlined.VisibilityOff
                                         } else {
                                             Icons.Outlined.Visibility
                                         },
-                                        contentDescription = if (passwordVisible) {
-                                            "Hide password"
+                                        contentDescription = if (confirmPasswordVisible) {
+                                            "Hide confirm password"
                                         } else {
-                                            "Show password"
+                                            "Show confirm password"
                                         },
                                     )
                                 }
@@ -408,194 +432,181 @@ fun AuthScreen(
                             shape = MaterialTheme.shapes.small,
                             keyboardOptions = KeyboardOptions(
                                 keyboardType = KeyboardType.Password,
-                                imeAction = if (isSignUp) ImeAction.Next else ImeAction.Done,
+                                imeAction = ImeAction.Done,
                             ),
                             keyboardActions = KeyboardActions(
-                                onNext = { focusManager.moveFocus(FocusDirection.Down) },
                                 onDone = {
                                     focusManager.clearFocus()
-                                    if (!isSignUp) onSubmit()
+                                    onSubmit()
                                 },
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("auth_password_field"),
+                                .testTag("auth_confirm_password_field"),
                         )
+                    }
 
-                        AnimatedVisibility(
-                            visible = isSignUp,
-                            enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(140)) + expandVertically(),
-                            exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(110)) + shrinkVertically(),
+                    if (!isSignUp) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.CenterEnd,
                         ) {
-                            OutlinedTextField(
-                                value = state.confirmPassword,
-                                onValueChange = onConfirmPasswordChanged,
-                                label = { Text("Confirm password") },
-                                singleLine = true,
-                                enabled = !state.isBusy,
-                                isError = state.confirmPasswordError != null,
-                                supportingText = state.confirmPasswordError?.let { error ->
-                                    { Text(text = error) }
-                                },
-                                visualTransformation = if (confirmPasswordVisible) {
-                                    VisualTransformation.None
-                                } else {
-                                    PasswordVisualTransformation()
-                                },
-                                trailingIcon = {
-                                    IconButton(
-                                        onClick = { confirmPasswordVisible = !confirmPasswordVisible },
-                                        modifier = Modifier.size(48.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = if (confirmPasswordVisible) {
-                                                Icons.Outlined.VisibilityOff
-                                            } else {
-                                                Icons.Outlined.Visibility
-                                            },
-                                            contentDescription = if (confirmPasswordVisible) {
-                                                "Hide confirm password"
-                                            } else {
-                                                "Show confirm password"
-                                            },
-                                        )
-                                    }
-                                },
-                                shape = MaterialTheme.shapes.small,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Password,
-                                    imeAction = ImeAction.Done,
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onDone = {
-                                        focusManager.clearFocus()
-                                        onSubmit()
-                                    },
-                                ),
+                            TextButton(
+                                enabled = !state.isBusy && !state.isSendingReset,
+                                onClick = { showResetDialog = true },
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("auth_confirm_password_field"),
-                            )
-                        }
-
-                        if (!isSignUp) {
-                            Box(
-                                modifier = Modifier.fillMaxWidth(),
-                                contentAlignment = Alignment.CenterEnd,
+                                    .heightIn(min = 48.dp)
+                                    .testTag("auth_forgot_password"),
                             ) {
-                                TextButton(
-                                    enabled = !state.isBusy && !state.isSendingReset,
-                                    onClick = { showResetDialog = true },
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("auth_forgot_password"),
-                                ) {
-                                    Text("Forgot password?")
-                                }
+                                Text("Forgot password?")
                             }
                         }
-
-                        AnimatedVisibility(
-                            visible = state.resetNotice != null,
-                            enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(150)) + expandVertically(),
-                            exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(120)) + shrinkVertically(),
-                        ) {
-                            state.resetNotice?.let { notice ->
-                                Surface(
-                                    shape = MaterialTheme.shapes.small,
-                                    color = extended.positiveContainer,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .semantics { liveRegion = LiveRegionMode.Polite },
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.CheckCircle,
-                                            contentDescription = null,
-                                            tint = extended.positive,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        Text(
-                                            text = notice,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = extended.positive,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        AnimatedVisibility(
-                            visible = state.formError != null,
-                            enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(150)) + expandVertically(),
-                            exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(120)) + shrinkVertically(),
-                        ) {
-                            state.formError?.let { message ->
-                                Surface(
-                                    shape = MaterialTheme.shapes.small,
-                                    color = MaterialTheme.colorScheme.errorContainer,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("auth_error_banner")
-                                        .semantics { liveRegion = LiveRegionMode.Assertive },
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .semantics(mergeDescendants = true) {}
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ErrorOutline,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onErrorContainer,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        Text(
-                                            text = message,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onErrorContainer,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        PrimaryButton(
-                            text = if (isSignUp) "Create account" else "Sign in to Pitaka",
-                            onClick = {
-                                focusManager.clearFocus()
-                                onSubmit()
-                            },
-                            enabled = !state.isBusy,
-                            isLoading = state.isSubmitting,
-                            modifier = Modifier.testTag("auth_submit_button"),
-                        )
                     }
                 }
 
-                if (showContinueOffline) {
-                    SecondaryButton(
-                        text = "Continue without an account",
-                        onClick = onContinueOffline,
-                        enabled = !state.isBusy,
-                        modifier = Modifier.testTag("auth_continue_offline"),
-                    )
+                AnimatedVisibility(
+                    visible = state.resetNotice != null,
+                    enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(150)) + expandVertically(),
+                    exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(120)) + shrinkVertically(),
+                ) {
+                    state.resetNotice?.let { notice ->
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = extended.positiveContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics { liveRegion = LiveRegionMode.Polite },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CheckCircle,
+                                    contentDescription = null,
+                                    tint = extended.positive,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = notice,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = extended.positive,
+                                )
+                            }
+                        }
+                    }
+                }
 
+                AnimatedVisibility(
+                    visible = state.formError != null,
+                    enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(150)) + expandVertically(),
+                    exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(120)) + shrinkVertically(),
+                ) {
+                    state.formError?.let { message ->
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("auth_error_banner")
+                                .semantics { liveRegion = LiveRegionMode.Assertive },
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .semantics(mergeDescendants = true) {}
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Primary email submit button
+                PrimaryButton(
+                    text = if (isSignUp) "Create account" else "Sign in to Pitaka",
+                    onClick = {
+                        focusManager.clearFocus()
+                        onSubmit()
+                    },
+                    enabled = !state.isBusy,
+                    isLoading = state.isSubmitting,
+                    modifier = Modifier.testTag("auth_submit_button"),
+                )
+
+                // Social sign-in at the bottom
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    PitakaDivider(modifier = Modifier.weight(1f))
                     Text(
-                        text = "100% offline ledger. Sign in anytime in Profile.",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "or",
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
+                    )
+                    PitakaDivider(modifier = Modifier.weight(1f))
+                }
+
+                GoogleSignInButton(
+                    isLoading = state.isGoogleSubmitting,
+                    enabled = !state.isBusy,
+                    reducedMotion = reducedMotion,
+                    onClick = {
+                        focusManager.clearFocus()
+                        onGoogleSignIn()
+                    },
+                    modifier = Modifier.testTag("auth_google_button"),
+                )
+
+                if (showContinueOffline) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp),
-                    )
+                            .padding(top = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        TextButton(
+                            onClick = onContinueOffline,
+                            enabled = !state.isBusy,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("auth_continue_offline"),
+                        ) {
+                            Text(
+                                text = "Continue without an account",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+
+                        Text(
+                            text = "Offline-first ledger. Sign in anytime in Profile.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp),
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
@@ -641,9 +652,9 @@ private fun GoogleSignInButton(
         enabled = enabled && !isLoading,
         interactionSource = interactionSource,
         shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, extended.divider),
         colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = MaterialTheme.colorScheme.surface,
+            containerColor = extended.fill,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -689,7 +700,6 @@ private fun GoogleGMark(modifier: Modifier = Modifier) {
         val arcSize = Size(size.width - stroke, size.height - stroke)
         val topLeft = Offset(inset, inset)
 
-        // Google brand 4-color G mark arcs
         drawArc(
             color = Color(0xFFEA4335),
             startAngle = -140f,
