@@ -9,6 +9,7 @@ import com.pitaka.app.data.local.entity.PersonEntity
 import com.pitaka.app.data.local.entity.RoutineOccurrenceEntity
 import com.pitaka.app.data.local.entity.SavingsGoalAllocationEntity
 import com.pitaka.app.data.local.entity.TransactionEntity
+import com.pitaka.app.data.local.entity.TransactionLabelCrossRef
 import com.pitaka.app.data.local.mapper.toCashFlowPoint
 import com.pitaka.app.data.local.mapper.toDomain
 import com.pitaka.app.domain.calculator.BillRecurrenceCalculator
@@ -21,6 +22,7 @@ import com.pitaka.app.domain.model.GoalAllocationDirection
 import com.pitaka.app.domain.model.MonthlySummary
 import com.pitaka.app.domain.model.RecentTransaction
 import com.pitaka.app.domain.model.RoutineOccurrenceStatus
+import com.pitaka.app.domain.model.SavingsGoalOverAllocatedException
 import com.pitaka.app.domain.model.StarterIds
 import com.pitaka.app.domain.model.TransactionRecord
 import com.pitaka.app.domain.model.TransactionType
@@ -29,6 +31,7 @@ import com.pitaka.app.domain.model.WeeklySpendingSnapshot
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
@@ -44,9 +47,9 @@ data class DeleteTransactionResult(
 
 private data class DeletedEntrySnapshot(
     val deletedTransactions: List<TransactionEntity>,
+    val deletedLabelCrossRefs: List<TransactionLabelCrossRef> = emptyList(),
     val deletedAllocations: List<SavingsGoalAllocationEntity> = emptyList(),
     val deletedDebtPayment: DebtPaymentEntity? = null,
-    val priorDebtStatus: DebtStatus? = null,
     val clearedDebtOriginIds: List<String> = emptyList(),
     val clearedOriginTransactionId: String? = null,
     val revertedBillOccurrence: BillOccurrenceEntity? = null,
@@ -66,7 +69,9 @@ class TransactionRepository(
     private val billDao = database.billDao()
     private val debtDao = database.debtDao()
     private val routineDao = database.routineDao()
+    private val labelDao = database.labelDao()
     private val savingsGuard = SavingsAllocationGuard(walletDao, savingsGoalDao)
+    private val undoLock = Any()
     private val undoSnapshots = ConcurrentHashMap<String, DeletedEntrySnapshot>()
     private val undoSnapshotOrder = ConcurrentLinkedQueue<String>()
 
@@ -78,7 +83,7 @@ class TransactionRepository(
 
     fun observeTransactionsInMonth(
         yearMonth: YearMonth,
-        zoneId: ZoneId = ZoneId.of("UTC"),
+        zoneId: ZoneId = ZoneId.systemDefault(),
     ): Flow<List<TransactionRecord>> {
         val startMillis = yearMonth.atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
         val endExclusiveMillis = yearMonth.plusMonths(1).atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
@@ -100,6 +105,21 @@ class TransactionRepository(
         }
     }
 
+    fun observeLoggedEpochDaysThrough(
+        todayEpochDay: Long,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): Flow<Set<Long>> {
+        val endExclusiveMillis = LocalDate.ofEpochDay(todayEpochDay + 1)
+            .atStartOfDay(zoneId)
+            .toInstant()
+            .toEpochMilli()
+        return transactionDao.observeOccurredAtMillisBefore(endExclusiveMillis).map { timestamps ->
+            timestamps.mapTo(HashSet()) { millis ->
+                Instant.ofEpochMilli(millis).atZone(zoneId).toLocalDate().toEpochDay()
+            }
+        }
+    }
+
     fun observeSavingsWalletCashFlows(): Flow<List<WalletCashFlowPoint>> {
         return transactionDao.observeSavingsWalletTransactions().map { rows ->
             rows.map { it.toCashFlowPoint() }
@@ -108,7 +128,7 @@ class TransactionRepository(
 
     fun observeMonthlySummary(
         yearMonth: YearMonth,
-        zoneId: ZoneId = ZoneId.of("UTC"),
+        zoneId: ZoneId = ZoneId.systemDefault(),
     ): Flow<MonthlySummary> {
         val startMillis = yearMonth.atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
         val endExclusiveMillis = yearMonth.plusMonths(1).atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
@@ -231,6 +251,12 @@ class TransactionRepository(
         transactionDao.updateReceiptFileName(transactionId, receiptFileName)
     }
 
+    private fun isLinkedTransaction(entity: TransactionEntity): Boolean =
+        entity.transferGroupId != null ||
+            entity.debtPaymentId != null ||
+            entity.type == TransactionType.DEBT_LENT ||
+            entity.type == TransactionType.DEBT_BORROWED
+
     suspend fun updateTransactionAmount(
         transactionId: String,
         newAmountCentavos: Long,
@@ -240,8 +266,8 @@ class TransactionRepository(
             val existing = requireNotNull(transactionDao.getById(transactionId)) {
                 "Transaction not found"
             }
-            require(existing.transferGroupId == null && existing.debtPaymentId == null) {
-                "Linked transfer or utang payment amounts must be edited via their dedicated flow"
+            require(!isLinkedTransaction(existing)) {
+                "Linked transfer or utang amounts must be edited via their dedicated flow"
             }
             transactionDao.updateAmount(transactionId, newAmountCentavos)
             syncLinkedBillAndRoutine(
@@ -266,8 +292,8 @@ class TransactionRepository(
             val existing = requireNotNull(transactionDao.getById(transactionId)) {
                 "Transaction not found"
             }
-            require(existing.transferGroupId == null && existing.debtPaymentId == null) {
-                "Linked transfers and utang payments must be edited through their dedicated view"
+            require(!isLinkedTransaction(existing)) {
+                "Linked transfers and utang entries must be edited through their dedicated view"
             }
             if (existing.type == TransactionType.EXPENSE || existing.type == TransactionType.INCOME) {
                 require(!categoryId.isNullOrBlank()) { "Category is required" }
@@ -572,8 +598,6 @@ class TransactionRepository(
                 occurredAtMillis = occurredAtMillis,
             )
 
-            val upsertedTxnIds = mutableListOf(outLeg.id, inLeg.id)
-            var deletedFeeTxnId: String? = null
             when {
                 feeCentavos > 0L && feeLeg != null -> {
                     transactionDao.updateFull(
@@ -584,7 +608,6 @@ class TransactionRepository(
                         note = trimmedNote.ifEmpty { "Transfer fee" },
                         occurredAtMillis = occurredAtMillis,
                     )
-                    upsertedTxnIds.add(feeLeg.id)
                 }
                 feeCentavos > 0L && feeLeg == null -> {
                     val newFeeId = newId()
@@ -603,11 +626,9 @@ class TransactionRepository(
                             createdAtMillis = outLeg.createdAtMillis,
                         ),
                     )
-                    upsertedTxnIds.add(newFeeId)
                 }
                 feeCentavos == 0L && feeLeg != null -> {
                     transactionDao.deleteById(feeLeg.id)
-                    deletedFeeTxnId = feeLeg.id
                 }
             }
 
@@ -635,7 +656,10 @@ class TransactionRepository(
     suspend fun deleteTransaction(transactionId: String) {
         val result = deleteTransactionWithUndo(transactionId)
         val snapshotId = result.undoSnapshotId ?: return
-        val removed = undoSnapshots.remove(snapshotId)
+        val removed = synchronized(undoLock) {
+            undoSnapshotOrder.remove(snapshotId)
+            undoSnapshots.remove(snapshotId)
+        }
         removed?.deletedTransactions?.forEach { txn ->
             txn.receiptFileName?.let { onDeleteReceiptFile(it) }
         }
@@ -652,6 +676,11 @@ class TransactionRepository(
             when {
                 transferGroupId != null -> {
                     val txns = transactionDao.getByTransferGroup(transferGroupId)
+                    val labelCrossRefs = if (txns.isEmpty()) {
+                        emptyList()
+                    } else {
+                        labelDao.getCrossRefsForTransactions(txns.map { it.id })
+                    }
                     val allocations = savingsGoalDao.getAllocationsByTransferGroup(transferGroupId)
                     val affectedWallets = txns.map { it.walletId }.distinct()
                     savingsGoalDao.deleteAllocationsByTransferGroup(transferGroupId)
@@ -665,22 +694,28 @@ class TransactionRepository(
                     affectedWallets.forEach { savingsGuard.assertWithinBalance(it) }
                     snapshot = DeletedEntrySnapshot(
                         deletedTransactions = txns,
+                        deletedLabelCrossRefs = labelCrossRefs,
                         deletedAllocations = allocations,
                     )
                 }
                 debtPaymentId != null -> {
                     val txns = transactionDao.getByDebtPaymentId(debtPaymentId)
+                    val labelCrossRefs = if (txns.isEmpty()) {
+                        emptyList()
+                    } else {
+                        labelDao.getCrossRefsForTransactions(txns.map { it.id })
+                    }
                     val payment = debtDao.getPaymentById(debtPaymentId)
-                    val priorStatus = payment?.let { debtDao.getDebtById(it.debtId)?.status }
                     deleteDebtPaymentInTransaction(debtDao, debtPaymentId)
                     txns.map { it.walletId }.distinct().forEach { savingsGuard.assertWithinBalance(it) }
                     snapshot = DeletedEntrySnapshot(
                         deletedTransactions = txns,
+                        deletedLabelCrossRefs = labelCrossRefs,
                         deletedDebtPayment = payment,
-                        priorDebtStatus = priorStatus,
                     )
                 }
                 else -> {
+                    val labelCrossRefs = labelDao.getCrossRefsForTransactions(listOf(transactionId))
                     val clearedDebtIds = debtDao.getDebtIdsByOriginTransactionId(transactionId)
                     val linkedOcc = existing.billOccurrenceId?.let { billDao.getOccurrenceById(it) }
                     val linkedRule = linkedOcc?.let { billDao.getRuleById(it.billRuleId) }
@@ -737,6 +772,7 @@ class TransactionRepository(
 
                     snapshot = DeletedEntrySnapshot(
                         deletedTransactions = listOf(existing),
+                        deletedLabelCrossRefs = labelCrossRefs,
                         clearedDebtOriginIds = clearedDebtIds,
                         clearedOriginTransactionId = if (clearedDebtIds.isNotEmpty()) transactionId else null,
                         revertedBillOccurrence = revertedOcc,
@@ -755,10 +791,20 @@ class TransactionRepository(
     }
 
     suspend fun restoreDeletedEntry(snapshotId: String) {
-        val snapshot = undoSnapshots[snapshotId] ?: return
-        database.withTransaction {
-            snapshot.revertedBillOccurrence?.let { occ ->
-                if (billDao.getOccurrenceById(occ.id) != null) {
+        val snapshot = synchronized(undoLock) {
+            undoSnapshotOrder.remove(snapshotId)
+            undoSnapshots.remove(snapshotId)
+        } ?: return
+        try {
+            database.withTransaction {
+                snapshot.revertedBillOccurrence?.let { occ ->
+                    val currentBillOcc = billDao.getOccurrenceById(occ.id)
+                        ?: throw IllegalStateException("Cannot restore entry: linked bill occurrence no longer exists")
+                    if (currentBillOcc.status != BillOccurrenceStatus.UNPAID ||
+                        transactionDao.countByBillOccurrenceId(occ.id) > 0
+                    ) {
+                        throw IllegalStateException("Cannot restore entry: this bill occurrence has already been paid or updated")
+                    }
                     billDao.updateOccurrenceStatusAndPayment(
                         occurrenceId = occ.id,
                         status = occ.status,
@@ -766,70 +812,101 @@ class TransactionRepository(
                         paidAtMillis = occ.paidAtMillis,
                     )
                 }
-            }
-            snapshot.deletedAutoGeneratedBillOccurrence?.let { nextOcc ->
-                if (billDao.getOccurrenceById(nextOcc.id) == null &&
-                    billDao.countOccurrenceForDate(nextOcc.billRuleId, nextOcc.dueEpochDay) == 0
-                ) {
-                    billDao.insertOccurrence(nextOcc)
-                }
-            }
-            snapshot.revertedRoutineOccurrence?.let { routineOcc ->
-                if (routineDao.getOccurrenceById(routineOcc.id) != null) {
-                    routineDao.updateOccurrenceResolution(
-                        occurrenceId = routineOcc.id,
-                        status = routineOcc.status,
-                        confirmedAmountCentavos = routineOcc.confirmedAmountCentavos,
-                        confirmedAtMillis = routineOcc.confirmedAtMillis,
-                        transactionId = routineOcc.transactionId,
-                    )
-                }
-            }
-            val payment = snapshot.deletedDebtPayment
-            if (payment != null) {
-                if (debtDao.getPaymentById(payment.id) == null) {
-                    debtDao.insertPayment(payment)
-                }
-                snapshot.priorDebtStatus?.let { status ->
-                    debtDao.updateDebtStatus(payment.debtId, status)
-                }
-            }
-            if (snapshot.deletedTransactions.isNotEmpty()) {
-                transactionDao.insertAll(snapshot.deletedTransactions)
-            }
-            val originTxId = snapshot.clearedOriginTransactionId
-            if (originTxId != null) {
-                snapshot.clearedDebtOriginIds.forEach { debtId ->
-                    debtDao.updateOriginTransactionId(debtId, originTxId)
-                }
-            }
-            if (snapshot.deletedAllocations.isNotEmpty()) {
-                savingsGoalDao.insertAllocations(snapshot.deletedAllocations)
-                snapshot.deletedAllocations.map { it.goalId }.distinct().forEach { goalId ->
-                    val allocated = savingsGoalDao.getGoalAllocatedCentavos(goalId)
-                    require(allocated >= 0L) {
-                        "Cannot restore entry: a linked savings goal would become negative"
+                snapshot.deletedAutoGeneratedBillOccurrence?.let { nextOcc ->
+                    if (billDao.getOccurrenceById(nextOcc.id) == null &&
+                        billDao.countOccurrenceForDate(nextOcc.billRuleId, nextOcc.dueEpochDay) == 0
+                    ) {
+                        billDao.insertOccurrence(nextOcc)
                     }
                 }
+                snapshot.revertedRoutineOccurrence?.let { routineOcc ->
+                    val currentRoutineOcc = routineDao.getOccurrenceById(routineOcc.id)
+                    if (currentRoutineOcc != null) {
+                        if (currentRoutineOcc.status != RoutineOccurrenceStatus.PENDING ||
+                            currentRoutineOcc.transactionId != null
+                        ) {
+                            throw IllegalStateException("Cannot restore entry: this routine occurrence has already been confirmed or updated")
+                        }
+                        routineDao.updateOccurrenceResolution(
+                            occurrenceId = routineOcc.id,
+                            status = routineOcc.status,
+                            confirmedAmountCentavos = routineOcc.confirmedAmountCentavos,
+                            confirmedAtMillis = routineOcc.confirmedAtMillis,
+                            transactionId = routineOcc.transactionId,
+                        )
+                    }
+                }
+                val payment = snapshot.deletedDebtPayment
+                if (payment != null) {
+                    val debt = debtDao.getDebtById(payment.debtId)
+                        ?: throw IllegalStateException("Cannot restore payment: parent utang no longer exists")
+                    if (debtDao.getPaymentById(payment.id) == null) {
+                        val alreadyPaid = debtDao.getTotalPaidCentavos(payment.debtId)
+                        if (alreadyPaid + payment.amountCentavos > debt.principalCentavos) {
+                            throw IllegalStateException("Cannot restore payment: this utang has already been paid or would be overpaid")
+                        }
+                        debtDao.insertPayment(payment)
+                    }
+                    val totalPaidAfter = debtDao.getTotalPaidCentavos(payment.debtId)
+                    val updatedStatus = if (debt.principalCentavos - totalPaidAfter <= 0L) {
+                        DebtStatus.SETTLED
+                    } else {
+                        DebtStatus.OPEN
+                    }
+                    debtDao.updateDebtStatus(payment.debtId, updatedStatus)
+                }
+                if (snapshot.deletedTransactions.isNotEmpty()) {
+                    transactionDao.insertAll(snapshot.deletedTransactions)
+                }
+                if (snapshot.deletedLabelCrossRefs.isNotEmpty()) {
+                    val candidateLabelIds = snapshot.deletedLabelCrossRefs.map { it.labelId }.distinct()
+                    val existingLabelIds = labelDao.getExistingLabelIds(candidateLabelIds).toSet()
+                    val restorableCrossRefs = snapshot.deletedLabelCrossRefs.filter { it.labelId in existingLabelIds }
+                    if (restorableCrossRefs.isNotEmpty()) {
+                        labelDao.insertCrossRefs(restorableCrossRefs)
+                    }
+                }
+                val originTxId = snapshot.clearedOriginTransactionId
+                if (originTxId != null) {
+                    snapshot.clearedDebtOriginIds.forEach { debtId ->
+                        debtDao.updateOriginTransactionId(debtId, originTxId)
+                    }
+                }
+                if (snapshot.deletedAllocations.isNotEmpty()) {
+                    savingsGoalDao.insertAllocations(snapshot.deletedAllocations)
+                    snapshot.deletedAllocations.map { it.goalId }.distinct().forEach { goalId ->
+                        val allocated = savingsGoalDao.getGoalAllocatedCentavos(goalId)
+                        require(allocated >= 0L) {
+                            "Cannot restore entry: a linked savings goal would become negative"
+                        }
+                    }
+                }
+                snapshot.deletedTransactions.map { it.walletId }.distinct().forEach {
+                    savingsGuard.assertWithinBalance(it)
+                }
             }
-            snapshot.deletedTransactions.map { it.walletId }.distinct().forEach {
-                savingsGuard.assertWithinBalance(it)
+        } catch (e: SavingsGoalOverAllocatedException) {
+            synchronized(undoLock) {
+                undoSnapshots[snapshotId] = snapshot
+                undoSnapshotOrder.add(snapshotId)
             }
+            throw e
         }
-        undoSnapshots.remove(snapshotId)
     }
 
     private fun storeUndoSnapshot(snapshot: DeletedEntrySnapshot): String {
+        val evictedReceipts = mutableListOf<String>()
         val id = newId()
-        undoSnapshots[id] = snapshot
-        undoSnapshotOrder.add(id)
-        while (undoSnapshots.size > MAX_UNDO_SNAPSHOTS) {
-            val oldest = undoSnapshotOrder.poll() ?: break
-            val evicted = undoSnapshots.remove(oldest)
-            evicted?.deletedTransactions?.forEach { txn ->
-                txn.receiptFileName?.let { onDeleteReceiptFile(it) }
+        synchronized(undoLock) {
+            undoSnapshots[id] = snapshot
+            undoSnapshotOrder.add(id)
+            while (undoSnapshots.size > MAX_UNDO_SNAPSHOTS) {
+                val oldest = undoSnapshotOrder.poll() ?: break
+                val evicted = undoSnapshots.remove(oldest)
+                evicted?.deletedTransactions?.mapNotNullTo(evictedReceipts) { it.receiptFileName }
             }
         }
+        evictedReceipts.forEach { onDeleteReceiptFile(it) }
         return id
     }
 

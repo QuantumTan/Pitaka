@@ -1,8 +1,10 @@
 package com.pitaka.app.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import com.pitaka.app.domain.model.ThemePalette
 import com.pitaka.app.domain.model.WalletKind
+import com.pitaka.app.ui.components.DAILY_SCRUB_GUIDE_ALPHA
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -91,9 +93,16 @@ class PitakaThemeTest {
                 assertContrastAtLeast(3.0, scheme.outline, scheme.background, "$modeTag outline/background")
                 assertContrastAtLeast(3.0, scheme.outline, scheme.surfaceContainerHigh, "$modeTag outline/dialog")
 
-                // Chart muted ink stays >= 4.5:1 on both screen canvas and card surfaces.
+                // Chart muted ink stays >= 4.5:1 on canvas, card, control, and footer surfaces.
                 assertContrastAtLeast(4.5, ext.chartMutedInk, scheme.background, "$modeTag chartMutedInk/background")
                 assertContrastAtLeast(4.5, ext.chartMutedInk, ext.fill, "$modeTag chartMutedInk/fill")
+                assertContrastAtLeast(4.5, ext.chartMutedInk, ext.control, "$modeTag chartMutedInk/control")
+                assertContrastAtLeast(
+                    4.5,
+                    ext.chartMutedInk,
+                    ext.overviewCard.footerSurface,
+                    "$modeTag chartMutedInk/overviewCard.footerSurface",
+                )
 
                 // Semantic peso colors and Alkansya clay remain legible against every palette's tinted surfaces.
                 assertContrastAtLeast(4.5, ext.positive, scheme.background, "$modeTag positive/background")
@@ -157,6 +166,62 @@ class PitakaThemeTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun allPalettes_outlineMeetsNonTextContrastOnSheetAndChartSurfaces() {
+        ThemePalette.entries.forEach { palette ->
+            listOf(false, true).forEach { dark ->
+                val scheme = pitakaColorScheme(palette, darkTheme = dark)
+                val ext = pitakaExtendedColors(palette, darkTheme = dark)
+                val modeTag = "$palette/${if (dark) "dark" else "light"}"
+
+                assertContrastAtLeast(3.0, scheme.outline, scheme.surfaceContainer, "$modeTag outline/surfaceContainer")
+                assertContrastAtLeast(3.0, scheme.outline, scheme.surfaceContainerLow, "$modeTag outline/surfaceContainerLow")
+                assertContrastAtLeast(3.0, scheme.outline, ext.fill, "$modeTag outline/fill")
+            }
+        }
+    }
+
+    @Test
+    fun allPalettes_dailyScrubGuideLineMeetsNonTextContrast() {
+        ThemePalette.entries.forEach { palette ->
+            listOf(false, true).forEach { dark ->
+                val scheme = pitakaColorScheme(palette, darkTheme = dark)
+                val ext = pitakaExtendedColors(palette, darkTheme = dark)
+                val modeTag = "$palette/${if (dark) "dark" else "light"}"
+
+                val overBackground = scheme.primary.copy(alpha = DAILY_SCRUB_GUIDE_ALPHA).compositeOver(scheme.background)
+                val overFill = scheme.primary.copy(alpha = DAILY_SCRUB_GUIDE_ALPHA).compositeOver(ext.fill)
+                assertContrastAtLeast(3.0, overBackground, scheme.background, "$modeTag dailyGuide/background")
+                assertContrastAtLeast(3.0, overFill, ext.fill, "$modeTag dailyGuide/fill")
+            }
+        }
+    }
+
+    @Test
+    fun chartMutedInk_meetsContrastTargetsOnControlAndFooterSurfaces() {
+        assertEquals(Color(0xFF5D6472), LightPitakaExtendedColors.chartMutedInk)
+        assertEquals(Color(0xFF949FB3), DarkPitakaExtendedColors.chartMutedInk)
+
+        assertContrastAtLeast(
+            4.8,
+            LightPitakaExtendedColors.chartMutedInk,
+            LightPitakaExtendedColors.control,
+            "Light chartMutedInk/control",
+        )
+        assertContrastAtLeast(
+            4.8,
+            LightPitakaExtendedColors.chartMutedInk,
+            LightPitakaExtendedColors.overviewCard.footerSurface,
+            "Light chartMutedInk/footerSurface",
+        )
+        assertContrastAtLeast(
+            5.1,
+            DarkPitakaExtendedColors.chartMutedInk,
+            DarkPitakaExtendedColors.control,
+            "Dark chartMutedInk/control",
+        )
     }
 
     @Test

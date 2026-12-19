@@ -172,7 +172,6 @@ class BillRepository(
 
     suspend fun deleteBillRule(ruleId: String) {
         database.withTransaction {
-            val occurrenceIds = billDao.getOccurrenceIdsForRule(ruleId)
             billDao.deleteRuleById(ruleId)
         }
     }

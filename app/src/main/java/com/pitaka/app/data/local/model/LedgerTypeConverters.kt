@@ -3,6 +3,7 @@ package com.pitaka.app.data.local.model
 import androidx.room.TypeConverter
 import com.pitaka.app.domain.model.BillOccurrenceStatus
 import com.pitaka.app.domain.model.BillRecurrence
+import com.pitaka.app.domain.model.BudgetPeriod
 import com.pitaka.app.domain.model.CategoryDirection
 import com.pitaka.app.domain.model.DebtDirection
 import com.pitaka.app.domain.model.DebtStatus
@@ -75,4 +76,11 @@ class LedgerTypeConverters {
     @TypeConverter
     fun toRoutineOccurrenceStatus(value: String): RoutineOccurrenceStatus =
         RoutineOccurrenceStatus.valueOf(value)
+
+    @TypeConverter
+    fun fromBudgetPeriod(value: BudgetPeriod): String = value.name
+
+    @TypeConverter
+    fun toBudgetPeriod(value: String): BudgetPeriod =
+        runCatching { BudgetPeriod.valueOf(value) }.getOrDefault(BudgetPeriod.MONTHLY)
 }

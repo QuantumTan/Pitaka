@@ -1,5 +1,7 @@
 package com.pitaka.app.ui.settings
 
+import android.content.ContentResolver
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pitaka.app.BuildConfig
@@ -11,31 +13,70 @@ import com.pitaka.app.data.repository.SavingsRepository
 import com.pitaka.app.data.repository.SettingsRepository
 import com.pitaka.app.data.repository.TransactionRepository
 import com.pitaka.app.data.repository.WalletRepository
+import com.pitaka.app.data.sync.CloudSyncManager
+import com.pitaka.app.data.sync.SyncRunOutcome
+import com.pitaka.app.data.sync.SyncTrigger
 import com.pitaka.app.domain.calculator.LoggingStreakCalculator
+import com.pitaka.app.domain.calculator.suspendRunCatching
 import com.pitaka.app.domain.model.AppUpdateState
 import com.pitaka.app.domain.model.AuthSessionState
 import com.pitaka.app.domain.model.Category
 import com.pitaka.app.domain.model.CategoryDirection
-import com.pitaka.app.domain.model.RecentTransaction
 import com.pitaka.app.domain.model.ReminderKind
 import com.pitaka.app.domain.model.ReminderPreferences
+import com.pitaka.app.domain.model.SyncStatus
 import com.pitaka.app.domain.model.ThemeMode
 import com.pitaka.app.domain.model.ThemePalette
 import com.pitaka.app.ui.app.UiFeedbackBus
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.time.Instant
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicBoolean
 
+internal const val MAX_BACKUP_FILE_BYTES: Int = 25 * 1024 * 1024
+internal const val BACKUP_FILE_TOO_LARGE_MESSAGE: String = "Backup file is too large (max 25 MB)"
+
+internal class BackupFileTooLargeException(
+    message: String = BACKUP_FILE_TOO_LARGE_MESSAGE,
+) : IllegalArgumentException(message)
+
+internal fun readBoundedUtf8Text(
+    inputStream: InputStream,
+    maxBytes: Int = MAX_BACKUP_FILE_BYTES,
+): String {
+    require(maxBytes >= 0) { "maxBytes must be non-negative" }
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    val output = ByteArrayOutputStream()
+    var totalRead = 0L
+    while (true) {
+        val count = inputStream.read(buffer)
+        if (count < 0) break
+        totalRead += count.toLong()
+        if (totalRead > maxBytes.toLong()) {
+            throw BackupFileTooLargeException()
+        }
+        output.write(buffer, 0, count)
+    }
+    return output.toString(Charsets.UTF_8.name())
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
 class SettingsViewModel(
     private val settingsRepository: SettingsRepository,
     private val backupRepository: BackupRepository,
@@ -46,8 +87,18 @@ class SettingsViewModel(
     private val transactionRepository: TransactionRepository? = null,
     private val appUpdateRepository: AppUpdateRepository? = null,
     private val authRepository: AuthRepository? = null,
+    private val cloudSyncManager: CloudSyncManager? = null,
     private val zoneId: ZoneId = ZoneId.systemDefault(),
+    private val maxBackupFileBytes: Int = MAX_BACKUP_FILE_BYTES,
+    todayEpochDay: Long = LocalDate.now(zoneId).toEpochDay(),
 ) : ViewModel() {
+
+    private val dayAnchor = MutableStateFlow(todayEpochDay)
+    private val backupInFlight = AtomicBoolean(false)
+    private val backupUiState = MutableStateFlow(BackupUiPart())
+
+    val isBackupBusy: Boolean
+        get() = backupInFlight.get()
 
     private val remindersFlow: StateFlow<ReminderPreferences> = combine(
         combine(
@@ -116,20 +167,20 @@ class SettingsViewModel(
             ),
         )
 
-    private val streakDaysFlow: StateFlow<Int> = combine(
-        transactionRepository?.observeRecentTransactions(limit = 500) ?: flowOf(emptyList<RecentTransaction>()),
-        settingsRepository.noSpendEpochDays,
-    ) { recent, noSpendDays ->
-        val today = LocalDate.now(zoneId).toEpochDay()
-        val txDays = recent.map {
-            Instant.ofEpochMilli(it.occurredAtMillis).atZone(zoneId).toLocalDate().toEpochDay()
-        }.toSet()
-        LoggingStreakCalculator.compute(
-            loggedEpochDays = txDays,
-            noSpendEpochDays = noSpendDays,
-            todayEpochDay = today,
-        ).currentStreakDays
-    }
+    private val streakDaysFlow: StateFlow<Int> = dayAnchor
+        .flatMapLatest { today ->
+            combine(
+                transactionRepository?.observeLoggedEpochDaysThrough(today, zoneId)
+                    ?: flowOf(emptySet<Long>()),
+                settingsRepository.noSpendEpochDays,
+            ) { loggedDays, noSpendDays ->
+                LoggingStreakCalculator.compute(
+                    loggedEpochDays = loggedDays,
+                    noSpendEpochDays = noSpendDays,
+                    todayEpochDay = today,
+                ).currentStreakDays
+            }
+        }
         .distinctUntilChanged()
         .flowOn(Dispatchers.Default)
         .stateIn(
@@ -174,12 +225,14 @@ class SettingsViewModel(
         combine(
             appUpdateRepository?.state ?: flowOf(AppUpdateState.Idle),
             authRepository?.sessionState ?: flowOf(AuthSessionState.SignedOut),
-        ) { updateState, authSessionState ->
-            updateState to authSessionState
+            cloudSyncManager?.status ?: flowOf(SyncStatus.SignedOut),
+            backupUiState,
+        ) { updateState, authSessionState, syncStatus, backupPart ->
+            UpdateAuthSyncBackupPart(updateState, authSessionState, syncStatus, backupPart)
         },
-    ) { general, reminders, extra, profile, updateAndAuth ->
+    ) { general, reminders, extra, profile, updateAuthSyncBackup ->
         val (showLoggingStreak, streakDays, cats) = extra
-        val (updateState, authSessionState) = updateAndAuth
+        val backupPart = updateAuthSyncBackup.backupPart
         SettingsUiState(
             themeMode = general.themeMode,
             themePalette = general.themePalette,
@@ -198,9 +251,13 @@ class SettingsViewModel(
             expenseCategories = cats.first,
             incomeCategories = cats.second,
             appVersionName = appUpdateRepository?.currentVersionName ?: BuildConfig.VERSION_NAME,
-            updateState = updateState,
-            authSessionState = authSessionState,
+            updateState = updateAuthSyncBackup.updateState,
+            authSessionState = updateAuthSyncBackup.authSessionState,
             isAuthAvailable = authRepository?.isAvailable ?: false,
+            syncStatus = updateAuthSyncBackup.syncStatus,
+            isBackupBusy = backupPart.isBackupBusy,
+            backupStatusError = backupPart.backupStatusError,
+            pendingRestoreJson = backupPart.pendingRestoreJson,
         )
     }
         .distinctUntilChanged()
@@ -222,6 +279,7 @@ class SettingsViewModel(
                 memberSinceMillis = settingsRepository.firstLaunchMillis,
                 authSessionState = authRepository?.sessionState?.value ?: AuthSessionState.SignedOut,
                 isAuthAvailable = authRepository?.isAvailable ?: false,
+                syncStatus = cloudSyncManager?.status?.value ?: SyncStatus.SignedOut,
             ),
         )
 
@@ -237,6 +295,13 @@ class SettingsViewModel(
         savingsRemindersEnabled = settingsRepository.savingsRemindersEnabled.value,
         savingsReminderHour = settingsRepository.savingsReminderHour.value,
     )
+
+    fun refreshToday(nowDate: LocalDate = LocalDate.now(zoneId)) {
+        val epochDay = nowDate.toEpochDay()
+        if (dayAnchor.value != epochDay) {
+            dayAnchor.value = epochDay
+        }
+    }
 
     fun setThemeMode(mode: ThemeMode) {
         settingsRepository.setThemeMode(mode)
@@ -334,7 +399,7 @@ class SettingsViewModel(
         }
     }
 
-    suspend fun buildBackupJson(): Result<String> = runCatching {
+    suspend fun buildBackupJson(): Result<String> = suspendRunCatching {
         backupRepository.exportBackupJson()
     }
 
@@ -342,19 +407,151 @@ class SettingsViewModel(
         backupRepository.markBackupCompleted()
     }
 
-    suspend fun restoreBackupJson(rawJson: String): Result<Unit> = runCatching {
+    suspend fun restoreBackupJson(rawJson: String): Result<Unit> = suspendRunCatching {
         backupRepository.restoreBackupJson(rawJson)
     }
 
-    suspend fun buildCsvExport(): Result<String> = runCatching {
+    suspend fun buildCsvExport(): Result<String> = suspendRunCatching {
         backupRepository.exportTransactionsCsv(zoneId)
+    }
+
+    fun saveBackupJsonToUri(contentResolver: ContentResolver, uri: Uri) {
+        if (!backupInFlight.compareAndSet(false, true)) return
+        backupUiState.update { it.copy(isBackupBusy = true, backupStatusError = null) }
+        viewModelScope.launch {
+            try {
+                val jsonResult = buildBackupJson()
+                if (jsonResult.isFailure) {
+                    backupUiState.update {
+                        it.copy(backupStatusError = jsonResult.exceptionOrNull()?.message ?: "Backup failed")
+                    }
+                    return@launch
+                }
+                val writeResult = withContext(Dispatchers.IO) {
+                    suspendRunCatching {
+                        openTruncatedOutputStream(contentResolver, uri)?.use { stream ->
+                            stream.write(jsonResult.getOrThrow().toByteArray(Charsets.UTF_8))
+                        } ?: error("Could not open file for writing")
+                    }
+                }
+                if (writeResult.isSuccess) {
+                    markBackupSaved()
+                    feedbackBus.emit("JSON backup saved")
+                } else {
+                    backupUiState.update {
+                        it.copy(backupStatusError = writeResult.exceptionOrNull()?.message ?: "Could not save file")
+                    }
+                }
+            } finally {
+                backupInFlight.set(false)
+                backupUiState.update { it.copy(isBackupBusy = false) }
+            }
+        }
+    }
+
+    fun loadBackupForRestoreFromUri(contentResolver: ContentResolver, uri: Uri) {
+        if (!backupInFlight.compareAndSet(false, true)) return
+        backupUiState.update { it.copy(isBackupBusy = true, backupStatusError = null) }
+        viewModelScope.launch {
+            try {
+                val readResult = withContext(Dispatchers.IO) {
+                    suspendRunCatching {
+                        contentResolver.openInputStream(uri)?.use { stream ->
+                            readBoundedUtf8Text(stream, maxBytes = maxBackupFileBytes)
+                        } ?: error("Could not read selected file")
+                    }
+                }
+                if (readResult.isSuccess) {
+                    backupUiState.update {
+                        it.copy(
+                            pendingRestoreJson = readResult.getOrThrow(),
+                            backupStatusError = null,
+                        )
+                    }
+                } else {
+                    backupUiState.update {
+                        it.copy(
+                            backupStatusError = readResult.exceptionOrNull()?.message ?: "Could not read file",
+                        )
+                    }
+                }
+            } finally {
+                backupInFlight.set(false)
+                backupUiState.update { it.copy(isBackupBusy = false) }
+            }
+        }
+    }
+
+    fun confirmPendingRestore() {
+        val rawJson = backupUiState.value.pendingRestoreJson ?: return
+        if (!backupInFlight.compareAndSet(false, true)) return
+        backupUiState.update { it.copy(isBackupBusy = true, backupStatusError = null) }
+        viewModelScope.launch {
+            try {
+                val res = restoreBackupJson(rawJson)
+                if (res.isSuccess) {
+                    backupUiState.update {
+                        it.copy(pendingRestoreJson = null, backupStatusError = null)
+                    }
+                    feedbackBus.emit("Backup restored")
+                } else {
+                    backupUiState.update {
+                        it.copy(
+                            pendingRestoreJson = null,
+                            backupStatusError = res.exceptionOrNull()?.message ?: "Restore failed",
+                        )
+                    }
+                }
+            } finally {
+                backupInFlight.set(false)
+                backupUiState.update { it.copy(isBackupBusy = false) }
+            }
+        }
+    }
+
+    fun dismissPendingRestore() {
+        if (backupInFlight.get()) return
+        backupUiState.update { it.copy(pendingRestoreJson = null) }
+    }
+
+    fun exportTransactionsCsvToUri(contentResolver: ContentResolver, uri: Uri) {
+        if (!backupInFlight.compareAndSet(false, true)) return
+        backupUiState.update { it.copy(isBackupBusy = true, backupStatusError = null) }
+        viewModelScope.launch {
+            try {
+                val csvResult = buildCsvExport()
+                if (csvResult.isFailure) {
+                    backupUiState.update {
+                        it.copy(backupStatusError = csvResult.exceptionOrNull()?.message ?: "CSV export failed")
+                    }
+                    return@launch
+                }
+                val writeResult = withContext(Dispatchers.IO) {
+                    suspendRunCatching {
+                        openTruncatedOutputStream(contentResolver, uri)?.use { stream ->
+                            stream.write(csvResult.getOrThrow().toByteArray(Charsets.UTF_8))
+                        } ?: error("Could not open file for writing")
+                    }
+                }
+                if (writeResult.isSuccess) {
+                    feedbackBus.emit("CSV exported")
+                } else {
+                    backupUiState.update {
+                        it.copy(backupStatusError = writeResult.exceptionOrNull()?.message ?: "Could not write CSV")
+                    }
+                }
+            } finally {
+                backupInFlight.set(false)
+                backupUiState.update { it.copy(isBackupBusy = false) }
+            }
+        }
     }
 
     suspend fun createCategory(
         name: String,
         direction: CategoryDirection,
         iconKey: String,
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> = suspendRunCatching {
         val repo = walletRepository ?: error("Categories unavailable")
         repo.createCategory(name = name, direction = direction, iconKey = iconKey)
         feedbackBus.emit("Added category ${name.trim()}")
@@ -364,13 +561,13 @@ class SettingsViewModel(
         categoryId: String,
         name: String,
         iconKey: String,
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> = suspendRunCatching {
         val repo = walletRepository ?: error("Categories unavailable")
         repo.updateCategory(categoryId = categoryId, name = name, iconKey = iconKey)
         feedbackBus.emit("Updated category ${name.trim()}")
     }
 
-    suspend fun deleteCategory(categoryId: String, categoryName: String): Result<Unit> = runCatching {
+    suspend fun deleteCategory(categoryId: String, categoryName: String): Result<Unit> = suspendRunCatching {
         val repo = walletRepository ?: error("Categories unavailable")
         repo.deleteCategoryIfUnused(categoryId)
         feedbackBus.emit("Removed category $categoryName")
@@ -391,9 +588,30 @@ class SettingsViewModel(
         }
     }
 
+    fun syncNow() {
+        val manager = cloudSyncManager ?: return
+        viewModelScope.launch {
+            when (manager.syncNow(SyncTrigger.MANUAL)) {
+                SyncRunOutcome.SYNCED -> feedbackBus.emit("Ledger synced to cloud")
+                SyncRunOutcome.NO_OP -> feedbackBus.emit("Already up to date")
+                SyncRunOutcome.OFFLINE -> feedbackBus.emit("You're offline. Changes will sync automatically when connected.")
+                SyncRunOutcome.CONFLICT_AWAITING_USER -> Unit
+                SyncRunOutcome.SIGNED_OUT -> feedbackBus.emit("Sign in to enable cloud sync")
+                SyncRunOutcome.UNAVAILABLE -> feedbackBus.emit("Cloud sync is not configured in this build")
+                SyncRunOutcome.RETRYABLE_ERROR,
+                SyncRunOutcome.PERMANENT_ERROR -> {
+                    val errorMsg = (manager.status.value as? SyncStatus.Error)?.message
+                        ?: "Could not sync right now. Will retry automatically."
+                    feedbackBus.emit(errorMsg)
+                }
+            }
+        }
+    }
+
     fun signOut() {
         val repo = authRepository ?: return
         viewModelScope.launch {
+            suspendRunCatching { cloudSyncManager?.flushBeforeSignOut() }
             repo.signOut()
                 .onSuccess {
                     feedbackBus.emit("Signed out. Your ledger stays saved on this phone.")
@@ -433,4 +651,17 @@ private data class ProfileSettingsPart(
     val avatarToneIndex: Int,
     val walletCount: Int,
     val goalsCount: Int,
+)
+
+private data class BackupUiPart(
+    val isBackupBusy: Boolean = false,
+    val backupStatusError: String? = null,
+    val pendingRestoreJson: String? = null,
+)
+
+private data class UpdateAuthSyncBackupPart(
+    val updateState: AppUpdateState,
+    val authSessionState: AuthSessionState,
+    val syncStatus: SyncStatus,
+    val backupPart: BackupUiPart,
 )

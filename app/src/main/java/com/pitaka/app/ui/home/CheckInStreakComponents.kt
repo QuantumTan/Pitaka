@@ -69,6 +69,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -331,7 +332,7 @@ fun CheckInPassbookSheet(
 
     val helperCopy = when {
         streak.loggedToday -> "Today's ledger entry kept your check-in rhythm going."
-        streak.markedNoSpendToday -> "Recorded as a no-spend day."
+        streak.markedNoSpendToday -> "Recorded as a no gastos day."
         streak.currentStreakDays > 0 -> {
             val word = if (streak.currentStreakDays == 1) "day" else "days"
             "Log an entry or tap today's card to mark no gastos and extend your ${streak.currentStreakDays}-$word streak."
@@ -339,7 +340,9 @@ fun CheckInPassbookSheet(
         else -> "Log any transaction or tap today's card to mark a no-gastos day."
     }
 
-    val largeFont = LocalDensity.current.fontScale >= 1.35f
+    val fontScale = LocalDensity.current.fontScale
+    val largeFont = fontScale >= 1.35f
+    val useTwoRowPunchcard = LocalConfiguration.current.screenWidthDp < 400 || fontScale >= 1.2f
 
     PitakaModalSheet(onDismissRequest = onDismiss) {
         Column(
@@ -465,7 +468,7 @@ fun CheckInPassbookSheet(
                 )
 
                 val canTapTodayCell = !streak.loggedToday
-                if (largeFont) {
+                if (useTwoRowPunchcard) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),

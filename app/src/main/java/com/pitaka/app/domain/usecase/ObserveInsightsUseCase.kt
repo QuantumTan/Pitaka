@@ -44,8 +44,22 @@ class ObserveInsightsUseCase(
     }
 
     /**
-     * Streams raw transactions covering the full rolling [range] ending at [anchorMonth],
-     * allowing UI interactions like month scrubbing or wallet filtering without re-querying Room.
+     * Streams raw transactions from the start of [startMonth] through [Long.MAX_VALUE],
+     * ensuring balance-trend rollbacks see all transactions after any historical anchor month
+     * (including transactions up to today and future-dated entries).
+     */
+    fun observeRecordsFrom(
+        startMonth: YearMonth,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): Flow<List<TransactionRecord>> {
+        val startMillis = startMonth.atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+        return transactionRepository.observeTransactionsInRange(startMillis, Long.MAX_VALUE)
+    }
+
+    /**
+     * Streams raw transactions covering the full rolling [range] ending at [anchorMonth]
+     * (and all subsequent transactions for accurate balance rollbacks), allowing UI interactions
+     * like month scrubbing or wallet filtering without re-querying Room.
      */
     fun observeWindowRecords(
         anchorMonth: YearMonth,
@@ -54,9 +68,7 @@ class ObserveInsightsUseCase(
     ): Flow<List<TransactionRecord>> {
         // Fetch one extra prior month so the earliest month in the window can compute real MoM delta.
         val fetchStartMonth = anchorMonth.minusMonths(range.monthCount.toLong())
-        val startMillis = fetchStartMonth.atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
-        val endExclusiveMillis = anchorMonth.plusMonths(1).atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
-        return transactionRepository.observeTransactionsInRange(startMillis, endExclusiveMillis)
+        return observeRecordsFrom(startMonth = fetchStartMonth, zoneId = zoneId)
     }
 
     companion object {

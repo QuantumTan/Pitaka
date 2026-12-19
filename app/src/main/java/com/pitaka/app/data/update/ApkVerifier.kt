@@ -109,38 +109,51 @@ class AndroidApkVerifier internal constructor(
         }
 
         val installedMeta = metadataReader.readInstalledPackage()
-        if (installedMeta != null) {
-            if (archiveMeta.versionCode < installedMeta.versionCode) {
-                return ApkVerificationResult.Invalid(
-                    kind = UpdateErrorKind.VERSION_DOWNGRADE,
-                    title = "Newer build already installed",
-                    message = "The downloaded update (build ${archiveMeta.versionCode}) is older than the build already on your phone (build ${installedMeta.versionCode}).",
-                    guidance = UpdateErrorMapper.BACKUP_AND_REINSTALL_GUIDANCE,
-                    technicalDetail = "installed=${installedMeta.versionCode}, apk=${archiveMeta.versionCode}",
-                )
-            }
+            ?: return ApkVerificationResult.Invalid(
+                kind = UpdateErrorKind.CORRUPT_APK,
+                title = "Could not verify installed build",
+                message = "Android couldn't read signing details for the currently installed Pitaka app, so this update was blocked for your safety.",
+                technicalDetail = "PackageManager.getPackageInfo returned null for $expectedPackageName",
+            )
 
-            if (installedMeta.signingCertSha256.isNotEmpty()) {
-                if (archiveMeta.signingCertSha256.isEmpty()) {
-                    return ApkVerificationResult.Invalid(
-                        kind = UpdateErrorKind.CORRUPT_APK,
-                        title = "Update missing signature",
-                        message = "The downloaded update APK doesn't contain a valid signing certificate. Download it again or check the release.",
-                        technicalDetail = "APK signing certificates empty",
-                    )
-                }
-                if ((installedMeta.signingCertSha256 intersect archiveMeta.signingCertSha256).isEmpty()) {
-                    val installedShort = installedMeta.signingCertSha256.first().take(8)
-                    val archiveShort = archiveMeta.signingCertSha256.first().take(8)
-                    return ApkVerificationResult.Invalid(
-                        kind = UpdateErrorKind.SIGNATURE_MISMATCH,
-                        title = "Can't install over this build",
-                        message = "This phone's Pitaka was signed with a different key (for example, a debug or test build), so Android will block installing the release update over it.",
-                        guidance = UpdateErrorMapper.BACKUP_AND_REINSTALL_GUIDANCE,
-                        technicalDetail = "Signing key mismatch (installed=$installedShort…, update=$archiveShort…)",
-                    )
-                }
-            }
+        if (archiveMeta.versionCode < installedMeta.versionCode) {
+            return ApkVerificationResult.Invalid(
+                kind = UpdateErrorKind.VERSION_DOWNGRADE,
+                title = "Newer build already installed",
+                message = "The downloaded update (build ${archiveMeta.versionCode}) is older than the build already on your phone (build ${installedMeta.versionCode}).",
+                guidance = UpdateErrorMapper.BACKUP_AND_REINSTALL_GUIDANCE,
+                technicalDetail = "installed=${installedMeta.versionCode}, apk=${archiveMeta.versionCode}",
+            )
+        }
+
+        if (installedMeta.signingCertSha256.isEmpty()) {
+            return ApkVerificationResult.Invalid(
+                kind = UpdateErrorKind.CORRUPT_APK,
+                title = "Could not verify installed signature",
+                message = "Android couldn't read the signing certificate of the installed Pitaka build, so this update was blocked for your safety.",
+                technicalDetail = "Installed signing certificates empty for $expectedPackageName",
+            )
+        }
+
+        if (archiveMeta.signingCertSha256.isEmpty()) {
+            return ApkVerificationResult.Invalid(
+                kind = UpdateErrorKind.CORRUPT_APK,
+                title = "Update missing signature",
+                message = "The downloaded update APK doesn't contain a valid signing certificate. Download it again or check the release.",
+                technicalDetail = "APK signing certificates empty",
+            )
+        }
+
+        if ((installedMeta.signingCertSha256 intersect archiveMeta.signingCertSha256).isEmpty()) {
+            val installedShort = installedMeta.signingCertSha256.first().take(8)
+            val archiveShort = archiveMeta.signingCertSha256.first().take(8)
+            return ApkVerificationResult.Invalid(
+                kind = UpdateErrorKind.SIGNATURE_MISMATCH,
+                title = "Can't install over this build",
+                message = "This phone's Pitaka was signed with a different key (for example, a debug or test build), so Android will block installing the release update over it.",
+                guidance = UpdateErrorMapper.BACKUP_AND_REINSTALL_GUIDANCE,
+                technicalDetail = "Signing key mismatch (installed=$installedShort…, update=$archiveShort…)",
+            )
         }
 
         return ApkVerificationResult.Valid

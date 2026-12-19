@@ -80,14 +80,17 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -131,6 +134,7 @@ import com.pitaka.app.domain.model.EntryTemplate
 import com.pitaka.app.domain.model.WalletWithBalance
 import com.pitaka.app.ui.app.LocalSuppressNextAppLock
 import com.pitaka.app.ui.components.CATEGORY_ICON_OPTIONS
+import com.pitaka.app.ui.components.EmptyState
 import com.pitaka.app.ui.components.PitakaChip
 import com.pitaka.app.ui.components.PitakaDatePickerDialog
 import com.pitaka.app.ui.components.PitakaDivider
@@ -195,33 +199,53 @@ fun QuickAddSheet(
     onTemplateUsed: suspend (templateId: String) -> Unit = {},
     onPendingReceiptChanged: (String?) -> Unit = {},
     onDraftChanged: (Boolean) -> Unit = {},
+    todayEpochDay: Long = LocalDate.now().toEpochDay(),
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val reducedMotion = rememberReducedMotionEnabled()
     var mode by rememberSaveable { mutableStateOf(initialMode) }
     var hasDraft by remember { mutableStateOf(false) }
-    var showDiscardConfirm by remember { mutableStateOf(false) }
-    var pendingModeSwitch by remember { mutableStateOf<QuickAddMode?>(null) }
+    var isSaving by remember { mutableStateOf(false) }
+    var activePendingReceipt by rememberSaveable { mutableStateOf<String?>(null) }
+    var showDiscardConfirm by rememberSaveable { mutableStateOf(false) }
+    var pendingModeSwitch by rememberSaveable { mutableStateOf<QuickAddMode?>(null) }
+
+    val handlePendingReceiptChanged: (String?) -> Unit = { fileName ->
+        activePendingReceipt = fileName
+        onPendingReceiptChanged(fileName)
+    }
 
     LaunchedEffect(hasDraft) {
         onDraftChanged(hasDraft)
     }
 
     val handleDismissRequest: () -> Unit = {
-        if (hasDraft) {
-            pendingModeSwitch = null
-            showDiscardConfirm = true
-        } else {
-            onDismiss()
+        if (!isSaving) {
+            if (hasDraft) {
+                pendingModeSwitch = null
+                showDiscardConfirm = true
+            } else {
+                onDismiss()
+            }
         }
     }
 
+    val currentIsSaving by rememberUpdatedState(isSaving)
+    val currentHasDraft by rememberUpdatedState(hasDraft)
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
         confirmValueChange = { target ->
-            if (target == SheetValue.Hidden && hasDraft) {
-                pendingModeSwitch = null
-                showDiscardConfirm = true
-                false
+            if (target == SheetValue.Hidden) {
+                when {
+                    currentIsSaving -> false
+                    currentHasDraft -> {
+                        pendingModeSwitch = null
+                        showDiscardConfirm = true
+                        false
+                    }
+                    else -> true
+                }
             } else {
                 true
             }
@@ -230,6 +254,7 @@ fun QuickAddSheet(
 
     PitakaModalSheet(
         onDismissRequest = handleDismissRequest,
+        dismissOnBackPress = !isSaving,
         sheetState = sheetState,
     ) {
         Column(
@@ -243,7 +268,7 @@ fun QuickAddSheet(
                 selectedOption = mode,
                 labelFor = { it.label },
                 onSelect = { targetMode ->
-                    if (targetMode != mode) {
+                    if (!isSaving && targetMode != mode) {
                         if (hasDraft) {
                             pendingModeSwitch = targetMode
                             showDiscardConfirm = true
@@ -294,8 +319,10 @@ fun QuickAddSheet(
                         },
                         onDeleteTemplate = onDeleteTemplate,
                         onTemplateUsed = onTemplateUsed,
-                        onPendingReceiptChanged = onPendingReceiptChanged,
+                        onPendingReceiptChanged = handlePendingReceiptChanged,
                         onDraftChanged = { hasDraft = it },
+                        onSavingChanged = { isSaving = it },
+                        todayEpochDay = todayEpochDay,
                     )
 
                     QuickAddMode.INCOME -> FastEntryForm(
@@ -314,8 +341,10 @@ fun QuickAddSheet(
                         },
                         onDeleteTemplate = onDeleteTemplate,
                         onTemplateUsed = onTemplateUsed,
-                        onPendingReceiptChanged = onPendingReceiptChanged,
+                        onPendingReceiptChanged = handlePendingReceiptChanged,
                         onDraftChanged = { hasDraft = it },
+                        onSavingChanged = { isSaving = it },
+                        todayEpochDay = todayEpochDay,
                     )
 
                     QuickAddMode.TRANSFER -> TransferEntryForm(
@@ -324,6 +353,8 @@ fun QuickAddSheet(
                         onDismiss = onDismiss,
                         onSaveTransfer = onSaveTransfer,
                         onDraftChanged = { hasDraft = it },
+                        onSavingChanged = { isSaving = it },
+                        todayEpochDay = todayEpochDay,
                     )
                 }
             }
@@ -371,12 +402,21 @@ fun QuickAddSheet(
                 TextButton(
                     onClick = {
                         showDiscardConfirm = false
-                        onPendingReceiptChanged(null)
                         if (targetMode != null) {
+                            val fileToDelete = activePendingReceipt
+                            activePendingReceipt = null
+                            onPendingReceiptChanged(null)
+                            if (fileToDelete != null) {
+                                val appContext = context.applicationContext
+                                scope.launch(Dispatchers.IO) {
+                                    ReceiptStorageManager.deleteReceipt(appContext, fileToDelete)
+                                }
+                            }
                             mode = targetMode
                             pendingModeSwitch = null
                             hasDraft = false
                         } else {
+                            activePendingReceipt = null
                             onDismiss()
                         }
                     },
@@ -410,6 +450,8 @@ internal fun FastEntryForm(
     onTemplateUsed: suspend (templateId: String) -> Unit = {},
     onPendingReceiptChanged: (String?) -> Unit = {},
     onDraftChanged: (Boolean) -> Unit = {},
+    onSavingChanged: (Boolean) -> Unit = {},
+    todayEpochDay: Long = LocalDate.now().toEpochDay(),
 ) {
     val context = LocalContext.current
     val suppressNextAppLock = LocalSuppressNextAppLock.current
@@ -418,22 +460,37 @@ internal fun FastEntryForm(
     val reducedMotion = rememberReducedMotionEnabled()
     val haptics = LocalHapticFeedback.current
 
-    val today = remember { LocalDate.now() }
+    val today = remember(todayEpochDay) { LocalDate.ofEpochDay(todayEpochDay) }
+    var previousTodayEpochDay by rememberSaveable(isExpense) { mutableStateOf(todayEpochDay) }
     var expression by rememberSaveable(isExpense) { mutableStateOf("") }
     var selectedWalletId by rememberSaveable(isExpense) { mutableStateOf(defaultWalletId) }
     var selectedCategoryId by rememberSaveable(isExpense) { mutableStateOf<String?>(null) }
-    var selectedEpochDay by rememberSaveable(isExpense) { mutableStateOf(today.toEpochDay()) }
+    var selectedEpochDay by rememberSaveable(isExpense) { mutableStateOf(todayEpochDay) }
+    LaunchedEffect(todayEpochDay) {
+        if (todayEpochDay != previousTodayEpochDay) {
+            if (selectedEpochDay == previousTodayEpochDay) {
+                selectedEpochDay = todayEpochDay
+            }
+            previousTodayEpochDay = todayEpochDay
+        }
+    }
     var showDatePickerRow by rememberSaveable(isExpense) { mutableStateOf(false) }
-    var showDateDialog by remember { mutableStateOf(false) }
+    var showDateDialog by rememberSaveable(isExpense) { mutableStateOf(false) }
     var showWalletPicker by rememberSaveable(isExpense) { mutableStateOf(false) }
     var showNoteField by rememberSaveable(isExpense) { mutableStateOf(false) }
     var useTextLogging by rememberSaveable(isExpense) { mutableStateOf(false) }
     var textLogInput by rememberSaveable(isExpense) { mutableStateOf("") }
     var note by rememberSaveable(isExpense) { mutableStateOf("") }
     var receiptFileName by rememberSaveable(isExpense) { mutableStateOf<String?>(null) }
-    var showReceiptOptionsDialog by remember { mutableStateOf(false) }
+    var showReceiptOptionsDialog by rememberSaveable(isExpense) { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
+    LaunchedEffect(isSaving) {
+        onSavingChanged(isSaving)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onSavingChanged(false) }
+    }
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
@@ -458,13 +515,19 @@ internal fun FastEntryForm(
         }
     }
     var activeTemplateId by rememberSaveable(isExpense) { mutableStateOf<String?>(null) }
-    var showSaveTemplateDialog by remember { mutableStateOf(false) }
-    var templateTitleInput by remember { mutableStateOf("") }
-    var managingTemplate by remember { mutableStateOf<EntryTemplate?>(null) }
-    var showCreateCategoryDialog by remember { mutableStateOf(false) }
-    var newCategoryName by remember { mutableStateOf("") }
-    var newCategoryIconKey by remember { mutableStateOf(CATEGORY_ICON_OPTIONS.first().key) }
+    var showSaveTemplateDialog by rememberSaveable(isExpense) { mutableStateOf(false) }
+    var templateTitleInput by rememberSaveable(isExpense) { mutableStateOf("") }
+    var isSavingTemplate by remember { mutableStateOf(false) }
+    var saveTemplateError by remember { mutableStateOf<String?>(null) }
+    var showManageTemplatesDialog by rememberSaveable(isExpense) { mutableStateOf(false) }
+    var pendingDeleteTemplateId by rememberSaveable(isExpense) { mutableStateOf<String?>(null) }
+    var isDeletingTemplate by remember { mutableStateOf(false) }
+    var manageTemplatesError by remember { mutableStateOf<String?>(null) }
+    var showCreateCategoryDialog by rememberSaveable(isExpense) { mutableStateOf(false) }
+    var newCategoryName by rememberSaveable(isExpense) { mutableStateOf("") }
+    var newCategoryIconKey by rememberSaveable(isExpense) { mutableStateOf(CATEGORY_ICON_OPTIONS.first().key) }
     var newCategoryError by remember { mutableStateOf<String?>(null) }
+    var isCreatingCategory by remember { mutableStateOf(false) }
     var showKkbSplit by rememberSaveable(isExpense) { mutableStateOf(false) }
     var kkbPersonName by rememberSaveable(isExpense) { mutableStateOf("") }
     var kkbDivisor by rememberSaveable(isExpense) { mutableIntStateOf(2) }
@@ -484,9 +547,13 @@ internal fun FastEntryForm(
     val formHasDraft = expression.isNotEmpty() ||
         note.isNotBlank() ||
         textLogInput.isNotBlank() ||
+        kkbPersonName.isNotBlank() ||
         receiptFileName != null
     LaunchedEffect(formHasDraft) {
         onDraftChanged(formHasDraft)
+    }
+    LaunchedEffect(receiptFileName) {
+        onPendingReceiptChanged(receiptFileName)
     }
 
     val evaluatedCentavos = remember(expression) { AmountExpressionEvaluator.evaluateCentavos(expression) }
@@ -867,6 +934,7 @@ internal fun FastEntryForm(
                         }
                         val catName = categories.firstOrNull { it.id == effectiveCat }?.name.orEmpty()
                         templateTitleInput = note.trim().ifBlank { catName }
+                        saveTemplateError = null
                         showSaveTemplateDialog = true
                     },
                     modifier = m,
@@ -932,7 +1000,10 @@ internal fun FastEntryForm(
                 PitakaChip(
                     label = "Manage",
                     selected = false,
-                    onClick = { managingTemplate = templates.firstOrNull() },
+                    onClick = {
+                        manageTemplatesError = null
+                        showManageTemplatesDialog = true
+                    },
                     reducedMotion = reducedMotion,
                 )
             }
@@ -1025,91 +1096,93 @@ internal fun FastEntryForm(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             categories.forEach { category ->
-                val isSelected = category.id == selectedCategoryId
-                val tone = if (isExpense) {
-                    extended.categoryToneFor(category.name)
-                } else {
-                    extended.categoryTone(2)
-                }
-                val budget = if (isExpense) budgetsByCategoryId[category.id] else null
-                val categoryInteraction = remember { MutableInteractionSource() }
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else extended.fill,
-                    border = BorderStroke(
-                        width = if (isSelected) 2.dp else 1.dp,
-                        color = if (isSelected) MaterialTheme.colorScheme.primary else extended.divider,
-                    ),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .tactilePress(
-                            interactionSource = categoryInteraction,
-                            pressedScale = 0.96f,
-                            reducedMotion = reducedMotion,
-                        )
-                        .clip(MaterialTheme.shapes.medium)
-                        .selectable(
-                            selected = isSelected,
-                            role = Role.RadioButton,
-                            interactionSource = categoryInteraction,
-                            indication = ripple(color = MaterialTheme.colorScheme.primary),
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                selectedCategoryId = category.id
-                                errorMessage = null
-                            },
+                key(category.id) {
+                    val isSelected = category.id == selectedCategoryId
+                    val tone = if (isExpense) {
+                        extended.categoryToneFor(category.name)
+                    } else {
+                        extended.categoryTone(2)
+                    }
+                    val budget = if (isExpense) budgetsByCategoryId[category.id] else null
+                    val categoryInteraction = remember { MutableInteractionSource() }
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else extended.fill,
+                        border = BorderStroke(
+                            width = if (isSelected) 2.dp else 1.dp,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else extended.divider,
                         ),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        ToneIcon(
-                            icon = categoryVectorFor(category.iconKey, category.name),
-                            tone = tone,
-                            size = 30.dp,
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text(
-                                text = category.name,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .tactilePress(
+                                interactionSource = categoryInteraction,
+                                pressedScale = 0.96f,
+                                reducedMotion = reducedMotion,
                             )
-                            if (budget != null) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.semantics(mergeDescendants = true) {
-                                        contentDescription = "Spent ${Money.formatPhp(budget.spentCentavos)} of ${Money.formatPhp(budget.limitCentavos)} budget" +
-                                            if (budget.isOverPlan) ", over budget" else ""
+                            .clip(MaterialTheme.shapes.medium)
+                            .selectable(
+                                selected = isSelected,
+                                role = Role.RadioButton,
+                                interactionSource = categoryInteraction,
+                                indication = ripple(color = MaterialTheme.colorScheme.primary),
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    selectedCategoryId = category.id
+                                    errorMessage = null
+                                },
+                            ),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ToneIcon(
+                                icon = categoryVectorFor(category.iconKey, category.name),
+                                tone = tone,
+                                size = 30.dp,
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    text = category.name,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
                                     },
-                                ) {
-                                    Text(
-                                        text = "${formatCompactTemplateAmount(budget.spentCentavos)}/${formatCompactTemplateAmount(budget.limitCentavos)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (budget.isOverPlan) {
-                                            extended.warning
-                                        } else if (isSelected) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (budget != null) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.semantics(mergeDescendants = true) {
+                                            contentDescription = "Spent ${Money.formatPhp(budget.spentCentavos)} of ${Money.formatPhp(budget.limitCentavos)} budget" +
+                                                if (budget.isOverPlan) ", over budget" else ""
                                         },
-                                        maxLines = 1,
-                                    )
-                                    if (budget.isOverPlan) {
+                                    ) {
                                         Text(
-                                            text = "Over",
+                                            text = "${formatCompactTemplateAmount(budget.spentCentavos)}/${formatCompactTemplateAmount(budget.limitCentavos)}",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = extended.negative,
+                                            color = if (budget.isOverPlan) {
+                                                extended.warning
+                                            } else if (isSelected) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
                                             maxLines = 1,
                                         )
+                                        if (budget.isOverPlan) {
+                                            Text(
+                                                text = "Over",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = extended.negative,
+                                                maxLines = 1,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1125,6 +1198,7 @@ internal fun FastEntryForm(
                     onClick = {
                         newCategoryName = ""
                         newCategoryError = null
+                        newCategoryIconKey = if (isExpense) CATEGORY_ICON_OPTIONS.first().key else "salary"
                         showCreateCategoryDialog = true
                     },
                     reducedMotion = reducedMotion,
@@ -1146,7 +1220,14 @@ internal fun FastEntryForm(
         if (useTextLogging && parsedTextEntry != null) {
             val parsed = parsedTextEntry
             val effectiveDate = if (parsed.date != today) parsed.date else selectedDate
-            val effectiveNote = parsed.note.ifBlank { note }
+            val effectiveNote = buildString {
+                val base = parsed.note.ifBlank { note }
+                append(base)
+                if (parsed.labelNames.isNotEmpty()) {
+                    if (isNotEmpty()) append(' ')
+                    append(parsed.labelNames.joinToString(" ") { "#$it" })
+                }
+            }
             val effectiveWalletId = parsed.walletId ?: selectedWalletId
             val effectiveCategoryId = parsed.categoryId ?: selectedCategoryId
             val parsedWalletName = wallets.firstOrNull { it.wallet.id == effectiveWalletId }?.wallet?.name ?: "Wallet"
@@ -1177,7 +1258,7 @@ internal fun FastEntryForm(
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 val occurredAt = dateToOccurredAtMillis(
                     date = effectiveDate,
-                    today = LocalDate.now(),
+                    today = today,
                 )
                 isSaving = true
                 scope.launch {
@@ -1227,6 +1308,7 @@ internal fun FastEntryForm(
                         parsed.amountCentavos?.let { add(Money.formatPhp(it)) }
                         parsedCatName?.let { add(it) }
                         add(parsedWalletName)
+                        parsed.labelNames.forEach { add("#$it") }
                         add(formatTransactionDateChipLabel(effectiveDate, today))
                         if (effectiveNote.isNotBlank()) add("\"$effectiveNote\"")
                     }.joinToString(", ")
@@ -1471,7 +1553,7 @@ internal fun FastEntryForm(
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         val occurredAt = dateToOccurredAtMillis(
                             date = selectedDate,
-                            today = LocalDate.now(),
+                            today = today,
                         )
                         isSaving = true
                         val usedTemplateId = activeTemplateId
@@ -1653,11 +1735,19 @@ internal fun FastEntryForm(
         val categoryId = if (useTextLogging) parsedTextEntry?.categoryId ?: selectedCategoryId else selectedCategoryId
         val walletId = if (useTextLogging) parsedTextEntry?.walletId ?: selectedWalletId else selectedWalletId
         AlertDialog(
-            onDismissRequest = { showSaveTemplateDialog = false },
+            onDismissRequest = {
+                if (!isSavingTemplate) {
+                    showSaveTemplateDialog = false
+                    saveTemplateError = null
+                }
+            },
             shape = MaterialTheme.shapes.large,
             title = { Text("Save preset", style = MaterialTheme.typography.titleLarge) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text(
                         text = "Fill this entry in one tap next time.",
                         style = MaterialTheme.typography.bodySmall,
@@ -1665,9 +1755,14 @@ internal fun FastEntryForm(
                     )
                     OutlinedTextField(
                         value = templateTitleInput,
-                        onValueChange = { templateTitleInput = it },
+                        onValueChange = {
+                            templateTitleInput = it
+                            saveTemplateError = null
+                        },
                         label = { Text("Preset name") },
                         placeholder = { Text("e.g. Kape, Pamasahe") },
+                        isError = saveTemplateError != null,
+                        supportingText = saveTemplateError?.let { msg -> { Text(msg) } },
                         singleLine = true,
                         shape = MaterialTheme.shapes.small,
                         modifier = Modifier.fillMaxWidth(),
@@ -1676,7 +1771,11 @@ internal fun FastEntryForm(
             },
             dismissButton = {
                 TextButton(
-                    onClick = { showSaveTemplateDialog = false },
+                    enabled = !isSavingTemplate,
+                    onClick = {
+                        showSaveTemplateDialog = false
+                        saveTemplateError = null
+                    },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text("Cancel")
@@ -1684,13 +1783,26 @@ internal fun FastEntryForm(
             },
             confirmButton = {
                 TextButton(
-                    enabled = templateTitleInput.isNotBlank() && amountCentavos > 0L && categoryId != null,
+                    enabled = !isSavingTemplate && templateTitleInput.isNotBlank() && amountCentavos > 0L && categoryId != null,
                     onClick = {
+                        if (isSavingTemplate) return@TextButton
                         val title = templateTitleInput.trim()
                         val catId = categoryId ?: return@TextButton
-                        showSaveTemplateDialog = false
+                        isSavingTemplate = true
+                        saveTemplateError = null
                         scope.launch {
-                            onSaveTemplate(title, amountCentavos, walletId, catId, note)
+                            try {
+                                onSaveTemplate(title, amountCentavos, walletId, catId, note)
+                                    .onSuccess {
+                                        showSaveTemplateDialog = false
+                                        saveTemplateError = null
+                                    }
+                                    .onFailure { err ->
+                                        saveTemplateError = err.message ?: "Could not save preset."
+                                    }
+                            } finally {
+                                isSavingTemplate = false
+                            }
                         }
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
@@ -1701,9 +1813,14 @@ internal fun FastEntryForm(
         )
     }
 
-    if (managingTemplate != null) {
+    if (showManageTemplatesDialog) {
         AlertDialog(
-            onDismissRequest = { managingTemplate = null },
+            onDismissRequest = {
+                if (!isDeletingTemplate) {
+                    showManageTemplatesDialog = false
+                    manageTemplatesError = null
+                }
+            },
             shape = MaterialTheme.shapes.large,
             title = { Text("Saved presets", style = MaterialTheme.typography.titleLarge) },
             text = {
@@ -1711,6 +1828,14 @@ internal fun FastEntryForm(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    manageTemplatesError?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
                     templates.forEach { tpl ->
                         Row(
                             modifier = Modifier
@@ -1733,12 +1858,11 @@ internal fun FastEntryForm(
                                 )
                             }
                             TextButton(
+                                enabled = !isDeletingTemplate,
                                 onClick = {
-                                    scope.launch {
-                                        onDeleteTemplate(tpl.id)
-                                        if (activeTemplateId == tpl.id) activeTemplateId = null
-                                        if (templates.size <= 1) managingTemplate = null
-                                    }
+                                    if (isDeletingTemplate) return@TextButton
+                                    manageTemplatesError = null
+                                    pendingDeleteTemplateId = tpl.id
                                 },
                                 modifier = Modifier.heightIn(min = 48.dp),
                             ) {
@@ -1750,7 +1874,11 @@ internal fun FastEntryForm(
             },
             confirmButton = {
                 TextButton(
-                    onClick = { managingTemplate = null },
+                    enabled = !isDeletingTemplate,
+                    onClick = {
+                        showManageTemplatesDialog = false
+                        manageTemplatesError = null
+                    },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text("Done")
@@ -1759,9 +1887,65 @@ internal fun FastEntryForm(
         )
     }
 
+    val pendingDeleteTemplate = pendingDeleteTemplateId?.let { id ->
+        templates.firstOrNull { it.id == id }
+    }
+    if (pendingDeleteTemplate != null) {
+        AlertDialog(
+            onDismissRequest = { if (!isDeletingTemplate) pendingDeleteTemplateId = null },
+            shape = MaterialTheme.shapes.large,
+            title = { Text("Remove preset?", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    text = "\"${pendingDeleteTemplate.title}\" will be removed from your saved presets.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isDeletingTemplate,
+                    onClick = { pendingDeleteTemplateId = null },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Cancel")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isDeletingTemplate,
+                    onClick = {
+                        if (isDeletingTemplate) return@TextButton
+                        val targetId = pendingDeleteTemplate.id
+                        isDeletingTemplate = true
+                        manageTemplatesError = null
+                        scope.launch {
+                            try {
+                                onDeleteTemplate(targetId)
+                                    .onSuccess {
+                                        pendingDeleteTemplateId = null
+                                        if (activeTemplateId == targetId) activeTemplateId = null
+                                        if (templates.size <= 1) showManageTemplatesDialog = false
+                                    }
+                                    .onFailure { err ->
+                                        pendingDeleteTemplateId = null
+                                        manageTemplatesError = err.message ?: "Could not remove preset."
+                                    }
+                            } finally {
+                                isDeletingTemplate = false
+                            }
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Remove", color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
+    }
+
     if (showCreateCategoryDialog && onCreateCategory != null) {
         AlertDialog(
-            onDismissRequest = { showCreateCategoryDialog = false },
+            onDismissRequest = { if (!isCreatingCategory) showCreateCategoryDialog = false },
             shape = MaterialTheme.shapes.large,
             title = { Text(if (isExpense) "New expense category" else "New income category", style = MaterialTheme.typography.titleLarge) },
             text = {
@@ -1791,7 +1975,7 @@ internal fun FastEntryForm(
                             if (isExpense) {
                                 CATEGORY_ICON_OPTIONS
                             } else {
-                                val incomeKeys = setOf("payments", "account_balance_wallet", "work_outline", "card_giftcard", "savings", "add_circle_outline")
+                                val incomeKeys = setOf("salary", "allowance", "gift", "save")
                                 CATEGORY_ICON_OPTIONS.sortedBy { if (it.key in incomeKeys) 0 else 1 }
                             }
                         }
@@ -1809,6 +1993,7 @@ internal fun FastEntryForm(
             },
             dismissButton = {
                 TextButton(
+                    enabled = !isCreatingCategory,
                     onClick = { showCreateCategoryDialog = false },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
@@ -1817,21 +2002,28 @@ internal fun FastEntryForm(
             },
             confirmButton = {
                 TextButton(
+                    enabled = !isCreatingCategory,
                     onClick = {
+                        if (isCreatingCategory) return@TextButton
                         val cleaned = newCategoryName.trim()
                         if (cleaned.isEmpty()) {
                             newCategoryError = "Enter a category name."
                             return@TextButton
                         }
+                        isCreatingCategory = true
                         scope.launch {
-                            onCreateCategory(cleaned, newCategoryIconKey)
-                                .onSuccess { createdId ->
-                                    selectedCategoryId = createdId
-                                    showCreateCategoryDialog = false
-                                }
-                                .onFailure { err ->
-                                    newCategoryError = err.message ?: "Could not create category."
-                                }
+                            try {
+                                onCreateCategory(cleaned, newCategoryIconKey)
+                                    .onSuccess { createdId ->
+                                        selectedCategoryId = createdId
+                                        showCreateCategoryDialog = false
+                                    }
+                                    .onFailure { err ->
+                                        newCategoryError = err.message ?: "Could not create category."
+                                    }
+                            } finally {
+                                isCreatingCategory = false
+                            }
                         }
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
@@ -1998,13 +2190,32 @@ internal fun TransferEntryForm(
     onDismiss: () -> Unit,
     onSaveTransfer: suspend (fromWalletId: String, toWalletId: String, amountCentavos: Long, feeCentavos: Long, note: String, occurredAtMillis: Long) -> Result<Unit>,
     onDraftChanged: (Boolean) -> Unit = {},
+    onSavingChanged: (Boolean) -> Unit = {},
+    todayEpochDay: Long = LocalDate.now().toEpochDay(),
 ) {
+    if (wallets.size < 2) {
+        LaunchedEffect(Unit) {
+            onDraftChanged(false)
+            onSavingChanged(false)
+        }
+        EmptyState(
+            title = "Add another wallet to transfer",
+            body = "You need at least two active wallets to move money between accounts. Add another wallet from Wallets first.",
+            icon = Icons.Rounded.SwapVert,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 12.dp),
+        )
+        return
+    }
+
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val extended = PitakaThemeDefaults.colors
     val reducedMotion = rememberReducedMotionEnabled()
     val haptics = LocalHapticFeedback.current
-    val today = remember { LocalDate.now() }
+    val today = remember(todayEpochDay) { LocalDate.ofEpochDay(todayEpochDay) }
+    var previousTodayEpochDay by rememberSaveable { mutableStateOf(todayEpochDay) }
 
     var fromWalletId by rememberSaveable { mutableStateOf(defaultFromWalletId ?: wallets.firstOrNull()?.wallet?.id) }
     var toWalletId by rememberSaveable {
@@ -2013,13 +2224,27 @@ internal fun TransferEntryForm(
     var amountInput by rememberSaveable { mutableStateOf("") }
     var feeInput by rememberSaveable { mutableStateOf("") }
     var note by rememberSaveable { mutableStateOf("") }
-    var selectedEpochDay by rememberSaveable { mutableStateOf(today.toEpochDay()) }
-    var showDateDialog by remember { mutableStateOf(false) }
+    var selectedEpochDay by rememberSaveable { mutableStateOf(todayEpochDay) }
+    LaunchedEffect(todayEpochDay) {
+        if (todayEpochDay != previousTodayEpochDay) {
+            if (selectedEpochDay == previousTodayEpochDay) {
+                selectedEpochDay = todayEpochDay
+            }
+            previousTodayEpochDay = todayEpochDay
+        }
+    }
+    var showDateDialog by rememberSaveable { mutableStateOf(false) }
     var amountError by remember { mutableStateOf<String?>(null) }
     var feeError by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var showInsufficientWarning by remember { mutableStateOf(false) }
+    var showInsufficientWarning by rememberSaveable { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
+    LaunchedEffect(isSaving) {
+        onSavingChanged(isSaving)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onSavingChanged(false) }
+    }
     val selectedDate = LocalDate.ofEpochDay(selectedEpochDay)
 
     LaunchedEffect(wallets, defaultFromWalletId) {
@@ -2085,7 +2310,7 @@ internal fun TransferEntryForm(
         isSaving = true
         val occurredAt = dateToOccurredAtMillis(
             date = selectedDate,
-            today = LocalDate.now(),
+            today = today,
         )
         scope.launch {
             onSaveTransfer(fromId, toId, amount, fee, note, occurredAt)

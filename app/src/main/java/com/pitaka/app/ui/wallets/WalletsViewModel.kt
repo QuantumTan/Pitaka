@@ -47,11 +47,19 @@ class WalletsViewModel(
         name: String,
         kind: WalletKind,
         openingBalanceCentavos: Long,
+        excludeFromTotal: Boolean = false,
+        creditLimitCentavos: Long? = null,
+        statementDayOfMonth: Int? = null,
+        dueDayOfMonth: Int? = null,
     ): Result<Unit> = runCatching {
         walletRepository.createWallet(
             name = name,
             kind = kind,
             openingBalanceCentavos = openingBalanceCentavos,
+            excludeFromTotal = excludeFromTotal,
+            creditLimitCentavos = creditLimitCentavos,
+            statementDayOfMonth = statementDayOfMonth,
+            dueDayOfMonth = dueDayOfMonth,
         )
         feedbackBus.emit("Added wallet ${name.trim()}")
     }
@@ -60,8 +68,20 @@ class WalletsViewModel(
         walletId: String,
         name: String,
         kind: WalletKind,
+        excludeFromTotal: Boolean = false,
+        creditLimitCentavos: Long? = null,
+        statementDayOfMonth: Int? = null,
+        dueDayOfMonth: Int? = null,
     ): Result<Unit> = runCatching {
-        walletRepository.updateWalletDetails(walletId = walletId, name = name, kind = kind)
+        walletRepository.updateWalletDetails(
+            walletId = walletId,
+            name = name,
+            kind = kind,
+            excludeFromTotal = excludeFromTotal,
+            creditLimitCentavos = creditLimitCentavos,
+            statementDayOfMonth = statementDayOfMonth,
+            dueDayOfMonth = dueDayOfMonth,
+        )
         feedbackBus.emit("Updated wallet ${name.trim()}")
     }
 

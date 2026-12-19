@@ -1,5 +1,6 @@
 package com.pitaka.app.ui.insights
 
+import com.pitaka.app.domain.calculator.BalanceTrendPoint
 import com.pitaka.app.domain.model.BudgetOverview
 import com.pitaka.app.domain.model.InsightsOverview
 import com.pitaka.app.domain.model.InsightsRange
@@ -11,6 +12,7 @@ data class InsightsUiState(
     val range: InsightsRange = InsightsRange.SIX_MONTHS,
     val anchorMonth: YearMonth = YearMonth.now(),
     val selectedMonth: YearMonth = YearMonth.now(),
+    val budgetMonth: YearMonth = selectedMonth,
     val selectedWalletId: String? = null,
     val wallets: List<WalletWithBalance> = emptyList(),
     val overview: InsightsOverview = InsightsOverview(
@@ -25,6 +27,7 @@ data class InsightsUiState(
         selectedMonthDailySpend = emptyList(),
     ),
     val budgetOverview: BudgetOverview = BudgetOverview(),
+    val balanceTrend: List<BalanceTrendPoint> = emptyList(),
     val isLoading: Boolean = false,
 ) {
     val hasAnyData: Boolean =

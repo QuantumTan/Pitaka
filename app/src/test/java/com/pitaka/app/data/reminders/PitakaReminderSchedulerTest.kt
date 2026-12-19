@@ -1,6 +1,10 @@
 package com.pitaka.app.data.reminders
 
+import androidx.work.ListenableWorker
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.time.DayOfWeek
 import java.time.ZoneOffset
@@ -77,5 +81,38 @@ class PitakaReminderSchedulerTest {
             targetHour = 18,
         )
         assertEquals(TimeUnit.MINUTES.toMillis(1), delay)
+    }
+
+    @Test
+    fun runReminderWork_retriesTransientErrorsUpToMaxAttemptsThenFailsAndRethrowsCancellation() = runTest {
+        assertEquals(
+            ListenableWorker.Result.success(),
+            PitakaReminderScheduler.runReminderWork(runAttemptCount = 0) { },
+        )
+        assertEquals(
+            ListenableWorker.Result.retry(),
+            PitakaReminderScheduler.runReminderWork(runAttemptCount = 0) {
+                throw IllegalStateException("Transient SQLite busy")
+            },
+        )
+        assertEquals(
+            ListenableWorker.Result.retry(),
+            PitakaReminderScheduler.runReminderWork(runAttemptCount = 2) {
+                throw IllegalStateException("Transient SQLite busy")
+            },
+        )
+        assertEquals(
+            ListenableWorker.Result.failure(),
+            PitakaReminderScheduler.runReminderWork(runAttemptCount = 3) {
+                throw IllegalStateException("Persistent error")
+            },
+        )
+        assertThrows(CancellationException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                PitakaReminderScheduler.runReminderWork(runAttemptCount = 0) {
+                    throw CancellationException("Worker cancelled")
+                }
+            }
+        }
     }
 }

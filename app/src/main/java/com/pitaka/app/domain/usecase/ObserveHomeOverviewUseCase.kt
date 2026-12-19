@@ -69,8 +69,9 @@ class ObserveHomeOverviewUseCase(
             transactionRepository.observeMonthlySummary(currentMonth, zoneId),
             transactionRepository.observeRecentTransactions(limit = recentLimit),
             transactionRepository.observeTransactionsInRange(trendStartMillis, trendEndMillis),
-        ) { wallets, monthly, recent, trendRecords ->
-            CoreSnapshot(wallets, monthly, recent, trendRecords)
+            transactionRepository.observeLoggedEpochDaysThrough(todayEpochDay, zoneId),
+        ) { wallets, monthly, recent, trendRecords, loggedDays ->
+            CoreSnapshot(wallets, monthly, recent, trendRecords, loggedDays)
         }
 
         val duesFlow = combine(
@@ -112,12 +113,8 @@ class ObserveHomeOverviewUseCase(
                 todayEpochDay = todayEpochDay,
                 zoneId = zoneId,
             )
-            val loggedDays = core.trendRecords
-                .asSequence()
-                .map { Instant.ofEpochMilli(it.occurredAtMillis).atZone(zoneId).toLocalDate().toEpochDay() }
-                .toSet()
             val loggingStreak = LoggingStreakCalculator.compute(
-                loggedEpochDays = loggedDays,
+                loggedEpochDays = core.loggedDays,
                 noSpendEpochDays = noSpendDays,
                 todayEpochDay = todayEpochDay,
             )
@@ -153,11 +150,12 @@ class ObserveHomeOverviewUseCase(
         val monthly: MonthlySummary,
         val recent: List<RecentTransaction>,
         val trendRecords: List<com.pitaka.app.domain.model.TransactionRecord>,
+        val loggedDays: Set<Long>,
     )
 
     fun observeLedgerOverview(
         yearMonth: YearMonth,
-        zoneId: ZoneId = ZoneId.of("UTC"),
+        zoneId: ZoneId = ZoneId.systemDefault(),
     ): Flow<LedgerOverview> {
         return combine(
             walletRepository.observeWalletBalances(),
@@ -184,17 +182,26 @@ class ObserveHomeOverviewUseCase(
             wallets: List<WalletWithBalance>,
             monthly: MonthlySummary,
         ): LedgerOverview {
-            val totalSavings = wallets
+            val included = wallets.filter { !it.wallet.excludeFromTotal }
+            val totalSavings = included
                 .filter { it.wallet.kind == WalletKind.SAVINGS }
                 .sumOf { it.balanceCentavos }
-            val everydayTotal = wallets
-                .filter { it.wallet.kind != WalletKind.SAVINGS }
+            val creditCardWallets = included
+                .filter { it.wallet.kind == WalletKind.CREDIT_CARD }
+            val creditCardSurplus = creditCardWallets
+                .filter { it.balanceCentavos > 0L }
                 .sumOf { it.balanceCentavos }
+            val everydayTotal = included
+                .filter { it.wallet.kind != WalletKind.SAVINGS && it.wallet.kind != WalletKind.CREDIT_CARD }
+                .sumOf { it.balanceCentavos } + creditCardSurplus
+            val totalCreditOwed = creditCardWallets
+                .sumOf { it.creditOwedCentavos }
             return LedgerOverview(
                 totalMoneyCentavos = everydayTotal + totalSavings,
                 everydayTotalCentavos = everydayTotal,
                 totalSavingsCentavos = totalSavings,
                 monthlySummary = monthly,
+                totalCreditOwedCentavos = totalCreditOwed,
             )
         }
 

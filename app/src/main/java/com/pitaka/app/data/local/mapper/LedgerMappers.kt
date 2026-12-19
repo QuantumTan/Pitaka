@@ -40,6 +40,10 @@ fun WalletEntity.toDomain(): Wallet = Wallet(
     openingBalanceCentavos = openingBalanceCentavos,
     isArchived = isArchived,
     sortOrder = sortOrder,
+    excludeFromTotal = excludeFromTotal,
+    creditLimitCentavos = creditLimitCentavos,
+    statementDayOfMonth = statementDayOfMonth,
+    dueDayOfMonth = dueDayOfMonth,
 )
 
 fun CategoryEntity.toDomain(): Category = Category(
@@ -132,6 +136,7 @@ fun RecentTransactionRow.toDomain(): RecentTransaction = RecentTransaction(
     transferGroupId = transferGroupId,
     note = note,
     occurredAtMillis = occurredAtMillis,
+    categoryIconKey = categoryIconKey,
 )
 
 fun HistoryTransactionRow.toDomain(): TransactionRecord = TransactionRecord(

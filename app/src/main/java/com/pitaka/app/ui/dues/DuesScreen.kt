@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -58,14 +59,17 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -83,6 +87,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pitaka.app.domain.model.Category
@@ -127,6 +133,7 @@ import java.util.Locale
 
 private val MonthDayFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.US)
 private val MonthShortFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM", Locale.US)
+private val MonthFullFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MMMM", Locale.US)
 
 enum class BillsUtangSection(val label: String) {
     TIMELINE("Timeline"),
@@ -209,6 +216,9 @@ fun BillsUtangScreen(
     isLoading: Boolean = false,
     precomputed: DuesDerivedSnapshot? = null,
     listState: LazyListState = rememberLazyListState(),
+    embedded: Boolean = false,
+    forcedSection: BillsUtangSection? = null,
+    onOpenAddRoutine: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val extended = PitakaThemeDefaults.colors
@@ -335,6 +345,7 @@ fun BillsUtangScreen(
         }
     }
 
+    val currentOnInspectDebtIds by rememberUpdatedState(onInspectDebtIds)
     val inspectedIds = remember(selectedPersonGroup) {
         selectedPersonGroup?.debts?.map { it.debt.id }.orEmpty()
     }
@@ -344,15 +355,22 @@ fun BillsUtangScreen(
         LaunchedEffect(inspectedIds) {
             lastInspectedIdsRef.clear()
             lastInspectedIdsRef.addAll(inspectedIds)
-            onInspectDebtIds(inspectedIds)
+            currentOnInspectDebtIds(inspectedIds)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            lastInspectedIdsRef.clear()
+            currentOnInspectDebtIds(emptyList())
         }
     }
 
     val screenPadding = pitakaScreenContentPadding(
         basePadding = contentPadding,
-        topExtra = 8.dp,
+        topExtra = if (embedded) 4.dp else 8.dp,
         bottomExtra = 16.dp,
     )
+    val activeSection = forcedSection ?: section
 
     LazyColumn(
         state = listState,
@@ -361,16 +379,18 @@ fun BillsUtangScreen(
             .background(MaterialTheme.colorScheme.background),
         contentPadding = screenPadding,
     ) {
-        item(key = "bills_utang_header", contentType = "header") {
-            ScreenTitle(title = "Bills & Utang")
-            Spacer(modifier = Modifier.height(8.dp))
-            PitakaSlidingSegmentBar(
-                options = BillsUtangSection.entries,
-                selectedOption = section,
-                labelFor = { it.label },
-                onSelect = { section = it },
-                reducedMotion = reducedMotion,
-            )
+        if (!embedded) {
+            item(key = "bills_utang_header", contentType = "header") {
+                ScreenTitle(title = "Bills & Utang")
+                Spacer(modifier = Modifier.height(8.dp))
+                PitakaSlidingSegmentBar(
+                    options = BillsUtangSection.entries,
+                    selectedOption = section,
+                    labelFor = { it.label },
+                    onSelect = { section = it },
+                    reducedMotion = reducedMotion,
+                )
+            }
         }
 
         if (isLoading) {
@@ -380,7 +400,7 @@ fun BillsUtangScreen(
             return@LazyColumn
         }
 
-        if (section == BillsUtangSection.TIMELINE) {
+        if (activeSection == BillsUtangSection.TIMELINE) {
             item(key = "timeline_forecast_hero", contentType = "hero") {
                 val paydayDateLabel = remember(paydayForecast.nextPaydayEpochDay) {
                     LocalDate.ofEpochDay(paydayForecast.nextPaydayEpochDay).format(MonthDayFormatter)
@@ -517,11 +537,7 @@ fun BillsUtangScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                val scheduleButtonBox: @Composable () -> Unit = {
                     Box {
                         FilledTonalButton(
                             onClick = { showScheduleMenu = true },
@@ -565,6 +581,15 @@ fun BillsUtangScreen(
                                     },
                                 )
                             }
+                            if (onOpenAddRoutine != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Add routine") },
+                                    onClick = {
+                                        showScheduleMenu = false
+                                        onOpenAddRoutine()
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("Add utang") },
                                 onClick = {
@@ -575,14 +600,39 @@ fun BillsUtangScreen(
                             )
                         }
                     }
-                    if (timelineItems.isNotEmpty()) {
-                        Text(
-                            text = if (timelineItems.size == 1) "1 upcoming item" else "${timelineItems.size} upcoming items",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                }
+                if (largeFont) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        scheduleButtonBox()
+                        if (timelineItems.isNotEmpty()) {
+                            Text(
+                                text = if (timelineItems.size == 1) "1 upcoming item" else "${timelineItems.size} upcoming items",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        scheduleButtonBox()
+                        if (timelineItems.isNotEmpty()) {
+                            Text(
+                                text = if (timelineItems.size == 1) "1 upcoming item" else "${timelineItems.size} upcoming items",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.End,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }
@@ -718,7 +768,7 @@ fun BillsUtangScreen(
                     }
                 }
             }
-        } else if (section == BillsUtangSection.BILLS) {
+        } else if (activeSection == BillsUtangSection.BILLS) {
             if (overdueBills.isEmpty() && upcomingBills.isEmpty() && paidBills.isEmpty()) {
                 item(key = "bills_empty", contentType = "empty") {
                     Spacer(modifier = Modifier.height(16.dp))
@@ -875,10 +925,17 @@ fun BillsUtangScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
+                        val inactiveTabContainer = utangTabContainerColor(
+                            isSelected = false,
+                            isDark = extended.isDark,
+                            resiboPaper = extended.resiboPaper,
+                            surfaceContainerLowest = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            control = extended.control,
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(extended.control.copy(alpha = 0.5f))
+                                .background(inactiveTabContainer)
                                 .selectableGroup(),
                         ) {
                             listOf(
@@ -888,6 +945,13 @@ fun BillsUtangScreen(
                                 val isSelected = debtDirection == dirOption
                                 val tabInteraction = remember { MutableInteractionSource() }
                                 val primaryColor = MaterialTheme.colorScheme.primary
+                                val tabContainer = utangTabContainerColor(
+                                    isSelected = isSelected,
+                                    isDark = extended.isDark,
+                                    resiboPaper = extended.resiboPaper,
+                                    surfaceContainerLowest = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    control = extended.control,
+                                )
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
@@ -897,21 +961,25 @@ fun BillsUtangScreen(
                                             pressedScale = 0.98f,
                                             reducedMotion = reducedMotion,
                                         )
-                                        .background(if (isSelected) extended.resiboPaper else extended.control.copy(alpha = 0.45f))
+                                        .background(tabContainer)
                                         .drawBehind {
                                             if (isSelected) {
+                                                val indicatorPx = 3.dp.toPx()
+                                                val y = size.height - indicatorPx / 2f
                                                 drawLine(
                                                     color = primaryColor,
-                                                    start = Offset(0f, 0f),
-                                                    end = Offset(size.width, 0f),
-                                                    strokeWidth = 3.dp.toPx(),
+                                                    start = Offset(0f, y),
+                                                    end = Offset(size.width, y),
+                                                    strokeWidth = indicatorPx,
                                                 )
                                             } else {
+                                                val borderPx = 1.dp.toPx()
+                                                val y = size.height - borderPx / 2f
                                                 drawLine(
                                                     color = extended.resiboBorder,
-                                                    start = Offset(0f, size.height),
-                                                    end = Offset(size.width, size.height),
-                                                    strokeWidth = 1.dp.toPx(),
+                                                    start = Offset(0f, y),
+                                                    end = Offset(size.width, y),
+                                                    strokeWidth = borderPx,
                                                 )
                                             }
                                         }
@@ -1366,6 +1434,7 @@ private fun TimelineRailRow(
     val isToday = !isIncome && diff == 0L
     val date = remember(item.occurrence.dueEpochDay) { LocalDate.ofEpochDay(item.occurrence.dueEpochDay) }
     val monthShort = remember(date) { date.format(MonthShortFormatter) }
+    val monthFull = remember(date) { date.format(MonthFullFormatter) }
     val dayNum = date.dayOfMonth.toString()
     val urgencyText = when {
         isOverdue -> formatDueBadge(item.occurrence.dueEpochDay, todayEpochDay)
@@ -1402,6 +1471,9 @@ private fun TimelineRailRow(
                     .widthIn(min = 48.dp)
                     .clip(MaterialTheme.shapes.small)
                     .background(if (isIncome) extended.positiveContainer else extended.fill)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = "Due $monthFull $dayNum"
+                    }
                     .padding(horizontal = 6.dp, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -1577,6 +1649,7 @@ private fun TimelineUtangRailRow(
     val isToday = diff == 0L
     val date = remember(dueDay) { LocalDate.ofEpochDay(dueDay) }
     val monthShort = remember(date) { date.format(MonthShortFormatter) }
+    val monthFull = remember(date) { date.format(MonthFullFormatter) }
     val dayNum = date.dayOfMonth.toString()
     val urgencyText = when {
         isOverdue -> formatDueBadge(dueDay, todayEpochDay)
@@ -1615,6 +1688,9 @@ private fun TimelineUtangRailRow(
                     .widthIn(min = 48.dp)
                     .clip(MaterialTheme.shapes.small)
                     .background(if (isOwedToMe) extended.positiveContainer else extended.fill)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = "Due $monthFull $dayNum"
+                    }
                     .padding(horizontal = 6.dp, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -1935,8 +2011,20 @@ internal fun PaidBillRow(
     )
 }
 
+internal fun utangTabContainerColor(
+    isSelected: Boolean,
+    isDark: Boolean,
+    resiboPaper: Color,
+    surfaceContainerLowest: Color,
+    control: Color,
+): Color = when {
+    isSelected -> resiboPaper
+    isDark -> surfaceContainerLowest
+    else -> control
+}
+
 @Composable
-private fun UtangGroupRow(
+internal fun UtangGroupRow(
     group: PersonUtangGroup,
     todayEpochDay: Long,
     animateSettledSlam: Boolean,
@@ -1974,13 +2062,16 @@ private fun UtangGroupRow(
             leading = {
                 Surface(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clearAndSetSemantics {},
+                        .sizeIn(minWidth = 40.dp, minHeight = 40.dp)
+                        .clearAndSetSemantics { testTag = "utang_settled_avatar" },
                     shape = CircleShape,
                     color = personTone.container,
                     border = BorderStroke(1.dp, personTone.content.copy(alpha = 0.24f)),
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Text(
                             text = initial,
                             style = MaterialTheme.typography.titleSmall,

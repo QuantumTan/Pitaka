@@ -76,6 +76,9 @@ interface SavingsGoalDao {
     @Query("DELETE FROM savings_goals WHERE id = :goalId")
     suspend fun deleteGoalById(goalId: String)
 
+    @Query("UPDATE savings_goals SET isArchived = 1 WHERE walletId = :walletId AND isArchived = 0")
+    suspend fun archiveActiveGoalsForWallet(walletId: String)
+
     @Query("SELECT COALESCE(MAX(sortOrder), -1) FROM savings_goals WHERE walletId = :walletId")
     suspend fun getMaxSortOrder(walletId: String): Int
 
@@ -115,8 +118,11 @@ interface SavingsGoalDao {
                 END
             ), 0) AS allocatedCentavos
         FROM savings_goals g
+        INNER JOIN wallets w ON w.id = g.walletId
         LEFT JOIN savings_goal_allocations a ON a.goalId = g.id
         WHERE g.isArchived = 0
+          AND w.isArchived = 0
+          AND w.kind = 'SAVINGS'
         GROUP BY g.id
         ORDER BY g.sortOrder ASC, g.name ASC
         """,
@@ -138,6 +144,7 @@ interface SavingsGoalDao {
         LEFT JOIN savings_goal_allocations a ON a.goalId = g.id
         WHERE g.isArchived = 0
           AND w.isArchived = 0
+          AND w.kind = 'SAVINGS'
           AND g.deadlineEpochDay IS NOT NULL
           AND g.deadlineEpochDay <= :maxEpochDay
         GROUP BY g.id

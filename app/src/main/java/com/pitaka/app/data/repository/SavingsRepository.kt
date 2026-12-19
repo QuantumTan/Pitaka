@@ -126,7 +126,6 @@ class SavingsRepository(
     suspend fun deleteSavingsGoal(goalId: String) {
         database.withTransaction {
             requireNotNull(savingsGoalDao.getGoalById(goalId)) { "Savings goal not found" }
-            val allocationIds = savingsGoalDao.getAllocationIdsForGoal(goalId)
             savingsGoalDao.deleteGoalById(goalId)
         }
     }

@@ -143,6 +143,44 @@ object PitakaMigrations {
         }
     }
 
+    val MIGRATION_7_8: Migration = object : Migration(7, 8) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `wallets` ADD COLUMN `excludeFromTotal` INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE `wallets` ADD COLUMN `creditLimitCentavos` INTEGER DEFAULT NULL")
+            db.execSQL("ALTER TABLE `wallets` ADD COLUMN `statementDayOfMonth` INTEGER DEFAULT NULL")
+            db.execSQL("ALTER TABLE `wallets` ADD COLUMN `dueDayOfMonth` INTEGER DEFAULT NULL")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `labels` (
+                    `id` TEXT NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `toneIndex` INTEGER NOT NULL DEFAULT 0,
+                    `createdAtMillis` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_labels_name` ON `labels` (`name`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `transaction_labels` (
+                    `transactionId` TEXT NOT NULL,
+                    `labelId` TEXT NOT NULL,
+                    PRIMARY KEY(`transactionId`, `labelId`),
+                    FOREIGN KEY(`transactionId`) REFERENCES `transactions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`labelId`) REFERENCES `labels`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_transaction_labels_labelId` ON `transaction_labels` (`labelId`)")
+
+            db.execSQL("ALTER TABLE `category_budgets` ADD COLUMN `periodType` TEXT NOT NULL DEFAULT 'MONTHLY'")
+            db.execSQL("ALTER TABLE `category_budgets` ADD COLUMN `rolloverEnabled` INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -150,5 +188,6 @@ object PitakaMigrations {
         MIGRATION_4_5,
         MIGRATION_5_6,
         MIGRATION_6_7,
+        MIGRATION_7_8,
     )
 }

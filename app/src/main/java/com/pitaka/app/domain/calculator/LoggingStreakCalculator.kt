@@ -38,9 +38,11 @@ object LoggingStreakCalculator {
         noSpendEpochDays: Set<Long>,
         todayEpochDay: Long,
     ): LoggingStreakSummary {
-        val checkedInDays = loggedEpochDays + noSpendEpochDays
-        val loggedToday = todayEpochDay in loggedEpochDays
-        val markedNoSpendToday = todayEpochDay in noSpendEpochDays
+        val validLoggedDays = loggedEpochDays.filterTo(HashSet()) { it <= todayEpochDay }
+        val validNoSpendDays = noSpendEpochDays.filterTo(HashSet()) { it <= todayEpochDay }
+        val checkedInDays = validLoggedDays + validNoSpendDays
+        val loggedToday = todayEpochDay in validLoggedDays
+        val markedNoSpendToday = todayEpochDay in validNoSpendDays
 
         var streak = 0
         var cursor = if (todayEpochDay in checkedInDays) todayEpochDay else todayEpochDay - 1L
@@ -54,8 +56,8 @@ object LoggingStreakCalculator {
         val last7Start = todayEpochDay - 6L
         val last7Days = (last7Start..todayEpochDay).map { day ->
             val status = when {
-                day in loggedEpochDays -> CheckInDayStatus.LOGGED
-                day in noSpendEpochDays -> CheckInDayStatus.NO_SPEND
+                day in validLoggedDays -> CheckInDayStatus.LOGGED
+                day in validNoSpendDays -> CheckInDayStatus.NO_SPEND
                 else -> CheckInDayStatus.OPEN
             }
             CheckInDaySlot(

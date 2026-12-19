@@ -298,6 +298,166 @@ class WalletRepositoryTest {
         }
     }
 
+    @Test
+    fun creditCard_updateOpeningBalance_allowsNegativeOwedAndRejectsNegativeForCash() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        val ccId = walletRepository.createWallet(
+            name = "BPI Amore",
+            kind = WalletKind.CREDIT_CARD,
+            openingBalanceCentavos = -40_000L,
+            creditLimitCentavos = 500_000L,
+        )
+
+        walletRepository.updateOpeningBalance(ccId, -75_000L)
+
+        val cc = walletRepository.observeWalletBalances().first().first { it.wallet.id == ccId }
+        assertEquals(-75_000L, cc.wallet.openingBalanceCentavos)
+        assertEquals(-75_000L, cc.balanceCentavos)
+        assertEquals(75_000L, cc.creditOwedCentavos)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_CASH_ID, -10_000L)
+            }
+        }
+    }
+
+    @Test
+    fun creditCard_updateOpeningBalancesBatch_preservesNegativeCreditCardAndRejectsNegativeCash() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        val ccId = walletRepository.createWallet(
+            name = "BPI Amore",
+            kind = WalletKind.CREDIT_CARD,
+            openingBalanceCentavos = -40_000L,
+            creditLimitCentavos = 500_000L,
+        )
+
+        walletRepository.updateOpeningBalancesBatch(
+            mapOf(
+                StarterDataSeeder.WALLET_CASH_ID to 150_000L,
+                ccId to -60_000L,
+            ),
+        )
+
+        val balances = walletRepository.observeWalletBalances().first().associateBy { it.wallet.id }
+        assertEquals(150_000L, balances.getValue(StarterDataSeeder.WALLET_CASH_ID).balanceCentavos)
+        assertEquals(-60_000L, balances.getValue(ccId).balanceCentavos)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                walletRepository.updateOpeningBalancesBatch(
+                    mapOf(
+                        ccId to -80_000L,
+                        StarterDataSeeder.WALLET_CASH_ID to -5_000L,
+                    ),
+                )
+            }
+        }
+
+        // Batch failure must roll back the credit card update atomically
+        val afterFailedBatch = walletRepository.observeWalletBalances().first().associateBy { it.wallet.id }
+        assertEquals(-60_000L, afterFailedBatch.getValue(ccId).balanceCentavos)
+    }
+
+    @Test
+    fun creditCard_recordBalanceAdjustment_reconcilesNegativeOwedBalanceAccurately() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        val ccId = walletRepository.createWallet(
+            name = "BPI Amore",
+            kind = WalletKind.CREDIT_CARD,
+            openingBalanceCentavos = -200_000L,
+            creditLimitCentavos = 1_000_000L,
+        )
+
+        walletRepository.recordBalanceAdjustment(
+            walletId = ccId,
+            actualBalanceCentavos = -500_000L,
+            note = "Statement reconcile up",
+            occurredAtMillis = dec14Millis,
+        )
+        var cc = walletRepository.observeWalletBalances().first().first { it.wallet.id == ccId }
+        assertEquals(-500_000L, cc.balanceCentavos)
+        assertEquals(500_000L, cc.creditOwedCentavos)
+
+        walletRepository.recordBalanceAdjustment(
+            walletId = ccId,
+            actualBalanceCentavos = -100_000L,
+            note = "Statement reconcile down",
+            occurredAtMillis = dec14Millis,
+        )
+        cc = walletRepository.observeWalletBalances().first().first { it.wallet.id == ccId }
+        assertEquals(-100_000L, cc.balanceCentavos)
+        assertEquals(100_000L, cc.creditOwedCentavos)
+
+        walletRepository.recordBalanceAdjustment(
+            walletId = ccId,
+            actualBalanceCentavos = 0L,
+            note = "Paid in full reconcile",
+            occurredAtMillis = dec14Millis,
+        )
+        cc = walletRepository.observeWalletBalances().first().first { it.wallet.id == ccId }
+        assertEquals(0L, cc.balanceCentavos)
+        assertEquals(0L, cc.creditOwedCentavos)
+
+        val summary = transactionRepository.observeMonthlySummary(dec2026).first()
+        assertEquals(0L, summary.incomeCentavos)
+        assertEquals(0L, summary.expenseCentavos)
+    }
+
+    @Test
+    fun updateWalletDetails_archivesZeroAllocatedGoalsWhenLeavingSavings_andRejectsNegativeCreditCardTypeChange() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        val goalId = savingsRepository.createSavingsGoal(
+            walletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+            name = "Zero Goal",
+            targetCentavos = 100_000L,
+            deadlineEpochDay = LocalDate.of(2026, 12, 20).toEpochDay(),
+        )
+
+        walletRepository.updateWalletDetails(
+            walletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+            name = "BDO Checking",
+            kind = WalletKind.BANK,
+        )
+
+        val goalAfter = requireNotNull(database.savingsGoalDao().getGoalById(goalId))
+        assertEquals(true, goalAfter.isArchived)
+        assertEquals(
+            0,
+            savingsRepository.getDeadlinesDueForReminder(LocalDate.of(2026, 12, 18).toEpochDay()).size,
+        )
+
+        val negativeCcId = walletRepository.createWallet(
+            name = "BPI Card",
+            kind = WalletKind.CREDIT_CARD,
+            openingBalanceCentavos = -50_000L,
+            creditLimitCentavos = 500_000L,
+        )
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                walletRepository.updateWalletDetails(
+                    walletId = negativeCcId,
+                    name = "BPI Debit",
+                    kind = WalletKind.BANK,
+                )
+            }
+        }
+        assertEquals(
+            "Clear the credit card's negative starting balance before changing wallet type",
+            error.message,
+        )
+
+        // Clearing negative starting balance allows changing kind cleanly
+        walletRepository.updateOpeningBalance(negativeCcId, 0L)
+        walletRepository.updateWalletDetails(
+            walletId = negativeCcId,
+            name = "BPI Debit",
+            kind = WalletKind.BANK,
+        )
+        val converted = walletRepository.observeWalletBalances().first().first { it.wallet.id == negativeCcId }
+        assertEquals(WalletKind.BANK, converted.wallet.kind)
+    }
+
     private suspend fun seedSavingsWithAllocatedGoal(
         openingCentavos: Long,
         allocatedCentavos: Long,

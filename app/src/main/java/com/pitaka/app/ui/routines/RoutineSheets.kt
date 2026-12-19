@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -46,6 +47,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -57,6 +61,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pitaka.app.domain.calculator.AmountExpressionEvaluator
 import com.pitaka.app.domain.calculator.RoutineScheduleCalculator
@@ -138,6 +144,7 @@ fun ConfirmRoutineSheet(
     var amountError by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
+    val noteFocusRequester = remember { FocusRequester() }
 
     val scheduledDateLabel = remember(item.occurrence.scheduledEpochDay, todayEpochDay) {
         formatTransactionDateChipLabel(
@@ -198,6 +205,9 @@ fun ConfirmRoutineSheet(
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Decimal,
                         imeAction = ImeAction.Next,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onNext = { noteFocusRequester.requestFocus() },
                     ),
                     textStyle = PitakaAmountStyles.row,
                     modifier = Modifier.fillMaxWidth(),
@@ -274,7 +284,9 @@ fun ConfirmRoutineSheet(
                     imeAction = ImeAction.Done,
                 ),
                 keyboardActions = clearFocusOnDone(),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(noteFocusRequester),
             )
 
             if (errorMessage != null) {
@@ -367,10 +379,13 @@ fun RoutineEditorSheet(
         triggerMinuteOfDay: Int,
     ) -> Result<*>,
     onDelete: (suspend (ruleId: String) -> Result<*>)? = null,
+    todayEpochDay: Long = LocalDate.now().toEpochDay(),
+    currentMinuteOfDay: Int = LocalTime.now().let { it.hour * 60 + it.minute },
 ) {
     val scope = rememberCoroutineScope()
     val reducedMotion = rememberReducedMotionEnabled()
     val largeFont = LocalDensity.current.fontScale >= 1.35f
+    val wrapDayToggles = largeFont || LocalConfiguration.current.screenWidthDp < 400
     val extended = PitakaThemeDefaults.colors
     val isEditing = editingItem != null
 
@@ -441,17 +456,14 @@ fun RoutineEditorSheet(
     var amountError by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
-    var showTimePicker by remember { mutableStateOf(false) }
+    var showDeleteConfirm by rememberSaveable(formKey) { mutableStateOf(false) }
+    var showTimePicker by rememberSaveable(formKey) { mutableStateOf(false) }
+    val noteFocusRequester = remember { FocusRequester() }
 
-    val nowMinute = remember {
-        val t = LocalTime.now()
-        t.hour * 60 + t.minute
-    }
-    val todayDayOfWeek = remember { LocalDate.now().dayOfWeek }
+    val todayDayOfWeek = remember(todayEpochDay) { LocalDate.ofEpochDay(todayEpochDay).dayOfWeek }
     val showIncludeTodayOption = !isEditing &&
         RoutineScheduleCalculator.matchesDay(daysMask, todayDayOfWeek) &&
-        nowMinute >= triggerMinute
+        currentMinuteOfDay >= triggerMinute
 
     PitakaModalSheet(
         onDismissRequest = { if (!isSaving) onDismiss() },
@@ -535,26 +547,51 @@ fun RoutineEditorSheet(
                     keyboardType = KeyboardType.Decimal,
                     imeAction = ImeAction.Next,
                 ),
+                keyboardActions = KeyboardActions(
+                    onNext = { noteFocusRequester.requestFocus() },
+                ),
                 textStyle = PitakaAmountStyles.row,
                 modifier = Modifier.fillMaxWidth(),
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Days",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = RoutineScheduleCalculator.formatDaysSummary(daysMask),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                if (largeFont) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Days",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = RoutineScheduleCalculator.formatDaysSummary(daysMask),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Days",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = RoutineScheduleCalculator.formatDaysSummary(daysMask),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            textAlign = TextAlign.End,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
 
                 FlowRow(
@@ -590,7 +627,7 @@ fun RoutineEditorSheet(
                     )
                 }
 
-                if (largeFont) {
+                if (wrapDayToggles) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -795,7 +832,9 @@ fun RoutineEditorSheet(
                     imeAction = ImeAction.Done,
                 ),
                 keyboardActions = clearFocusOnDone(),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(noteFocusRequester),
             )
 
             if (showIncludeTodayOption) {
@@ -970,7 +1009,7 @@ fun RoutineEditorSheet(
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text(
-                        "Past transactions you already confirmed will stay in History. Only this routine schedule and pending check-ins will be removed.",
+                        "Past transactions you already confirmed will stay in Ledger. Only this routine schedule and pending check-ins will be removed.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }

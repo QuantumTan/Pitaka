@@ -54,14 +54,14 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.EventNote
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.outlined.EventNote
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Savings
-import androidx.compose.material.icons.filled.WatchLater
+import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Savings
-import androidx.compose.material.icons.outlined.WatchLater
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -79,8 +79,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.SaveableStateHolder
@@ -137,9 +137,11 @@ import com.pitaka.app.domain.model.PlannedFlowDirection
 import com.pitaka.app.domain.model.ReminderKind
 import com.pitaka.app.domain.model.RoutineDraft
 import com.pitaka.app.domain.model.RoutineSuggestion
+import com.pitaka.app.domain.model.SyncStatus
 import com.pitaka.app.domain.usecase.UndoAction
 import com.pitaka.app.ui.auth.AuthScreen
 import com.pitaka.app.ui.auth.AuthViewModel
+import com.pitaka.app.ui.sync.SyncConflictDialog
 import com.pitaka.app.ui.components.AdaptiveMaxContentWidth
 import com.pitaka.app.ui.components.PitakaDivider
 import com.pitaka.app.ui.components.PitakaMotion
@@ -148,27 +150,30 @@ import com.pitaka.app.ui.components.SavedEntryBar
 import com.pitaka.app.ui.components.ScreenPadding
 import com.pitaka.app.ui.components.rememberReducedMotionEnabled
 import com.pitaka.app.ui.components.tactilePress
-import com.pitaka.app.ui.dues.BillsUtangScreen
 import com.pitaka.app.ui.dues.BillsUtangSection
 import com.pitaka.app.ui.dues.DuesViewModel
 import com.pitaka.app.ui.history.HistoryScreen
 import com.pitaka.app.ui.history.HistoryViewModel
 import com.pitaka.app.ui.home.HomeScreen
 import com.pitaka.app.ui.home.HomeViewModel
-import com.pitaka.app.ui.insights.InsightsScreen
-import com.pitaka.app.ui.insights.InsightsSection
 import com.pitaka.app.ui.insights.InsightsViewModel
+import com.pitaka.app.ui.plan.PlanScreen
+import com.pitaka.app.ui.plan.PlanSection
+import com.pitaka.app.ui.plan.PlannedSubTab
 import com.pitaka.app.ui.quickadd.QuickAddMode
 import com.pitaka.app.ui.quickadd.QuickAddSheet
 import com.pitaka.app.ui.quickadd.QuickAddViewModel
-import com.pitaka.app.ui.routines.RoutinesScreen
 import com.pitaka.app.ui.routines.RoutinesViewModel
-import com.pitaka.app.ui.savings.SavingsScreen
 import com.pitaka.app.ui.savings.SavingsViewModel
 import com.pitaka.app.ui.settings.SettingsScreen
 import com.pitaka.app.ui.settings.SettingsViewModel
+import com.pitaka.app.ui.stats.StatsOutlookSnapshot
+import com.pitaka.app.ui.stats.StatsScreen
+import com.pitaka.app.ui.stats.StatsSection
 import com.pitaka.app.ui.theme.PitakaThemeDefaults
 import com.pitaka.app.ui.wallets.OpeningBalancesSheet
+import com.pitaka.app.ui.wallets.WalletDetailScreen
+import com.pitaka.app.ui.wallets.WalletDetailViewModel
 import com.pitaka.app.ui.wallets.WalletsScreen
 import com.pitaka.app.ui.wallets.WalletsViewModel
 import kotlinx.coroutines.Dispatchers
@@ -189,18 +194,17 @@ enum class PitakaTab(
     val filledIcon: ImageVector,
 ) {
     HOME("Home", "Home", Icons.Outlined.Home, Icons.Filled.Home),
-    HISTORY("History", "History", Icons.Outlined.WatchLater, Icons.Filled.WatchLater),
-    BILLS_UTANG("Bills & Utang", "Bills", Icons.AutoMirrored.Outlined.ReceiptLong, Icons.AutoMirrored.Filled.ReceiptLong),
-    SAVINGS("Savings", "Savings", Icons.Outlined.Savings, Icons.Filled.Savings),
+    LEDGER("Ledger", "Ledger", Icons.AutoMirrored.Outlined.ReceiptLong, Icons.AutoMirrored.Filled.ReceiptLong),
+    PLAN("Plan", "Plan", Icons.AutoMirrored.Outlined.EventNote, Icons.AutoMirrored.Filled.EventNote),
+    STATS("Stats", "Stats", Icons.Outlined.BarChart, Icons.Filled.BarChart),
 }
 
 private enum class RootDestination {
     MAIN,
     WALLETS,
+    WALLET_DETAIL,
     SETTINGS,
     AUTH,
-    INSIGHTS,
-    ROUTINES,
 }
 
 private data class RootNavState(
@@ -216,6 +220,7 @@ fun PitakaApp(
     onTabRequestConsumed: () -> Unit = {},
     requestedNavTarget: NotificationNavTarget? = null,
     onNavTargetConsumed: () -> Unit = {},
+    isLocked: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val factory = container.viewModelFactory
@@ -230,22 +235,28 @@ fun PitakaApp(
     val homeViewModel: HomeViewModel = viewModel(factory = factory)
     val historyViewModel: HistoryViewModel = viewModel(factory = factory)
     val duesViewModel: DuesViewModel = viewModel(factory = factory)
+    val routinesViewModel: RoutinesViewModel = viewModel(factory = factory)
     val savingsViewModel: SavingsViewModel = viewModel(factory = factory)
+    val insightsViewModel: InsightsViewModel = viewModel(factory = factory)
 
     val homeListState = rememberLazyListState()
-    val historyListState = rememberLazyListState()
-    val duesListState = rememberLazyListState()
-    val savingsListState = rememberLazyListState()
+    val ledgerListState = rememberLazyListState()
+    val planListState = rememberLazyListState()
+    val statsListState = rememberLazyListState()
 
-    val canUseLock by produceState(initialValue = false, context) {
-        value = withContext(Dispatchers.Default) {
+    var canUseLock by remember(context) { mutableStateOf(false) }
+    var lockCheckNonce by remember { mutableIntStateOf(0) }
+    LaunchedEffect(context, lockCheckNonce) {
+        canUseLock = withContext(Dispatchers.Default) {
             AppLockHelper.canAuthenticate(context)
         }
     }
 
     val updateState by appViewModel.updateState.collectAsStateWithLifecycle()
     val pendingInstallConfirmIntent by appViewModel.pendingInstallConfirmIntent.collectAsStateWithLifecycle()
-    var lastAutoLaunchedApkPath by remember { mutableStateOf<String?>(null) }
+    val syncStatus by appViewModel.syncStatus.collectAsStateWithLifecycle()
+    val isResolvingSyncConflict by appViewModel.isResolvingSyncConflict.collectAsStateWithLifecycle()
+    val syncConflictDismissed by appViewModel.syncConflictDismissed.collectAsStateWithLifecycle()
 
     LaunchedEffect(appViewModel) {
         appViewModel.checkForUpdatesIfDue(
@@ -253,23 +264,15 @@ fun PitakaApp(
         )
     }
 
-    LaunchedEffect(updateState) {
-        when (val current = updateState) {
-            is AppUpdateState.ReadyToInstall -> {
-                if (lastAutoLaunchedApkPath != current.apkFilePath) {
-                    lastAutoLaunchedApkPath = current.apkFilePath
-                    appViewModel.installReadyUpdate(container.apkInstaller)
-                }
-            }
-            is AppUpdateState.Downloading,
-            AppUpdateState.Idle -> {
-                lastAutoLaunchedApkPath = null
-            }
-            else -> Unit
-        }
-    }
+    AutoLaunchReadyUpdateEffect(
+        updateState = updateState,
+        onAutoLaunchInstall = {
+            appViewModel.installReadyUpdate(container.apkInstaller)
+        },
+    )
 
-    LaunchedEffect(pendingInstallConfirmIntent) {
+    LaunchedEffect(pendingInstallConfirmIntent, isLocked) {
+        if (isLocked) return@LaunchedEffect
         val confirmIntent = pendingInstallConfirmIntent ?: return@LaunchedEffect
         appViewModel.consumePendingInstallConfirmIntent()
         appViewModel.suppressNextAutoLock()
@@ -287,8 +290,10 @@ fun PitakaApp(
     }
 
     LifecycleResumeEffect(Unit) {
+        lockCheckNonce++
         homeViewModel.refreshDate()
         duesViewModel.refreshDate()
+        routinesViewModel.refreshRoutines()
         savingsViewModel.refreshMonth()
         if (appViewModel.updateState.value is AppUpdateState.NeedsInstallPermission &&
             container.apkInstaller.canRequestPackageInstalls()
@@ -311,14 +316,19 @@ fun PitakaApp(
 
     var selectedTab by rememberSaveable { mutableStateOf(PitakaTab.HOME) }
     var pushedStackNames by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
-    var insightsInitialSection by rememberSaveable { mutableStateOf(InsightsSection.CASHFLOW) }
-    var insightsInitialMonth by remember { mutableStateOf<YearMonth?>(null) }
+    var requestedStatsSection by remember { mutableStateOf<StatsSection?>(null) }
+    var requestedStatsMonth by remember { mutableStateOf<YearMonth?>(null) }
     var requestedHistoryMonth by remember { mutableStateOf<YearMonth?>(null) }
     var requestedHistoryCategoryId by remember { mutableStateOf<String?>(null) }
     var requestedHistoryEpochDay by remember { mutableStateOf<Long?>(null) }
-    var requestedDuesSection by remember { mutableStateOf<BillsUtangSection?>(null) }
+    var requestedPlanSection by remember { mutableStateOf<PlanSection?>(null) }
+    var requestedPlannedSubTab by remember { mutableStateOf<PlannedSubTab?>(null) }
     var requestedDebtDirection by remember { mutableStateOf<DebtDirection?>(null) }
     var quickAddInitialMode by rememberSaveable { mutableStateOf<QuickAddMode?>(null) }
+    var quickAddWalletIdOverride by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedWalletDetailId by rememberSaveable { mutableStateOf<String?>(null) }
+    var requestedHistoryWalletId by remember { mutableStateOf<String?>(null) }
+    var requestedHistoryWalletMonth by remember { mutableStateOf<YearMonth?>(null) }
     var showOpeningBalancesSheet by rememberSaveable { mutableStateOf(false) }
     var pendingRoutineDraft by remember { mutableStateOf<RoutineDraft?>(null) }
 
@@ -332,6 +342,15 @@ fun PitakaApp(
             pushedStackNames = emptyList()
         } else if (pushedStackNames.lastOrNull() != destination.name) {
             pushedStackNames = pushedStackNames + destination.name
+        }
+    }
+
+    fun openOrPopToDestination(destination: RootDestination) {
+        val existingIndex = pushedStackNames.lastIndexOf(destination.name)
+        if (existingIndex >= 0) {
+            pushedStackNames = pushedStackNames.take(existingIndex + 1)
+        } else {
+            pushDestination(destination)
         }
     }
 
@@ -355,14 +374,27 @@ fun PitakaApp(
         val target = requestedNavTarget ?: return@LaunchedEffect
         pushedStackNames = emptyList()
         if (target.openInsights) {
-            insightsInitialSection = InsightsSection.CASHFLOW
-            insightsInitialMonth = YearMonth.now()
-            pushDestination(RootDestination.INSIGHTS)
+            requestedStatsSection = StatsSection.CASHFLOW
+            requestedStatsMonth = YearMonth.now()
+            selectedTab = PitakaTab.STATS
         } else {
             target.tab?.let { selectedTab = it }
-            if (target.duesSection != null) {
-                selectedTab = PitakaTab.BILLS_UTANG
-                requestedDuesSection = target.duesSection
+            if (target.planSection != null) {
+                selectedTab = PitakaTab.PLAN
+                requestedPlanSection = target.planSection
+                requestedPlannedSubTab = target.plannedSubTab
+                requestedDebtDirection = target.debtDirection
+            } else if (target.duesSection != null) {
+                selectedTab = PitakaTab.PLAN
+                requestedPlanSection = when (target.duesSection) {
+                    BillsUtangSection.UTANG -> PlanSection.UTANG
+                    BillsUtangSection.BILLS, BillsUtangSection.TIMELINE -> PlanSection.PLANNED
+                }
+                requestedPlannedSubTab = when (target.duesSection) {
+                    BillsUtangSection.BILLS -> PlannedSubTab.BILLS
+                    BillsUtangSection.TIMELINE -> PlannedSubTab.TIMELINE
+                    BillsUtangSection.UTANG -> null
+                }
                 requestedDebtDirection = target.debtDirection
             }
             if (target.openQuickAdd) {
@@ -432,7 +464,7 @@ fun PitakaApp(
         depth = pushedStackNames.size,
     )
 
-    BackHandler(enabled = pushedStackNames.isNotEmpty() || selectedTab != PitakaTab.HOME) {
+    BackHandler(enabled = !isLocked && (pushedStackNames.isNotEmpty() || selectedTab != PitakaTab.HOME)) {
         popDestination()
     }
 
@@ -537,19 +569,22 @@ fun PitakaApp(
                         onOpenWallets = { pushDestination(RootDestination.WALLETS) },
                         onOpenSavings = {
                             pushedStackNames = emptyList()
-                            selectedTab = PitakaTab.SAVINGS
+                            requestedPlanSection = PlanSection.ALKANSYA
+                            selectedTab = PitakaTab.PLAN
                         },
-                        onOpenBudgets = {
-                            insightsInitialSection = InsightsSection.BUDGETS
-                            insightsInitialMonth = YearMonth.now()
-                            pushDestination(RootDestination.INSIGHTS)
-                        },
-                        onOpenRoutines = { pushDestination(RootDestination.ROUTINES) },
                         onBuildBackupJson = settingsViewModel::buildBackupJson,
                         onMarkBackupSaved = settingsViewModel::markBackupSaved,
                         onRestoreBackupJson = settingsViewModel::restoreBackupJson,
                         onBuildCsvExport = settingsViewModel::buildCsvExport,
                         onNotify = settingsViewModel::postMessage,
+                        isBackupBusy = settingsState.isBackupBusy,
+                        backupStatusError = settingsState.backupStatusError,
+                        pendingRestoreJson = settingsState.pendingRestoreJson,
+                        onSaveBackupJsonToUri = settingsViewModel::saveBackupJsonToUri,
+                        onLoadBackupForRestoreFromUri = settingsViewModel::loadBackupForRestoreFromUri,
+                        onExportTransactionsCsvToUri = settingsViewModel::exportTransactionsCsvToUri,
+                        onConfirmPendingRestore = settingsViewModel::confirmPendingRestore,
+                        onDismissPendingRestore = settingsViewModel::dismissPendingRestore,
                         appVersionName = settingsState.appVersionName,
                         updateState = settingsState.updateState,
                         onCheckForUpdates = settingsViewModel::checkForUpdates,
@@ -557,6 +592,10 @@ fun PitakaApp(
                         isAuthAvailable = settingsState.isAuthAvailable,
                         onOpenAuth = { pushDestination(RootDestination.AUTH) },
                         onSignOut = settingsViewModel::signOut,
+                        syncStatus = settingsState.syncStatus,
+                        onSyncNow = settingsViewModel::syncNow,
+                        onResolveSyncConflict = appViewModel::reopenSyncConflictDialog,
+                        onRefreshToday = settingsViewModel::refreshToday,
                     )
                 }
 
@@ -578,80 +617,59 @@ fun PitakaApp(
                         onBack = ::popDestination,
                         onOpenTransfer = {
                             activeReceiptSlip = null
+                            quickAddWalletIdOverride = null
                             quickAddInitialMode = QuickAddMode.TRANSFER
                         },
                         onOpenBatchOpeningBalances = { showOpeningBalancesSheet = true },
                         onCreateWallet = walletsViewModel::createWallet,
+                        onCreateWalletExtended = walletsViewModel::createWallet,
                         onUpdateWalletDetails = walletsViewModel::updateWalletDetails,
+                        onUpdateWalletDetailsExtended = walletsViewModel::updateWalletDetails,
                         onSetWalletArchived = walletsViewModel::setWalletArchived,
                         onSetDefaultWallet = walletsViewModel::setDefaultWallet,
                         onUpdateOpeningBalance = walletsViewModel::updateOpeningBalance,
                         onAdjustBalance = walletsViewModel::adjustWalletBalance,
+                        onOpenWalletDetail = { walletId ->
+                            selectedWalletDetailId = walletId
+                            pushDestination(RootDestination.WALLET_DETAIL)
+                        },
                     )
                 }
 
-                RootDestination.INSIGHTS -> {
-                    val insightsViewModel: InsightsViewModel = viewModel(factory = factory)
-                    val insightsState by insightsViewModel.uiState.collectAsStateWithLifecycle()
-                    LaunchedEffect(insightsInitialMonth) {
-                        val target = insightsInitialMonth
-                        if (target != null) {
-                            insightsViewModel.selectMonth(target)
-                            insightsInitialMonth = null
+                RootDestination.WALLET_DETAIL -> {
+                    val walletDetailViewModel: WalletDetailViewModel = viewModel(factory = factory)
+                    val targetWalletId = selectedWalletDetailId
+                    LaunchedEffect(targetWalletId) {
+                        if (targetWalletId != null) {
+                            walletDetailViewModel.setWalletId(targetWalletId)
                         }
                     }
-                    InsightsScreen(
-                        state = insightsState,
-                        initialSection = insightsInitialSection,
+                    val detailState by walletDetailViewModel.uiState.collectAsStateWithLifecycle()
+                    WalletDetailScreen(
+                        state = detailState,
                         onBack = ::popDestination,
-                        onSelectRange = insightsViewModel::setRange,
-                        onSelectMonth = insightsViewModel::selectMonth,
-                        onPreviousAnchorMonth = insightsViewModel::previousAnchorMonth,
-                        onNextAnchorMonth = insightsViewModel::nextAnchorMonth,
-                        onSelectWalletFilter = insightsViewModel::setWalletFilter,
-                        onOpenMonthInHistory = { month ->
-                            requestedHistoryMonth = month
+                        onPreviousMonth = walletDetailViewModel::previousMonth,
+                        onNextMonth = walletDetailViewModel::nextMonth,
+                        onAddEntry = { walletId ->
+                            activeReceiptSlip = null
+                            quickAddWalletIdOverride = walletId
+                            quickAddInitialMode = QuickAddMode.EXPENSE
+                        },
+                        onOpenTransfer = {
+                            activeReceiptSlip = null
+                            quickAddWalletIdOverride = null
+                            quickAddInitialMode = QuickAddMode.TRANSFER
+                        },
+                        onManageWallets = { openOrPopToDestination(RootDestination.WALLETS) },
+                        onOpenInLedger = { walletId, month ->
+                            requestedHistoryMonth = null
                             requestedHistoryCategoryId = null
-                            selectedTab = PitakaTab.HISTORY
+                            requestedHistoryEpochDay = null
+                            requestedHistoryWalletId = walletId
+                            requestedHistoryWalletMonth = month
                             pushedStackNames = emptyList()
+                            selectedTab = PitakaTab.LEDGER
                         },
-                        onOpenCategoryInHistory = { month, categoryId ->
-                            requestedHistoryMonth = month
-                            requestedHistoryCategoryId = categoryId
-                            selectedTab = PitakaTab.HISTORY
-                            pushedStackNames = emptyList()
-                        },
-                        onOpenDayInHistory = { epochDay ->
-                            requestedHistoryEpochDay = epochDay
-                            selectedTab = PitakaTab.HISTORY
-                            pushedStackNames = emptyList()
-                        },
-                        onSetCategoryBudget = insightsViewModel::setCategoryBudget,
-                        onRemoveCategoryBudget = insightsViewModel::removeCategoryBudget,
-                    )
-                }
-
-                RootDestination.ROUTINES -> {
-                    val routinesViewModel: RoutinesViewModel = viewModel(factory = factory)
-                    val routinesState by routinesViewModel.uiState.collectAsStateWithLifecycle()
-                    LifecycleResumeEffect(Unit) {
-                        routinesViewModel.refreshRoutines()
-                        onPauseOrDispose {}
-                    }
-                    RoutinesScreen(
-                        state = routinesState,
-                        initialDraft = pendingRoutineDraft,
-                        onInitialDraftConsumed = { pendingRoutineDraft = null },
-                        onBack = ::popDestination,
-                        onCreateRoutine = routinesViewModel::createRoutine,
-                        onUpdateRoutine = routinesViewModel::updateRoutine,
-                        onSetRoutineActive = routinesViewModel::setRoutineActive,
-                        onDeleteRoutine = routinesViewModel::deleteRoutine,
-                        onConfirmOccurrence = routinesViewModel::confirmOccurrence,
-                        onConfirmAllPending = routinesViewModel::confirmAllPending,
-                        onSkipOccurrence = routinesViewModel::skipOccurrence,
-                        onSkipOlderPending = routinesViewModel::skipOlderPending,
-                        onDismissSuggestion = routinesViewModel::dismissSuggestion,
                     )
                 }
 
@@ -664,11 +682,13 @@ fun PitakaApp(
                             homeViewModel = homeViewModel,
                             historyViewModel = historyViewModel,
                             duesViewModel = duesViewModel,
+                            routinesViewModel = routinesViewModel,
                             savingsViewModel = savingsViewModel,
+                            insightsViewModel = insightsViewModel,
                             homeListState = homeListState,
-                            historyListState = historyListState,
-                            duesListState = duesListState,
-                            savingsListState = savingsListState,
+                            ledgerListState = ledgerListState,
+                            planListState = planListState,
+                            statsListState = statsListState,
                             saveableStateHolder = saveableStateHolder,
                             requestedHistoryMonth = requestedHistoryMonth,
                             requestedHistoryCategoryId = requestedHistoryCategoryId,
@@ -678,24 +698,50 @@ fun PitakaApp(
                             },
                             requestedHistoryEpochDay = requestedHistoryEpochDay,
                             onHistoryDayConsumed = { requestedHistoryEpochDay = null },
+                            requestedHistoryWalletId = requestedHistoryWalletId,
+                            requestedHistoryWalletMonth = requestedHistoryWalletMonth,
+                            onHistoryWalletConsumed = {
+                                requestedHistoryWalletId = null
+                                requestedHistoryWalletMonth = null
+                            },
                             onOpenHistoryForDay = { epochDay ->
                                 requestedHistoryEpochDay = epochDay
-                                selectedTab = PitakaTab.HISTORY
+                                selectedTab = PitakaTab.LEDGER
                             },
                             onOpenHistoryForCategory = { month, categoryId ->
                                 requestedHistoryMonth = month
                                 requestedHistoryCategoryId = categoryId
-                                selectedTab = PitakaTab.HISTORY
+                                selectedTab = PitakaTab.LEDGER
                             },
-                            onOpenTimeline = {
-                                requestedDuesSection = BillsUtangSection.TIMELINE
-                                selectedTab = PitakaTab.BILLS_UTANG
+                            onOpenHistoryForMonth = { month ->
+                                requestedHistoryMonth = month
+                                requestedHistoryCategoryId = null
+                                selectedTab = PitakaTab.LEDGER
                             },
-                            requestedDuesSection = requestedDuesSection,
+                            onOpenPlan = { section, subTab ->
+                                requestedPlanSection = section
+                                requestedPlannedSubTab = subTab
+                                selectedTab = PitakaTab.PLAN
+                            },
+                            requestedPlanSection = requestedPlanSection,
+                            requestedPlannedSubTab = requestedPlannedSubTab,
                             requestedDebtDirection = requestedDebtDirection,
-                            onDuesNavConsumed = {
-                                requestedDuesSection = null
+                            onPlanNavConsumed = {
+                                requestedPlanSection = null
+                                requestedPlannedSubTab = null
+                            },
+                            onDebtDirectionConsumed = {
                                 requestedDebtDirection = null
+                            },
+                            pendingRoutineDraft = pendingRoutineDraft,
+                            onPendingRoutineDraftConsumed = { pendingRoutineDraft = null },
+                            requestedStatsSection = requestedStatsSection,
+                            requestedStatsMonth = requestedStatsMonth,
+                            onStatsSectionConsumed = {
+                                requestedStatsSection = null
+                            },
+                            onStatsMonthConsumed = {
+                                requestedStatsMonth = null
                             },
                             container = container,
                             reducedMotion = reducedMotion,
@@ -708,23 +754,25 @@ fun PitakaApp(
                                 quickAddInitialMode = QuickAddMode.TRANSFER
                             },
                             onOpenWallets = { pushDestination(RootDestination.WALLETS) },
+                            onOpenWalletDetail = { walletId ->
+                                selectedWalletDetailId = walletId
+                                pushDestination(RootDestination.WALLET_DETAIL)
+                            },
                             onOpenSettings = { pushDestination(RootDestination.SETTINGS) },
-                            onOpenInsights = { initialMonth ->
-                                insightsInitialSection = InsightsSection.CASHFLOW
-                                insightsInitialMonth = initialMonth
-                                pushDestination(RootDestination.INSIGHTS)
+                            onOpenStats = { initialMonth, section ->
+                                requestedStatsSection = section
+                                requestedStatsMonth = initialMonth
+                                selectedTab = PitakaTab.STATS
                             },
-                            onOpenBudgets = { initialMonth ->
-                                insightsInitialSection = InsightsSection.BUDGETS
-                                insightsInitialMonth = initialMonth
-                                pushDestination(RootDestination.INSIGHTS)
-                            },
-                            onOpenRoutines = { pushDestination(RootDestination.ROUTINES) },
                             onSetUpRoutineSuggestion = { suggestion ->
                                 pendingRoutineDraft = suggestion.toDraft()
-                                pushDestination(RootDestination.ROUTINES)
+                                requestedPlanSection = PlanSection.PLANNED
+                                requestedPlannedSubTab = PlannedSubTab.ROUTINES
+                                selectedTab = PitakaTab.PLAN
                             },
                             onOpenSetupBalances = { showOpeningBalancesSheet = true },
+                            syncNeedsAttention = syncStatus is SyncStatus.NeedsConflictResolution ||
+                                syncStatus is SyncStatus.Error,
                         )
                     }
                 }
@@ -764,23 +812,26 @@ fun PitakaApp(
     }
 
     val quickAddMode = quickAddInitialMode
-    if (quickAddMode != null) {
+    if (!isLocked && quickAddMode != null) {
         val quickAddViewModel: QuickAddViewModel = viewModel(factory = factory)
         LaunchedEffect(quickAddMode) {
             quickAddViewModel.refreshMonth()
         }
         val quickAddState by quickAddViewModel.uiState.collectAsStateWithLifecycle()
+        val liveTodayEpochDay by homeViewModel.todayEpochDay.collectAsStateWithLifecycle()
         QuickAddSheet(
             initialMode = quickAddMode,
             wallets = quickAddState.wallets,
-            defaultWalletId = quickAddState.defaultWalletId,
+            defaultWalletId = quickAddWalletIdOverride ?: quickAddState.defaultWalletId,
             expenseCategories = quickAddState.expenseCategories,
             incomeCategories = quickAddState.incomeCategories,
             expenseTemplates = quickAddState.expenseTemplates,
             incomeTemplates = quickAddState.incomeTemplates,
             budgetsByCategoryId = quickAddState.budgetsByCategoryId,
+            todayEpochDay = liveTodayEpochDay,
             onDismiss = {
                 quickAddViewModel.discardPendingReceipt(context)
+                quickAddWalletIdOverride = null
                 quickAddInitialMode = null
             },
             onSaveExpense = quickAddViewModel::saveExpense,
@@ -795,70 +846,83 @@ fun PitakaApp(
         )
     }
 
-    if (showOpeningBalancesSheet) {
+    if (!isLocked && showOpeningBalancesSheet) {
         val walletsViewModel: WalletsViewModel = viewModel(factory = factory)
         val walletsState by walletsViewModel.uiState.collectAsStateWithLifecycle()
         OpeningBalancesSheet(
             wallets = walletsState.wallets,
+            isLoading = walletsState.isLoading,
             onDismiss = { showOpeningBalancesSheet = false },
             onSaveAll = walletsViewModel::saveOpeningBalancesBatch,
         )
     }
 
-    AppUpdateDialog(
-        state = updateState,
-        onUpdateNow = {
-            appViewModel.startUpdateDownload(
-                canInstallPackages = container.apkInstaller::canRequestPackageInstalls,
-            )
-        },
-        onLater = {
-            val versionToDismiss = when (val current = updateState) {
-                is AppUpdateState.Available -> current.update.versionName
-                is AppUpdateState.NeedsInstallPermission -> current.update.versionName
-                is AppUpdateState.ReadyToInstall -> current.update.versionName
-                is AppUpdateState.Installing -> current.update.versionName
-                else -> null
-            }
-            if (versionToDismiss != null) {
-                appViewModel.dismissUpdatePrompt(versionToDismiss)
-            }
-        },
-        onCancelDownload = appViewModel::cancelUpdateDownload,
-        onOpenInstallPermissionSettings = {
-            appViewModel.suppressNextAutoLock()
-            runCatching {
-                context.startActivity(container.apkInstaller.createUnknownSourcesSettingsIntent())
-            }.onFailure {
-                appViewModel.clearAutoLockSuppression()
-                appViewModel.postMessage("Open Android settings to allow installing updates for Pitaka")
-            }
-        },
-        onInstallNow = {
-            appViewModel.installReadyUpdate(container.apkInstaller)
-        },
-        onCancelInstall = {
-            appViewModel.cancelInstallingUpdate(container.apkInstaller)
-        },
-        onRetryInstall = {
-            appViewModel.installReadyUpdate(container.apkInstaller)
-        },
-        onOpenBackup = {
-            appViewModel.dismissUpdateError()
-            pushDestination(RootDestination.SETTINGS)
-        },
-        onRetry = {
-            val err = updateState as? AppUpdateState.Error
-            if (err?.canRetryDownload == true) {
+    val activeSyncConflict = (syncStatus as? SyncStatus.NeedsConflictResolution)?.conflict
+    if (!isLocked && activeSyncConflict != null && !syncConflictDismissed) {
+        SyncConflictDialog(
+            conflict = activeSyncConflict,
+            isResolving = isResolvingSyncConflict,
+            onResolve = appViewModel::resolveSyncConflict,
+            onDismiss = appViewModel::dismissSyncConflictDialog,
+        )
+    }
+
+    if (!isLocked) {
+        AppUpdateDialog(
+            state = updateState,
+            onUpdateNow = {
                 appViewModel.startUpdateDownload(
                     canInstallPackages = container.apkInstaller::canRequestPackageInstalls,
                 )
-            } else {
-                appViewModel.checkForUpdatesManually()
-            }
-        },
-        onDismissError = appViewModel::dismissUpdateError,
-    )
+            },
+            onLater = {
+                val versionToDismiss = when (val current = updateState) {
+                    is AppUpdateState.Available -> current.update.versionName
+                    is AppUpdateState.NeedsInstallPermission -> current.update.versionName
+                    is AppUpdateState.ReadyToInstall -> current.update.versionName
+                    is AppUpdateState.Installing -> current.update.versionName
+                    else -> null
+                }
+                if (versionToDismiss != null) {
+                    appViewModel.dismissUpdatePrompt(versionToDismiss)
+                }
+            },
+            onCancelDownload = appViewModel::cancelUpdateDownload,
+            onOpenInstallPermissionSettings = {
+                appViewModel.suppressNextAutoLock()
+                runCatching {
+                    context.startActivity(container.apkInstaller.createUnknownSourcesSettingsIntent())
+                }.onFailure {
+                    appViewModel.clearAutoLockSuppression()
+                    appViewModel.postMessage("Open Android settings to allow installing updates for Pitaka")
+                }
+            },
+            onInstallNow = {
+                appViewModel.installReadyUpdate(container.apkInstaller)
+            },
+            onCancelInstall = {
+                appViewModel.cancelInstallingUpdate(container.apkInstaller)
+            },
+            onRetryInstall = {
+                appViewModel.installReadyUpdate(container.apkInstaller)
+            },
+            onOpenBackup = {
+                appViewModel.dismissUpdateError()
+                pushDestination(RootDestination.SETTINGS)
+            },
+            onRetry = {
+                val err = updateState as? AppUpdateState.Error
+                if (err?.canRetryDownload == true) {
+                    appViewModel.startUpdateDownload(
+                        canInstallPackages = container.apkInstaller::canRequestPackageInstalls,
+                    )
+                } else {
+                    appViewModel.checkForUpdatesManually()
+                }
+            },
+            onDismissError = appViewModel::dismissUpdateError,
+        )
+    }
     }
 }
 
@@ -912,45 +976,64 @@ private fun MainTabShell(
     homeViewModel: HomeViewModel,
     historyViewModel: HistoryViewModel,
     duesViewModel: DuesViewModel,
+    routinesViewModel: RoutinesViewModel,
     savingsViewModel: SavingsViewModel,
+    insightsViewModel: InsightsViewModel,
     homeListState: LazyListState,
-    historyListState: LazyListState,
-    duesListState: LazyListState,
-    savingsListState: LazyListState,
+    ledgerListState: LazyListState,
+    planListState: LazyListState,
+    statsListState: LazyListState,
     saveableStateHolder: SaveableStateHolder,
     requestedHistoryMonth: YearMonth?,
     requestedHistoryCategoryId: String?,
     onHistoryMonthConsumed: () -> Unit,
     requestedHistoryEpochDay: Long?,
     onHistoryDayConsumed: () -> Unit,
+    requestedHistoryWalletId: String?,
+    requestedHistoryWalletMonth: YearMonth?,
+    onHistoryWalletConsumed: () -> Unit,
     onOpenHistoryForDay: (Long) -> Unit,
     onOpenHistoryForCategory: (YearMonth, String) -> Unit,
-    onOpenTimeline: () -> Unit,
-    requestedDuesSection: BillsUtangSection?,
+    onOpenHistoryForMonth: (YearMonth) -> Unit,
+    onOpenPlan: (PlanSection, PlannedSubTab?) -> Unit,
+    requestedPlanSection: PlanSection?,
+    requestedPlannedSubTab: PlannedSubTab?,
     requestedDebtDirection: DebtDirection?,
-    onDuesNavConsumed: () -> Unit,
+    onPlanNavConsumed: () -> Unit,
+    onDebtDirectionConsumed: () -> Unit,
+    pendingRoutineDraft: RoutineDraft?,
+    onPendingRoutineDraftConsumed: () -> Unit,
+    requestedStatsSection: StatsSection?,
+    requestedStatsMonth: YearMonth?,
+    onStatsSectionConsumed: () -> Unit,
+    onStatsMonthConsumed: () -> Unit,
     container: AppContainer,
     reducedMotion: Boolean,
     onOpenQuickAdd: () -> Unit,
     onOpenQuickTransfer: () -> Unit,
     onOpenWallets: () -> Unit,
+    onOpenWalletDetail: (String) -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenInsights: (YearMonth?) -> Unit,
-    onOpenBudgets: (YearMonth?) -> Unit,
-    onOpenRoutines: () -> Unit,
+    onOpenStats: (YearMonth?, StatsSection) -> Unit,
     onSetUpRoutineSuggestion: (RoutineSuggestion) -> Unit,
     onOpenSetupBalances: () -> Unit,
+    syncNeedsAttention: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val overdueDuesCount by homeViewModel.overdueDuesCount.collectAsStateWithLifecycle()
+    var planScrollToTopSignal by remember { mutableIntStateOf(0) }
 
     fun scrollTabToTop(tab: PitakaTab) {
+        if (tab == PitakaTab.PLAN) {
+            planScrollToTopSignal++
+            return
+        }
         val listState = when (tab) {
             PitakaTab.HOME -> homeListState
-            PitakaTab.HISTORY -> historyListState
-            PitakaTab.BILLS_UTANG -> duesListState
-            PitakaTab.SAVINGS -> savingsListState
+            PitakaTab.LEDGER -> ledgerListState
+            PitakaTab.PLAN -> planListState
+            PitakaTab.STATS -> statsListState
         }
         if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
             scope.launch {
@@ -990,41 +1073,50 @@ private fun MainTabShell(
                 when (tab) {
                     PitakaTab.HOME -> {
                         val homeState = homeViewModel.uiState.collectAsStateWhenActive(isActive)
+                        val isRoutineActionBusy = homeViewModel.isRoutineActionBusy.collectAsStateWhenActive(isActive)
                         HomeScreen(
                             state = homeState,
                             contentPadding = tabContentPadding,
                             onOpenWallets = onOpenWallets,
-                            onOpenSavingsTab = { onSelectTab(PitakaTab.SAVINGS) },
-                            onOpenBillsUtangTab = { onSelectTab(PitakaTab.BILLS_UTANG) },
-                            onOpenHistoryTab = { onSelectTab(PitakaTab.HISTORY) },
+                            onOpenSavingsTab = { onOpenPlan(PlanSection.ALKANSYA, null) },
+                            onOpenBillsUtangTab = { onOpenPlan(PlanSection.PLANNED, PlannedSubTab.TIMELINE) },
+                            onOpenHistoryTab = { onSelectTab(PitakaTab.LEDGER) },
                             onOpenSetupBalances = onOpenSetupBalances,
                             onOpenQuickAddExpense = onOpenQuickAdd,
                             onOpenSettings = onOpenSettings,
-                            onOpenInsights = { onOpenInsights(homeState.currentMonth) },
-                            onOpenBudgets = { onOpenBudgets(homeState.currentMonth) },
+                            onOpenBudgets = { onOpenPlan(PlanSection.BUDGETS, null) },
                             onOpenTodayInHistory = { onOpenHistoryForDay(homeState.todayEpochDay) },
                             onOpenDayInHistory = onOpenHistoryForDay,
-                            onOpenCategoryInHistory = onOpenHistoryForCategory,
-                            onOpenTimeline = onOpenTimeline,
+                            onOpenTimeline = { onOpenPlan(PlanSection.PLANNED, PlannedSubTab.TIMELINE) },
                             onToggleNoSpendToday = homeViewModel::toggleNoSpendToday,
                             onDismissBackupReminder = homeViewModel::dismissBackupReminder,
-                            onOpenRoutines = onOpenRoutines,
+                            onOpenRoutines = { onOpenPlan(PlanSection.PLANNED, PlannedSubTab.ROUTINES) },
                             onSetUpRoutineSuggestion = onSetUpRoutineSuggestion,
                             onDismissRoutineSuggestion = homeViewModel::dismissRoutineSuggestion,
                             onConfirmRoutine = homeViewModel::confirmRoutine,
                             onConfirmAllRoutines = homeViewModel::confirmAllPendingRoutines,
                             onSkipRoutine = homeViewModel::skipRoutine,
                             onSkipOldRoutines = homeViewModel::skipOldPendingRoutines,
+                            isRoutineActionBusy = isRoutineActionBusy,
+                            onQuickConfirmRoutine = homeViewModel::submitQuickConfirmRoutine,
+                            onSubmitSkipRoutine = homeViewModel::submitSkipRoutine,
+                            onSubmitConfirmAllRoutines = homeViewModel::submitConfirmAllPendingRoutines,
+                            onSubmitSkipOldRoutines = homeViewModel::submitSkipOldPendingRoutines,
                             onDeleteTransaction = { id ->
                                 scope.launch { homeViewModel.deleteTransaction(id) }
                             },
                             todayEpochDay = homeState.todayEpochDay,
                             listState = homeListState,
+                            syncNeedsAttention = syncNeedsAttention,
+                            onUpdateHomeLayout = homeViewModel::updateHomeLayout,
+                            onToggleShowLoggingStreak = homeViewModel::setShowLoggingStreak,
+                            onOpenWalletDetail = onOpenWalletDetail,
                         )
                     }
 
-                    PitakaTab.HISTORY -> {
+                    PitakaTab.LEDGER -> {
                         val historyState = historyViewModel.uiState.collectAsStateWhenActive(isActive)
+                        val todayEpochDay = homeViewModel.todayEpochDay.collectAsStateWhenActive(isActive)
                         if (isActive && requestedHistoryMonth != null) {
                             LaunchedEffect(requestedHistoryMonth, requestedHistoryCategoryId) {
                                 if (requestedHistoryCategoryId != null) {
@@ -1041,6 +1133,13 @@ private fun MainTabShell(
                                 onHistoryDayConsumed()
                             }
                         }
+                        if (isActive && requestedHistoryWalletId != null) {
+                            LaunchedEffect(requestedHistoryWalletId, requestedHistoryWalletMonth) {
+                                val targetMonth = requestedHistoryWalletMonth ?: historyViewModel.uiState.value.selectedMonth
+                                historyViewModel.selectMonthAndWallet(targetMonth, requestedHistoryWalletId)
+                                onHistoryWalletConsumed()
+                            }
+                        }
                         HistoryScreen(
                             historyState = historyState,
                             wallets = historyState.wallets,
@@ -1055,31 +1154,44 @@ private fun MainTabShell(
                             onWalletFilterChange = historyViewModel::setWalletFilter,
                             onToggleCategoryFilter = historyViewModel::toggleCategoryFilter,
                             onToggleDayFilter = historyViewModel::toggleDayFilter,
+                            onLabelFilterChange = historyViewModel::setLabelFilter,
+                            onPeriodModeChange = historyViewModel::setPeriodMode,
                             onClearFilters = historyViewModel::clearFilters,
                             onUpdateTransaction = historyViewModel::updateTransaction,
                             onUpdateTransactionReceipt = historyViewModel::updateTransactionReceipt,
                             onDeleteTransaction = historyViewModel::deleteTransaction,
                             onUpdateTransferGroup = historyViewModel::updateTransferGroup,
                             onDeleteTransferGroup = historyViewModel::deleteTransferGroup,
-                            onOpenInsights = { onOpenInsights(historyState.selectedMonth) },
+                            onOpenInsights = { onOpenStats(historyState.selectedMonth, StatsSection.CASHFLOW) },
                             onOpenQuickAdd = onOpenQuickAdd,
-                            listState = historyListState,
+                            todayEpochDay = todayEpochDay,
+                            isActive = isActive,
+                            listState = ledgerListState,
                         )
                     }
 
-                    PitakaTab.BILLS_UTANG -> {
+                    PitakaTab.PLAN -> {
                         val duesState = duesViewModel.uiState.collectAsStateWhenActive(isActive)
+                        val routinesState = routinesViewModel.uiState.collectAsStateWhenActive(isActive)
+                        val savingsState = savingsViewModel.uiState.collectAsStateWhenActive(isActive)
+                        val insightsState = insightsViewModel.uiState.collectAsStateWhenActive(isActive)
                         val todayEpochDay = homeViewModel.todayEpochDay.collectAsStateWhenActive(isActive)
-                        BillsUtangScreen(
-                            billOccurrences = duesState.billOccurrences,
-                            debts = duesState.debts,
-                            people = duesState.people,
-                            wallets = duesState.wallets,
-                            expenseCategories = duesState.expenseCategories,
-                            incomeCategories = duesState.incomeCategories,
-                            defaultWalletId = duesState.defaultWalletId,
+                        PlanScreen(
+                            duesState = duesState,
+                            routinesState = routinesState,
+                            savingsState = savingsState,
+                            budgetOverview = insightsState.budgetOverview,
+                            budgetMonth = insightsState.budgetMonth,
+                            budgetIsLoading = insightsState.isLoading,
+                            todayEpochDay = todayEpochDay,
                             contentPadding = tabContentPadding,
-                            paymentsByDebtId = duesState.paymentsByDebtId,
+                            requestedSection = requestedPlanSection,
+                            requestedPlannedSubTab = requestedPlannedSubTab,
+                            requestedDebtDirection = requestedDebtDirection,
+                            pendingRoutineDraft = pendingRoutineDraft,
+                            onPendingRoutineDraftConsumed = onPendingRoutineDraftConsumed,
+                            onNavigationRequestConsumed = onPlanNavConsumed,
+                            onDebtDirectionConsumed = onDebtDirectionConsumed,
                             onInspectDebtIds = duesViewModel::inspectDebtIds,
                             onCreateBill = { title, amount, catId, walletId, rec, due, remind ->
                                 duesViewModel.createBill(title, amount, catId, walletId, rec, due, remind, PlannedFlowDirection.EXPENSE)
@@ -1103,24 +1215,20 @@ private fun MainTabShell(
                             onDeleteDebtPayment = duesViewModel::deleteDebtPayment,
                             onDeleteDebt = duesViewModel::deleteDebt,
                             onNotify = { msg -> scope.launch { container.feedbackBus.emit(msg) } },
-                            todayEpochDay = todayEpochDay,
-                            initialSection = BillsUtangSection.TIMELINE,
-                            requestedSection = requestedDuesSection,
-                            requestedDebtDirection = requestedDebtDirection,
-                            onNavigationRequestConsumed = onDuesNavConsumed,
-                            isLoading = duesState.isLoading,
-                            precomputed = duesState.derived,
-                            listState = duesListState,
-                        )
-                    }
-
-                    PitakaTab.SAVINGS -> {
-                        val savingsState = savingsViewModel.uiState.collectAsStateWhenActive(isActive)
-                        SavingsScreen(
-                            currentMonth = savingsState.currentMonth,
-                            savingsOverview = savingsState.savingsOverview,
-                            everydayWallets = savingsState.everydayWallets,
-                            contentPadding = tabContentPadding,
+                            onCreateRoutine = routinesViewModel::createRoutine,
+                            onUpdateRoutine = routinesViewModel::updateRoutine,
+                            onSetRoutineActive = routinesViewModel::setRoutineActive,
+                            onDeleteRoutine = routinesViewModel::deleteRoutine,
+                            onConfirmRoutine = routinesViewModel::confirmOccurrence,
+                            onConfirmAllRoutines = routinesViewModel::confirmAllPending,
+                            onSkipRoutine = routinesViewModel::skipOccurrence,
+                            onSkipOlderRoutines = routinesViewModel::skipOlderPending,
+                            onDismissRoutineSuggestion = routinesViewModel::dismissSuggestion,
+                            onSelectBudgetMonth = insightsViewModel::selectBudgetMonth,
+                            onSetCategoryBudget = { catId, limit -> insightsViewModel.setCategoryBudget(catId, limit) },
+                            onSetCategoryBudgetExtended = insightsViewModel::setCategoryBudget,
+                            onRemoveCategoryBudget = insightsViewModel::removeCategoryBudget,
+                            onOpenBudgetCategoryInLedger = onOpenHistoryForCategory,
                             onOpenWallets = onOpenWallets,
                             onCreateGoal = savingsViewModel::createSavingsGoal,
                             onUpdateGoal = savingsViewModel::updateSavingsGoal,
@@ -1139,8 +1247,46 @@ private fun MainTabShell(
                                     sourceGoalId = sourceGoalId,
                                 )
                             },
-                            isLoading = savingsState.isLoading,
-                            listState = savingsListState,
+                            listState = planListState,
+                            scrollToTopSignal = planScrollToTopSignal,
+                        )
+                    }
+
+                    PitakaTab.STATS -> {
+                        val insightsState = insightsViewModel.uiState.collectAsStateWhenActive(isActive)
+                        val duesState = duesViewModel.uiState.collectAsStateWhenActive(isActive)
+                        val homeState = homeViewModel.uiState.collectAsStateWhenActive(isActive)
+                        val derived = duesState.derived
+                        val outlook = StatsOutlookSnapshot(
+                            paydayForecast = derived?.paydayForecast ?: homeState.paydayForecast,
+                            unpaidBillsTotalCentavos = derived?.unpaidBillsTotal ?: 0L,
+                            overdueBillsCount = derived?.overdueBills?.size ?: 0,
+                            iOweTotalCentavos = derived?.iOweTotal ?: 0L,
+                            owedToMeTotalCentavos = derived?.owedToMeTotal ?: 0L,
+                            activeRoutineCount = homeState.activeRoutineCount,
+                            todayEpochDay = homeState.todayEpochDay,
+                        )
+                        StatsScreen(
+                            state = insightsState,
+                            outlook = outlook,
+                            contentPadding = tabContentPadding,
+                            onSelectRange = insightsViewModel::setRange,
+                            onSelectMonth = insightsViewModel::selectMonth,
+                            onPreviousAnchorMonth = insightsViewModel::previousAnchorMonth,
+                            onNextAnchorMonth = insightsViewModel::nextAnchorMonth,
+                            onSelectWalletFilter = insightsViewModel::setWalletFilter,
+                            onOpenMonthInLedger = onOpenHistoryForMonth,
+                            onOpenCategoryInLedger = onOpenHistoryForCategory,
+                            onOpenDayInLedger = onOpenHistoryForDay,
+                            onOpenWallets = onOpenWallets,
+                            onOpenWalletDetail = onOpenWalletDetail,
+                            onOpenPlanTimeline = { onOpenPlan(PlanSection.PLANNED, PlannedSubTab.TIMELINE) },
+                            onOpenPlanUtang = { onOpenPlan(PlanSection.UTANG, null) },
+                            requestedSection = if (isActive) requestedStatsSection else null,
+                            onSectionRequestConsumed = onStatsSectionConsumed,
+                            requestedMonth = if (isActive) requestedStatsMonth else null,
+                            onMonthRequestConsumed = onStatsMonthConsumed,
+                            listState = statsListState,
                         )
                     }
                 }
@@ -1217,11 +1363,14 @@ private fun KeepAliveTabHost(
  */
 @Suppress("StateFlowValueCalledInComposition")
 @Composable
-private fun <T> StateFlow<T>.collectAsStateWhenActive(isActive: Boolean): T {
+internal fun <T> StateFlow<T>.collectAsStateWhenActive(isActive: Boolean): T {
+    val lifecycleOwner = LocalLifecycleOwner.current
     var latest by remember(this) { mutableStateOf(value) }
-    LaunchedEffect(this, isActive) {
+    LaunchedEffect(this, isActive, lifecycleOwner) {
         if (isActive) {
-            collect { latest = it }
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                collect { latest = it }
+            }
         }
     }
     return if (isActive) {
@@ -1251,8 +1400,8 @@ internal fun PitakaBottomBar(
 ) {
     val extended = PitakaThemeDefaults.colors
     val haptics = LocalHapticFeedback.current
-    val leftTabs = remember { listOf(PitakaTab.HOME, PitakaTab.HISTORY) }
-    val rightTabs = remember { listOf(PitakaTab.BILLS_UTANG, PitakaTab.SAVINGS) }
+    val leftTabs = remember { listOf(PitakaTab.HOME, PitakaTab.LEDGER) }
+    val rightTabs = remember { listOf(PitakaTab.PLAN, PitakaTab.STATS) }
     val dockInsets = WindowInsets.navigationBars.union(
         WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal),
     )
@@ -1317,7 +1466,7 @@ internal fun PitakaBottomBar(
                         tab = tab,
                         isSelected = isSelected,
                         reducedMotion = reducedMotion,
-                        overdueCount = if (tab == PitakaTab.BILLS_UTANG) overdueCount.coerceAtLeast(0) else 0,
+                        overdueCount = if (tab == PitakaTab.PLAN) overdueCount.coerceAtLeast(0) else 0,
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             if (isSelected) {
@@ -1583,6 +1732,30 @@ private fun PitakaNavBarItem(
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+@Composable
+internal fun AutoLaunchReadyUpdateEffect(
+    updateState: AppUpdateState,
+    onAutoLaunchInstall: (apkFilePath: String) -> Unit,
+) {
+    var lastAutoLaunchedApkPath by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(updateState) {
+        when (val current = updateState) {
+            is AppUpdateState.ReadyToInstall -> {
+                if (lastAutoLaunchedApkPath != current.apkFilePath) {
+                    lastAutoLaunchedApkPath = current.apkFilePath
+                    onAutoLaunchInstall(current.apkFilePath)
+                }
+            }
+            is AppUpdateState.Downloading,
+            AppUpdateState.Idle -> {
+                lastAutoLaunchedApkPath = null
+            }
+            else -> Unit
+        }
     }
 }
 

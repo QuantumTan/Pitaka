@@ -75,18 +75,10 @@ object StarterDataSeeder {
         database: PitakaDatabase,
         preferences: PitakaPreferences? = null,
     ) {
-        if (preferences != null) {
-            if (preferences.isStarterDataSeeded()) {
-                database.withTransaction {
-                    database.categoryDao().insertIgnore(starterCategories.filter { it.isSystem })
-                }
-                return
-            }
+        if (preferences != null && preferences.isStarterDataSeeded()) {
             database.withTransaction {
-                database.walletDao().insertIgnore(starterWallets)
-                database.categoryDao().insertIgnore(starterCategories)
+                database.categoryDao().insertIgnore(starterCategories.filter { it.isSystem })
             }
-            preferences.markStarterDataSeeded()
             return
         }
 
@@ -100,5 +92,6 @@ object StarterDataSeeder {
                 database.categoryDao().insertIgnore(starterCategories.filter { it.isSystem })
             }
         }
+        preferences?.markStarterDataSeeded()
     }
 }

@@ -22,13 +22,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EventRepeat
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -125,6 +128,11 @@ fun RoutinesScreen(
     onSkipOccurrence: suspend (occurrenceId: String) -> Result<*>,
     onSkipOlderPending: suspend () -> Result<*>,
     onDismissSuggestion: (String) -> Unit,
+    embedded: Boolean = false,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    listState: LazyListState = rememberLazyListState(),
+    openEditorSignal: Int = 0,
+    onOpenEditorSignalConsumed: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val extended = PitakaThemeDefaults.colors
@@ -139,6 +147,9 @@ fun RoutinesScreen(
     var confirmingOccurrenceId by rememberSaveable { mutableStateOf<String?>(null) }
     var actionBusy by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
+    var confirmSkipItem by remember { mutableStateOf<PendingRoutineItem?>(null) }
+    var showConfirmSkipMissed by remember { mutableStateOf(false) }
+    var showConfirmAllDialog by remember { mutableStateOf(false) }
 
     val editingRule = remember(state.routines, editingRuleId) {
         editingRuleId?.let { id -> state.routines.firstOrNull { it.rule.id == id } }
@@ -153,6 +164,15 @@ fun RoutinesScreen(
             activeDraft = initialDraft
             showEditorSheet = true
             onInitialDraftConsumed()
+        }
+    }
+
+    LaunchedEffect(openEditorSignal) {
+        if (openEditorSignal > 0) {
+            editingRuleId = null
+            activeDraft = null
+            showEditorSheet = true
+            onOpenEditorSignalConsumed()
         }
     }
 
@@ -172,23 +192,64 @@ fun RoutinesScreen(
         }
     }
 
-    val screenPadding = pitakaScreenContentPadding(
-        includeSystemBars = true,
-        topExtra = 8.dp,
-        bottomExtra = 28.dp,
-    )
+    val screenPadding = if (embedded) {
+        pitakaScreenContentPadding(
+            basePadding = contentPadding,
+            topExtra = 4.dp,
+            bottomExtra = 16.dp,
+        )
+    } else {
+        pitakaScreenContentPadding(
+            includeSystemBars = true,
+            topExtra = 8.dp,
+            bottomExtra = 28.dp,
+        )
+    }
 
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
         contentPadding = screenPadding,
     ) {
         item(key = "routines_title", contentType = "header") {
-            ScreenTitle(
-                title = "Routines",
-                onBack = onBack,
-                actions = {
+            if (!embedded) {
+                ScreenTitle(
+                    title = "Routines",
+                    onBack = onBack,
+                    actions = {
+                        FilledTonalButton(
+                            onClick = {
+                                editingRuleId = null
+                                activeDraft = null
+                                showEditorSheet = true
+                            },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Add", style = MaterialTheme.typography.labelLarge)
+                        }
+                    },
+                )
+            } else if (largeFont) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp, bottom = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Daily & weekly check-ins",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     FilledTonalButton(
                         onClick = {
                             editingRuleId = null
@@ -204,10 +265,42 @@ fun RoutinesScreen(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Add", style = MaterialTheme.typography.labelLarge)
+                        Text("Add routine", style = MaterialTheme.typography.labelLarge)
                     }
-                },
-            )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp, bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Daily & weekly check-ins",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            editingRuleId = null
+                            activeDraft = null
+                            showEditorSheet = true
+                        },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Add routine", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
             if (state.routines.isEmpty() && !state.isLoading) {
                 Text(
                     text = "Schedule daily fare, meals, or baon. Pitaka queues a check-in so balances update only once you confirm.",
@@ -270,8 +363,7 @@ fun RoutinesScreen(
                     title = "Due routines (${state.pendingOccurrences.size})",
                     actionLabel = if (state.pendingOccurrences.size >= 2) "Confirm all" else null,
                     onActionClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        runRoutineAction("Could not confirm routines") { onConfirmAllPending() }
+                        if (!actionBusy) showConfirmAllDialog = true
                     },
                 )
             }
@@ -298,7 +390,7 @@ fun RoutinesScreen(
                             TextButton(
                                 enabled = !actionBusy,
                                 onClick = {
-                                    runRoutineAction("Could not skip missed check-ins") { onSkipOlderPending() }
+                                    if (!actionBusy) showConfirmSkipMissed = true
                                 },
                                 modifier = Modifier.heightIn(min = 48.dp),
                             ) {
@@ -322,7 +414,7 @@ fun RoutinesScreen(
                             TextButton(
                                 enabled = !actionBusy,
                                 onClick = {
-                                    runRoutineAction("Could not skip missed check-ins") { onSkipOlderPending() }
+                                    if (!actionBusy) showConfirmSkipMissed = true
                                 },
                                 modifier = Modifier.heightIn(min = 48.dp),
                             ) {
@@ -361,9 +453,7 @@ fun RoutinesScreen(
                             }
                         },
                         onSkip = {
-                            runRoutineAction("Could not skip routine") {
-                                onSkipOccurrence(item.occurrence.id)
-                            }
+                            if (!actionBusy) confirmSkipItem = item
                         },
                     )
                     if (index < state.pendingOccurrences.lastIndex) {
@@ -522,6 +612,123 @@ fun RoutinesScreen(
             onSkip = onSkipOccurrence,
         )
     }
+
+    confirmSkipItem?.let { item ->
+        AlertDialog(
+            onDismissRequest = { confirmSkipItem = null },
+            shape = MaterialTheme.shapes.large,
+            title = { Text("Skip ${item.rule.title}?", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    text = "Skips this routine check-in without logging a transaction.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { confirmSkipItem = null },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Cancel")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !actionBusy,
+                    onClick = {
+                        confirmSkipItem = null
+                        runRoutineAction("Could not skip routine") {
+                            onSkipOccurrence(item.occurrence.id)
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Skip", color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
+    }
+
+    if (showConfirmSkipMissed && state.missedPendingCount > 0) {
+        val missedCount = state.missedPendingCount
+        AlertDialog(
+            onDismissRequest = { showConfirmSkipMissed = false },
+            shape = MaterialTheme.shapes.large,
+            title = {
+                Text(
+                    text = if (missedCount == 1) "Skip 1 missed routine?" else "Skip $missedCount missed routines?",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            },
+            text = {
+                Text(
+                    text = "Skips all missed check-ins from earlier days without logging transactions.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showConfirmSkipMissed = false },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Cancel")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !actionBusy,
+                    onClick = {
+                        showConfirmSkipMissed = false
+                        runRoutineAction("Could not skip missed check-ins") { onSkipOlderPending() }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Skip", color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
+    }
+
+    if (showConfirmAllDialog && state.pendingOccurrences.size >= 2) {
+        val pendingCount = state.pendingOccurrences.size
+        AlertDialog(
+            onDismissRequest = { showConfirmAllDialog = false },
+            shape = MaterialTheme.shapes.large,
+            title = {
+                Text(
+                    text = "Confirm all $pendingCount routines?",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            },
+            text = {
+                Text(
+                    text = "Logs all $pendingCount due routines using their default amounts and wallets.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showConfirmAllDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Cancel")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !actionBusy,
+                    onClick = {
+                        showConfirmAllDialog = false
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        runRoutineAction("Could not confirm routines") { onConfirmAllPending() }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Confirm")
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -661,17 +868,20 @@ internal fun PendingRoutineQueueRow(
         Column(
             modifier = modifier
                 .fillMaxWidth()
-                .clip(MaterialTheme.shapes.small)
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = "Adjust ${item.rule.title}",
-                    onClick = onTapEdit,
-                )
                 .padding(vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "Adjust ${item.rule.title}",
+                        onClick = onTapEdit,
+                    )
+                    .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -738,50 +948,59 @@ internal fun PendingRoutineQueueRow(
             modifier = modifier
                 .fillMaxWidth()
                 .heightIn(min = 64.dp)
-                .clip(MaterialTheme.shapes.small)
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = "Adjust ${item.rule.title}",
-                    onClick = onTapEdit,
-                )
-                .padding(vertical = 8.dp),
+                .padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            CategoryIcon(
-                categoryName = item.categoryName,
-                transactionType = if (isIncome) TransactionType.INCOME else TransactionType.EXPENSE,
-                iconHint = item.categoryIconKey,
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "Adjust ${item.rule.title}",
+                        onClick = onTapEdit,
+                    )
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = item.rule.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                CategoryIcon(
+                    categoryName = item.categoryName,
+                    transactionType = if (isIncome) TransactionType.INCOME else TransactionType.EXPENSE,
+                    iconHint = item.categoryIconKey,
                 )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = amountText,
-                        style = PitakaAmountStyles.compact,
-                        color = amountColor,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = metaText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isMissed) extended.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = item.rule.title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
                     )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = amountText,
+                            style = PitakaAmountStyles.compact,
+                            color = amountColor,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = metaText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isMissed) extended.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
                 }
             }
             IconButton(
@@ -993,17 +1212,20 @@ private fun ConfiguredRoutineRow(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(MaterialTheme.shapes.small)
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = "Edit ${item.rule.title}",
-                    onClick = onClick,
-                )
                 .padding(vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "Edit ${item.rule.title}",
+                        onClick = onClick,
+                    )
+                    .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -1063,44 +1285,53 @@ private fun ConfiguredRoutineRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 68.dp)
-                .clip(MaterialTheme.shapes.small)
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = "Edit ${item.rule.title}",
-                    onClick = onClick,
-                )
-                .padding(vertical = 10.dp),
+                .padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            CategoryIcon(
-                categoryName = item.categoryName,
-                transactionType = if (isIncome) TransactionType.INCOME else TransactionType.EXPENSE,
-                iconHint = item.categoryIconKey,
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "Edit ${item.rule.title}",
+                        onClick = onClick,
+                    )
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text = item.rule.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = titleColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                CategoryIcon(
+                    categoryName = item.categoryName,
+                    transactionType = if (isIncome) TransactionType.INCOME else TransactionType.EXPENSE,
+                    iconHint = item.categoryIconKey,
                 )
-                RoutineDaysMiniStrip(
-                    daysMask = item.rule.daysOfWeekMask,
-                    isActive = item.rule.isActive,
-                    extended = extended,
-                )
-                Text(
-                    text = scheduleSubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = item.rule.title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = titleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    RoutineDaysMiniStrip(
+                        daysMask = item.rule.daysOfWeekMask,
+                        isActive = item.rule.isActive,
+                        extended = extended,
+                    )
+                    Text(
+                        text = scheduleSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Column(
                 horizontalAlignment = Alignment.End,
@@ -1125,6 +1356,7 @@ private fun ConfiguredRoutineRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RoutineDaysMiniStrip(
     daysMask: Int,
@@ -1132,23 +1364,18 @@ private fun RoutineDaysMiniStrip(
     extended: PitakaExtendedColors,
     modifier: Modifier = Modifier,
 ) {
+    val largeFont = LocalDensity.current.fontScale >= 1.35f
     val summary = remember(daysMask) { RoutineScheduleCalculator.formatDaysSummary(daysMask) }
     val activeBg = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
     val activeFg = if (isActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.surface
     val inactiveBorder = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
 
-    Row(
-        modifier = modifier.clearAndSetSemantics {
-            contentDescription = summary
-        },
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val dayBadges: @Composable () -> Unit = {
         RoutineScheduleCalculator.ORDERED_DAYS.forEach { day ->
             val selected = RoutineScheduleCalculator.matchesDay(daysMask, day)
             Box(
                 modifier = Modifier
-                    .size(18.dp)
+                    .sizeIn(minWidth = 18.dp, minHeight = 18.dp)
                     .clip(CircleShape)
                     .background(if (selected) activeBg else extended.control)
                     .then(
@@ -1157,6 +1384,10 @@ private fun RoutineDaysMiniStrip(
                         } else {
                             Modifier.border(0.75.dp, inactiveBorder, CircleShape)
                         },
+                    )
+                    .padding(
+                        horizontal = if (largeFont) 6.dp else 2.dp,
+                        vertical = if (largeFont) 2.dp else 0.dp,
                     ),
                 contentAlignment = Alignment.Center,
             ) {
@@ -1164,13 +1395,35 @@ private fun RoutineDaysMiniStrip(
                     text = RoutineScheduleCalculator.singleLetterDay(day),
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 10.sp,
-                        lineHeight = 10.sp,
+                        lineHeight = 12.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     ),
                     color = if (selected) activeFg else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                 )
             }
+        }
+    }
+
+    if (largeFont) {
+        FlowRow(
+            modifier = modifier.clearAndSetSemantics {
+                contentDescription = summary
+            },
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            dayBadges()
+        }
+    } else {
+        Row(
+            modifier = modifier.clearAndSetSemantics {
+                contentDescription = summary
+            },
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            dayBadges()
         }
     }
 }

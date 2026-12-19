@@ -7,6 +7,7 @@ import com.pitaka.app.data.repository.DebtRepository
 import com.pitaka.app.data.repository.SettingsRepository
 import com.pitaka.app.data.repository.WalletRepository
 import com.pitaka.app.domain.calculator.Money
+import com.pitaka.app.domain.calculator.suspendRunCatching
 import com.pitaka.app.domain.model.BillRecurrence
 import com.pitaka.app.domain.model.CategoryDirection
 import com.pitaka.app.domain.model.DebtDirection
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -45,13 +47,7 @@ class DuesViewModel(
         if (debtIds.isEmpty()) {
             flowOf(emptyMap())
         } else {
-            combine(
-                debtIds.map { id ->
-                    debtRepository.observePaymentsForDebt(id)
-                },
-            ) { lists ->
-                debtIds.zip(lists).toMap()
-            }
+            debtRepository.observePaymentsForDebts(debtIds)
         }
     }
 
@@ -125,7 +121,7 @@ class DuesViewModel(
         dueEpochDay: Long,
         remindDaysBefore: Int,
         direction: PlannedFlowDirection = PlannedFlowDirection.EXPENSE,
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> = suspendRunCatching {
         billRepository.createBill(
             title = title,
             amountCentavos = amountCentavos,
@@ -140,6 +136,22 @@ class DuesViewModel(
         feedbackBus.emit("Added $kindLabel ${title.trim()}")
     }
 
+    private suspend fun isPlannedIncomeRule(ruleId: String): Boolean {
+        val fromState = uiState.value.billOccurrences.firstOrNull { it.rule.id == ruleId }
+        if (fromState != null) return fromState.rule.direction == PlannedFlowDirection.INCOME
+        return billRepository.observeBillOccurrences().first()
+            .firstOrNull { it.rule.id == ruleId }
+            ?.rule?.direction == PlannedFlowDirection.INCOME
+    }
+
+    private suspend fun isPlannedIncomeOccurrence(occurrenceId: String): Boolean {
+        val fromState = uiState.value.billOccurrences.firstOrNull { it.occurrence.id == occurrenceId }
+        if (fromState != null) return fromState.rule.direction == PlannedFlowDirection.INCOME
+        return billRepository.observeBillOccurrences().first()
+            .firstOrNull { it.occurrence.id == occurrenceId }
+            ?.rule?.direction == PlannedFlowDirection.INCOME
+    }
+
     suspend fun updateBillRule(
         ruleId: String,
         title: String,
@@ -149,7 +161,8 @@ class DuesViewModel(
         recurrence: BillRecurrence,
         remindDaysBefore: Int,
         anchorDueEpochDay: Long?,
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> = suspendRunCatching {
+        val isIncome = isPlannedIncomeRule(ruleId)
         billRepository.updateBillRule(
             ruleId = ruleId,
             title = title,
@@ -160,7 +173,7 @@ class DuesViewModel(
             remindDaysBefore = remindDaysBefore,
             anchorDueEpochDay = anchorDueEpochDay,
         )
-        feedbackBus.emit("Bill updated")
+        feedbackBus.emit(if (isIncome) "Planned income updated" else "Bill updated")
     }
 
     suspend fun payBillOccurrence(
@@ -168,7 +181,7 @@ class DuesViewModel(
         actualAmountCentavos: Long,
         walletId: String,
         paidAtMillis: Long = System.currentTimeMillis(),
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> = suspendRunCatching {
         val state = uiState.value
         val item = state.billOccurrences.firstOrNull { it.occurrence.id == occurrenceId }
         val isIncome = item?.rule?.direction == PlannedFlowDirection.INCOME
@@ -200,16 +213,16 @@ class DuesViewModel(
         )
     }
 
-    suspend fun skipBillOccurrence(occurrenceId: String): Result<Unit> = runCatching {
+    suspend fun skipBillOccurrence(occurrenceId: String): Result<Unit> = suspendRunCatching {
+        val isIncome = isPlannedIncomeOccurrence(occurrenceId)
         billRepository.skipBillOccurrence(occurrenceId)
-        feedbackBus.emit("Bill skipped")
-    }.onFailure { err ->
-        feedbackBus.emit(err.message ?: "Could not skip bill")
+        feedbackBus.emit(if (isIncome) "Planned income skipped" else "Bill skipped")
     }
 
-    suspend fun deleteBillRule(ruleId: String): Result<Unit> = runCatching {
+    suspend fun deleteBillRule(ruleId: String): Result<Unit> = suspendRunCatching {
+        val isIncome = isPlannedIncomeRule(ruleId)
         billRepository.deleteBillRule(ruleId)
-        feedbackBus.emit("Bill deleted")
+        feedbackBus.emit(if (isIncome) "Planned income deleted" else "Bill deleted")
     }
 
     suspend fun recordDebt(
@@ -221,7 +234,7 @@ class DuesViewModel(
         updateWalletBalance: Boolean,
         walletId: String?,
         occurredAtMillis: Long = System.currentTimeMillis(),
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> = suspendRunCatching {
         debtRepository.recordDebt(
             personName = personName,
             direction = direction,
@@ -241,7 +254,7 @@ class DuesViewModel(
         walletId: String,
         note: String,
         paidAtMillis: Long = System.currentTimeMillis(),
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> = suspendRunCatching {
         val state = uiState.value
         val debt = state.debts.firstOrNull { it.debt.id == debtId }
         val personName = debt?.personName ?: "Utang"
@@ -270,17 +283,17 @@ class DuesViewModel(
         )
     }
 
-    suspend fun updateDebtDueDate(debtId: String, dueEpochDay: Long?): Result<Unit> = runCatching {
+    suspend fun updateDebtDueDate(debtId: String, dueEpochDay: Long?): Result<Unit> = suspendRunCatching {
         debtRepository.updateDebtDueDate(debtId, dueEpochDay)
         feedbackBus.emit(if (dueEpochDay == null) "Due date cleared" else "Due date updated")
     }
 
-    suspend fun deleteDebtPayment(paymentId: String): Result<Unit> = runCatching {
+    suspend fun deleteDebtPayment(paymentId: String): Result<Unit> = suspendRunCatching {
         debtRepository.deleteDebtPayment(paymentId)
         feedbackBus.emit("Payment deleted")
     }
 
-    suspend fun deleteDebt(debtId: String): Result<Unit> = runCatching {
+    suspend fun deleteDebt(debtId: String): Result<Unit> = suspendRunCatching {
         debtRepository.deleteDebt(debtId)
         feedbackBus.emit("Utang deleted")
     }

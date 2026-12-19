@@ -257,6 +257,17 @@ class RoutineRepository(
         now: ZonedDateTime = ZonedDateTime.now(),
     ) {
         database.withTransaction {
+            val existing = routineDao.getRuleById(ruleId) ?: return@withTransaction
+            if (isActive && !existing.isActive) {
+                val todayEpochDay = now.toLocalDate().toEpochDay()
+                val resumedStartEpochDay = maxOf(existing.startEpochDay, todayEpochDay)
+                if (resumedStartEpochDay != existing.startEpochDay) {
+                    database.openHelper.writableDatabase.execSQL(
+                        "UPDATE routine_rules SET startEpochDay = ? WHERE id = ?",
+                        arrayOf<Any>(resumedStartEpochDay, ruleId),
+                    )
+                }
+            }
             routineDao.setRuleActive(ruleId, isActive)
         }
         if (isActive) {

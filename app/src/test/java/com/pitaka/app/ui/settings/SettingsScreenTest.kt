@@ -3,11 +3,21 @@ package com.pitaka.app.ui.settings
 import android.Manifest
 import android.app.Application
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -18,12 +28,17 @@ import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
 import com.pitaka.app.domain.model.AuthSessionState
 import com.pitaka.app.domain.model.AuthUser
+import com.pitaka.app.domain.model.Category
+import com.pitaka.app.domain.model.CategoryDirection
 import com.pitaka.app.domain.model.ReminderKind
 import com.pitaka.app.domain.model.ReminderPreferences
+import com.pitaka.app.domain.model.SyncStatus
 import com.pitaka.app.domain.model.ThemeMode
 import com.pitaka.app.domain.model.ThemePalette
 import com.pitaka.app.ui.theme.PitakaTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -389,5 +404,311 @@ class SettingsScreenTest {
         composeRule.onNodeWithText("Cancel").assertIsDisplayed()
         composeRule.onNodeWithTag("confirm_sign_out_button").performClick()
         assertTrue(signedOut)
+    }
+
+    @Test
+    fun settingsScreen_rendersHoistedPendingRestoreDialog_disablesWhileBusy_andShowsBackupError() {
+        var pendingJson by mutableStateOf<String?>("""{"schemaVersion":1}""")
+        var backupBusy by mutableStateOf(false)
+        var backupError by mutableStateOf<String?>(null)
+        var confirmClicks = 0
+        var dismissClicks = 0
+
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                SettingsScreen(
+                    themeMode = ThemeMode.LIGHT,
+                    appLockEnabled = false,
+                    canUseAppLock = true,
+                    hideInRecents = false,
+                    lastBackupMillis = null,
+                    isBackupBusy = backupBusy,
+                    backupStatusError = backupError,
+                    pendingRestoreJson = pendingJson,
+                    onConfirmPendingRestore = { confirmClicks++ },
+                    onDismissPendingRestore = { dismissClicks++ },
+                    onBack = {},
+                    onSelectThemeMode = {},
+                    onToggleAppLock = {},
+                    onToggleHideInRecents = {},
+                )
+            }
+        }
+
+        // Dialog is rendered from hoisted ViewModel state (survives rotation)
+        composeRule.onNodeWithText("Restore backup?").assertIsDisplayed()
+        composeRule.onNodeWithText("Restore").assertIsEnabled().performClick()
+        assertEquals(1, confirmClicks)
+        assertEquals(0, dismissClicks)
+
+        // While busy, dialog stays open with buttons disabled and "Restoring…" label
+        backupBusy = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Restore backup?").assertIsDisplayed()
+        composeRule.onNodeWithText("Restoring…").assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithText("Cancel").assertIsNotEnabled()
+
+        // After dialog closes and an oversized file error is reported, error text appears in Data & backup
+        pendingJson = null
+        backupBusy = false
+        backupError = "Backup file is too large (max 25 MB)"
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Restore backup?").assertDoesNotExist()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("Backup file is too large (max 25 MB)"))
+        composeRule.onNodeWithText("Backup file is too large (max 25 MB)").assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsScreen_signOutConfirmDialog_isScrollableAt200PercentFontScaleWithOfflineNote() {
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(density = 2f, fontScale = 2.0f)) {
+                PitakaTheme(darkTheme = true) {
+                    SettingsScreen(
+                        themeMode = ThemeMode.DARK,
+                        appLockEnabled = false,
+                        canUseAppLock = true,
+                        hideInRecents = false,
+                        lastBackupMillis = null,
+                        authSessionState = AuthSessionState.SignedIn(
+                            AuthUser(uid = "u1", email = "maria@pitaka.ph", displayName = "Maria"),
+                        ),
+                        syncStatus = SyncStatus.Pending(isOnline = false, lastSyncedAtMillis = null),
+                        onSignOut = {},
+                        onBack = {},
+                        onSelectThemeMode = {},
+                        onToggleAppLock = {},
+                        onToggleHideInRecents = {},
+                    )
+                }
+            }
+        }
+
+        val list = composeRule.onNode(hasScrollAction())
+        list.performScrollToNode(hasText("Sign out"))
+        composeRule.onNodeWithText("Sign out").performClick()
+
+        composeRule.onNodeWithText("Sign out?").assertIsDisplayed()
+        composeRule.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_sign_out_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsScreen_invokesOnRefreshTodayOnResume() {
+        var refreshCount = 0
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                SettingsScreen(
+                    themeMode = ThemeMode.LIGHT,
+                    appLockEnabled = false,
+                    canUseAppLock = true,
+                    hideInRecents = false,
+                    lastBackupMillis = null,
+                    onRefreshToday = { refreshCount++ },
+                    onBack = {},
+                    onSelectThemeMode = {},
+                    onToggleAppLock = {},
+                    onToggleHideInRecents = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertTrue("Expected onRefreshToday to run on resume", refreshCount >= 1)
+    }
+
+    @Test
+    fun pendingNotificationAction_roundTripsAllSaveableKeys() {
+        val actions = ReminderKind.entries.map { PendingNotificationAction.EnableReminder(it) } + listOf(
+            PendingNotificationAction.SendTest,
+            PendingNotificationAction.CheckDue,
+            PendingNotificationAction.RequestOnly,
+        )
+        actions.forEach { action ->
+            val encoded = action.toSaveableKey()
+            assertEquals(action, PendingNotificationAction.fromSaveableKey(encoded))
+        }
+        assertNull(PendingNotificationAction.fromSaveableKey(null))
+        assertNull(PendingNotificationAction.fromSaveableKey("UNKNOWN"))
+        assertNull(PendingNotificationAction.fromSaveableKey("ENABLE_REMINDER:INVALID"))
+    }
+
+    @Test
+    fun settingsScreen_disablesAuthRowWhenSignedOutAndAuthUnavailable() {
+        var openAuthClicks = 0
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                SettingsScreen(
+                    themeMode = ThemeMode.LIGHT,
+                    appLockEnabled = false,
+                    canUseAppLock = true,
+                    hideInRecents = false,
+                    lastBackupMillis = null,
+                    authSessionState = AuthSessionState.SignedOut,
+                    isAuthAvailable = false,
+                    onOpenAuth = { openAuthClicks++ },
+                    onBack = {},
+                    onSelectThemeMode = {},
+                    onToggleAppLock = {},
+                    onToggleHideInRecents = {},
+                )
+            }
+        }
+
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("Cloud sync unavailable"))
+        composeRule.onNodeWithText("Cloud sync unavailable").assertIsDisplayed().assertHasNoClickAction()
+        composeRule.onNodeWithText("Offline mode active on this build").assertIsDisplayed()
+        composeRule.onNodeWithText("Cloud sync unavailable").performClick()
+        assertEquals(0, openAuthClicks)
+    }
+
+    @Test
+    fun settingsScreen_categoriesSubPageUsesLazyItemsIndexedAndSupportsScrolling() {
+        val manyExpenseCats = (1..30).map { idx ->
+            Category(
+                id = "cat_exp_$idx",
+                name = "Custom Category $idx",
+                direction = CategoryDirection.EXPENSE,
+                iconKey = "other",
+                isSystem = false,
+                sortOrder = idx,
+            )
+        }
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                SettingsScreen(
+                    themeMode = ThemeMode.LIGHT,
+                    appLockEnabled = false,
+                    canUseAppLock = true,
+                    hideInRecents = false,
+                    lastBackupMillis = null,
+                    expenseCategories = manyExpenseCats,
+                    onCreateCategory = { _, _, _ -> Result.success(Unit) },
+                    onUpdateCategory = { _, _, _ -> Result.success(Unit) },
+                    onDeleteCategory = { _, _ -> Result.success(Unit) },
+                    onBack = {},
+                    onSelectThemeMode = {},
+                    onToggleAppLock = {},
+                    onToggleHideInRecents = {},
+                )
+            }
+        }
+
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("Categories"))
+        composeRule.onNodeWithText("Categories").performClick()
+
+        composeRule.onNodeWithText("Custom Category 1").assertIsDisplayed()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("Custom Category 30"))
+        composeRule.onNodeWithText("Custom Category 30").assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsScreen_reminderRowKeepsSwitchAsSiblingNotNestedInsideClickable() {
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                SettingsScreen(
+                    themeMode = ThemeMode.LIGHT,
+                    appLockEnabled = false,
+                    canUseAppLock = true,
+                    hideInRecents = false,
+                    lastBackupMillis = null,
+                    reminders = ReminderPreferences(billRemindersEnabled = true),
+                    onBack = {},
+                    onSelectThemeMode = {},
+                    onToggleAppLock = {},
+                    onToggleHideInRecents = {},
+                )
+            }
+        }
+
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("Notifications & reminders"))
+        composeRule.onNodeWithText("Notifications & reminders").performClick()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("Bill reminders"))
+
+        val switchNode = composeRule.onNodeWithContentDescription("Enable Bill reminders").fetchSemanticsNode()
+        var ancestor = switchNode.parent
+        while (ancestor != null) {
+            assertFalse(
+                "Switch must not be nested inside a clickable ancestor row",
+                SemanticsActions.OnClick in ancestor.config,
+            )
+            ancestor = ancestor.parent
+        }
+    }
+
+    @Test
+    fun settingsScreen_signedInCopyReflectsCloudSyncAndSyncingSpinnerHasClearedSemantics() {
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                SettingsScreen(
+                    themeMode = ThemeMode.LIGHT,
+                    appLockEnabled = false,
+                    canUseAppLock = true,
+                    hideInRecents = false,
+                    lastBackupMillis = null,
+                    authSessionState = AuthSessionState.SignedIn(
+                        AuthUser(uid = "u_1", email = "juan@example.com", displayName = "Juan"),
+                    ),
+                    syncStatus = SyncStatus.Syncing,
+                    onSyncNow = {},
+                    onBack = {},
+                    onSelectThemeMode = {},
+                    onToggleAppLock = {},
+                    onToggleHideInRecents = {},
+                )
+            }
+        }
+
+        val list = composeRule.onNode(hasScrollAction())
+        // Syncing state: "Sync now" row disabled while syncing, email row shows status,
+        // and decorative CircularProgressIndicator clears its semantics (no redundant progressbar announcements)
+        list.performScrollToNode(hasText("Sync now"))
+        composeRule.onNodeWithText("juan@example.com").assertIsDisplayed()
+        composeRule.onNodeWithText("Sync now").assertIsDisplayed().assertIsNotEnabled()
+        val progressNodes = composeRule.onAllNodes(
+            SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo),
+            useUnmergedTree = true,
+        ).fetchSemanticsNodes()
+        assertTrue(
+            "Expected decorative sync spinner to clear semantics, found ${progressNodes.size} progress nodes",
+            progressNodes.isEmpty(),
+        )
+
+        // Signed-in footer shows synced copy instead of local-only copy
+        list.performScrollToNode(hasText("Stored on this phone & synced to your account"))
+        composeRule.onNodeWithText("Stored on this phone & synced to your account").assertIsDisplayed()
+        composeRule.onNodeWithText("Stored locally on this phone").assertDoesNotExist()
+
+        // Signed-in Edit Profile sheet also shows synced copy
+        list.performScrollToNode(hasText("Edit"))
+        composeRule.onNodeWithText("Edit").performClick()
+        composeRule.onNodeWithText("Edit profile").assertIsDisplayed()
+        composeRule.onNode(
+            hasText("Stored on this phone & synced to your account") and hasAnyAncestor(isDialog()),
+        ).assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsScreen_signedOutEditProfileSheetShowsLocalOnlyCopy() {
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                SettingsScreen(
+                    themeMode = ThemeMode.LIGHT,
+                    appLockEnabled = false,
+                    canUseAppLock = true,
+                    hideInRecents = false,
+                    lastBackupMillis = null,
+                    authSessionState = AuthSessionState.SignedOut,
+                    onBack = {},
+                    onSelectThemeMode = {},
+                    onToggleAppLock = {},
+                    onToggleHideInRecents = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Edit").performClick()
+        composeRule.onNodeWithText("Edit profile").assertIsDisplayed()
+        composeRule.onNode(
+            hasText("Stored locally on this phone") and hasAnyAncestor(isDialog()),
+        ).assertIsDisplayed()
     }
 }

@@ -1,22 +1,44 @@
 package com.pitaka.app.ui.quickadd
 
 import android.app.Application
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.core.app.ActivityOptionsCompat
+import androidx.test.core.app.ApplicationProvider
+import com.pitaka.app.data.media.ReceiptStorageManager
 import com.pitaka.app.domain.model.StarterIds
 import com.pitaka.app.domain.model.Category
 import com.pitaka.app.domain.model.Wallet
@@ -26,13 +48,19 @@ import com.pitaka.app.domain.model.WalletWithBalance
 import com.pitaka.app.ui.components.dateToOccurredAtMillis
 import com.pitaka.app.ui.components.formatTransactionDateChipLabel
 import com.pitaka.app.ui.theme.PitakaTheme
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
+import java.io.FileOutputStream
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -389,5 +417,473 @@ class QuickAddFastEntryTest {
         composeRule.onNodeWithText("Save").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(12_000L, savedAmount)
+    }
+
+    private fun createTempReceiptImageUri(context: Context): Pair<File, Uri> {
+        val file = File(context.cacheDir, "test_receipt_${System.nanoTime()}.png")
+        val bmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        FileOutputStream(file).use { out ->
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+        bmp.recycle()
+        return file to Uri.fromFile(file)
+    }
+
+    private fun fakePhotoPickerOwner(resultUri: Uri): ActivityResultRegistryOwner =
+        object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(
+                    requestCode: Int,
+                    contract: ActivityResultContract<I, O>,
+                    input: I,
+                    options: ActivityOptionsCompat?,
+                ) {
+                    @Suppress("UNCHECKED_CAST")
+                    dispatchResult(requestCode, resultUri as O)
+                }
+            }
+        }
+
+    @Test
+    fun fastEntryForm_restoredReceiptAfterProcessDeath_resyncsPendingReceiptCallback() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val (tempFile, tempUri) = createTempReceiptImageUri(context)
+        var syncedReceipt: String? = null
+        var importedFileName: String? = null
+
+        try {
+            val restorationTester = StateRestorationTester(composeRule)
+            restorationTester.setContent {
+                CompositionLocalProvider(
+                    LocalActivityResultRegistryOwner provides fakePhotoPickerOwner(tempUri),
+                ) {
+                    PitakaTheme {
+                        FastEntryForm(
+                            isExpense = true,
+                            wallets = sampleWallets,
+                            defaultWalletId = StarterIds.WALLET_CASH_ID,
+                            categories = sampleCategories,
+                            onDismiss = {},
+                            onSave = { _, _, _, _, _ -> Result.success(Unit) },
+                            onPendingReceiptChanged = { syncedReceipt = it },
+                        )
+                    }
+                }
+            }
+
+            composeRule.onNodeWithText("Receipt").performScrollTo().performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000) { syncedReceipt != null }
+            importedFileName = requireNotNull(syncedReceipt)
+
+            // Simulate process death clearing in-memory QuickAddViewModel.pendingReceiptFileName
+            syncedReceipt = null
+            restorationTester.emulateSavedInstanceStateRestore()
+            composeRule.waitForIdle()
+
+            assertEquals(
+                "Restored rememberSaveable receiptFileName must re-sync pendingReceiptFileName",
+                importedFileName,
+                syncedReceipt,
+            )
+        } finally {
+            tempFile.delete()
+            ReceiptStorageManager.deleteReceipt(context, importedFileName)
+        }
+    }
+
+    @Test
+    fun quickAddSheet_discardWithAttachedReceipt_deletesReceiptFileOnDisk() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val (tempFile, tempUri) = createTempReceiptImageUri(context)
+        var pendingReceipt: String? = null
+        var importedFileName: String? = null
+        var dismissCount = 0
+
+        try {
+            composeRule.setContent {
+                CompositionLocalProvider(
+                    LocalActivityResultRegistryOwner provides fakePhotoPickerOwner(tempUri),
+                ) {
+                    PitakaTheme {
+                        QuickAddSheet(
+                            initialMode = QuickAddMode.EXPENSE,
+                            wallets = sampleWallets,
+                            defaultWalletId = StarterIds.WALLET_CASH_ID,
+                            expenseCategories = sampleCategories,
+                            incomeCategories = listOf(
+                                Category(StarterIds.CAT_INCOME_SALARY_ID, "Salary", CategoryDirection.INCOME, "salary", false, 0),
+                            ),
+                            onDismiss = {
+                                dismissCount++
+                                // Mirrors PitakaApp.kt calling quickAddViewModel.discardPendingReceipt(context)
+                                val toDelete = pendingReceipt
+                                pendingReceipt = null
+                                if (toDelete != null) {
+                                    ReceiptStorageManager.deleteReceipt(context, toDelete)
+                                }
+                            },
+                            onSaveExpense = { _, _, _, _, _ -> Result.success(Unit) },
+                            onSaveIncome = { _, _, _, _, _ -> Result.success(Unit) },
+                            onSaveTransfer = { _, _, _, _, _, _ -> Result.success(Unit) },
+                            onPendingReceiptChanged = { pendingReceipt = it },
+                        )
+                    }
+                }
+            }
+
+            composeRule.onNodeWithText("Receipt").performScrollTo().performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000) { pendingReceipt != null }
+            importedFileName = requireNotNull(pendingReceipt)
+            assertNotNull(ReceiptStorageManager.resolveFile(context, importedFileName))
+
+            // Trigger sheet dismiss via ModalBottomSheet scrim -> shows "Discard entry?" dialog
+            composeRule.onNodeWithContentDescription("Close sheet")
+                .performSemanticsAction(SemanticsActions.OnClick)
+            composeRule.onNodeWithText("Discard entry?").assertIsDisplayed()
+            composeRule.onNodeWithText("Discard").performClick()
+            composeRule.waitForIdle()
+
+            assertEquals(1, dismissCount)
+            assertNull(pendingReceipt)
+            assertNull(
+                "Discarded receipt file must be deleted from disk",
+                ReceiptStorageManager.resolveFile(context, importedFileName),
+            )
+        } finally {
+            tempFile.delete()
+            ReceiptStorageManager.deleteReceipt(context, importedFileName)
+        }
+    }
+
+    @Test
+    fun quickAddSheet_modeSwitchWithAttachedReceipt_deletesReceiptFileOnDisk() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val (tempFile, tempUri) = createTempReceiptImageUri(context)
+        var pendingReceipt: String? = null
+        var importedFileName: String? = null
+
+        try {
+            composeRule.setContent {
+                CompositionLocalProvider(
+                    LocalActivityResultRegistryOwner provides fakePhotoPickerOwner(tempUri),
+                ) {
+                    PitakaTheme {
+                        QuickAddSheet(
+                            initialMode = QuickAddMode.EXPENSE,
+                            wallets = sampleWallets,
+                            defaultWalletId = StarterIds.WALLET_CASH_ID,
+                            expenseCategories = sampleCategories,
+                            incomeCategories = listOf(
+                                Category(StarterIds.CAT_INCOME_SALARY_ID, "Salary", CategoryDirection.INCOME, "salary", false, 0),
+                            ),
+                            onDismiss = {},
+                            onSaveExpense = { _, _, _, _, _ -> Result.success(Unit) },
+                            onSaveIncome = { _, _, _, _, _ -> Result.success(Unit) },
+                            onSaveTransfer = { _, _, _, _, _, _ -> Result.success(Unit) },
+                            onPendingReceiptChanged = { pendingReceipt = it },
+                        )
+                    }
+                }
+            }
+
+            composeRule.onNodeWithText("Receipt").performScrollTo().performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000) { pendingReceipt != null }
+            importedFileName = requireNotNull(pendingReceipt)
+            assertNotNull(ReceiptStorageManager.resolveFile(context, importedFileName))
+
+            // Switch to Income mode -> confirm "Switch"
+            composeRule.onNodeWithText("Income").performClick()
+            composeRule.onNodeWithText("Switch to Income?").assertIsDisplayed()
+            composeRule.onNodeWithText("Switch").performClick()
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                ReceiptStorageManager.resolveFile(context, importedFileName) == null
+            }
+            assertNull(pendingReceipt)
+            assertNull(
+                "Pending receipt file must be deleted from disk on confirmed mode switch",
+                ReceiptStorageManager.resolveFile(context, importedFileName),
+            )
+        } finally {
+            tempFile.delete()
+            ReceiptStorageManager.deleteReceipt(context, importedFileName)
+        }
+    }
+
+    @Test
+    fun newIncomeCategoryDialog_sortsIncomeIconsFirst() {
+        val incomeCategories = listOf(
+            Category(StarterIds.CAT_INCOME_SALARY_ID, "Salary", CategoryDirection.INCOME, "salary", false, 0),
+        )
+
+        composeRule.setContent {
+            PitakaTheme {
+                FastEntryForm(
+                    isExpense = false,
+                    wallets = sampleWallets,
+                    defaultWalletId = StarterIds.WALLET_CASH_ID,
+                    categories = incomeCategories,
+                    onDismiss = {},
+                    onSave = { _, _, _, _, _ -> Result.success(Unit) },
+                    onCreateCategory = { _, _ -> Result.success("cat_new") },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("New").performScrollTo().performClick()
+        composeRule.onNodeWithText("New income category").assertIsDisplayed()
+
+        val workBounds = composeRule.onNodeWithText("Work").getUnclippedBoundsInRoot()
+        val foodBounds = composeRule.onNodeWithText("Food").getUnclippedBoundsInRoot()
+        val workBeforeFood = workBounds.top < foodBounds.top ||
+            (workBounds.top == foodBounds.top && workBounds.left < foodBounds.left)
+        assertTrue(
+            "Income icon 'Work' ($workBounds) should be sorted before expense icon 'Food' ($foodBounds)",
+            workBeforeFood,
+        )
+    }
+
+    @Test
+    fun newCategoryDialog_rapidDoubleTapCreate_invokesOnCreateCategoryOnlyOnce() {
+        val createGate = CompletableDeferred<Unit>()
+        var createCalls = 0
+
+        composeRule.setContent {
+            PitakaTheme {
+                FastEntryForm(
+                    isExpense = true,
+                    wallets = sampleWallets,
+                    defaultWalletId = StarterIds.WALLET_CASH_ID,
+                    categories = sampleCategories,
+                    onDismiss = {},
+                    onSave = { _, _, _, _, _ -> Result.success(Unit) },
+                    onCreateCategory = { _, _ ->
+                        createCalls++
+                        createGate.await()
+                        Result.success("cat_pets")
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("New").performScrollTo().performClick()
+        composeRule.onNodeWithText("Category name").performTextInput("Pets")
+
+        // Tap Create twice before the first async creation finishes
+        composeRule.onNodeWithText("Create").performClick()
+        composeRule.onNodeWithText("Create").performClick()
+
+        createGate.complete(Unit)
+        composeRule.waitForIdle()
+
+        assertEquals(1, createCalls)
+    }
+
+    @Test
+    fun quickAddSheet_blocksScrimDismissWhileSavingIsInFlight() {
+        val saveGate = CompletableDeferred<Unit>()
+        var dismissCount = 0
+
+        composeRule.setContent {
+            PitakaTheme {
+                QuickAddSheet(
+                    initialMode = QuickAddMode.EXPENSE,
+                    wallets = sampleWallets,
+                    defaultWalletId = StarterIds.WALLET_CASH_ID,
+                    expenseCategories = sampleCategories,
+                    incomeCategories = emptyList(),
+                    onDismiss = { dismissCount++ },
+                    onSaveExpense = { _, _, _, _, _ ->
+                        saveGate.await()
+                        Result.success(Unit)
+                    },
+                    onSaveIncome = { _, _, _, _, _ -> Result.success(Unit) },
+                    onSaveTransfer = { _, _, _, _, _, _ -> Result.success(Unit) },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("5").performScrollTo().performClick()
+        composeRule.onNodeWithText("0").performScrollTo().performClick()
+        composeRule.onNodeWithText("Food").performScrollTo().performClick()
+        composeRule.onNodeWithText("Save").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Attempting to dismiss while saving must neither dismiss nor open discard dialog.
+        composeRule.onNodeWithContentDescription("Close sheet")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals(0, dismissCount)
+        composeRule.onNodeWithText("Discard entry?").assertDoesNotExist()
+
+        saveGate.complete(Unit)
+        composeRule.waitForIdle()
+        assertEquals(1, dismissCount)
+    }
+
+    @Test
+    fun transferForm_withFewerThanTwoWalletsShowsInformativeEmptyState() {
+        composeRule.setContent {
+            PitakaTheme {
+                TransferEntryForm(
+                    wallets = sampleWallets, // only 1 wallet
+                    defaultFromWalletId = StarterIds.WALLET_CASH_ID,
+                    onDismiss = {},
+                    onSaveTransfer = { _, _, _, _, _, _ -> Result.success(Unit) },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Add another wallet to transfer").assertIsDisplayed()
+        composeRule.onNodeWithText("Save transfer").assertDoesNotExist()
+    }
+
+    @Test
+    fun savePresetDialog_survivesRestoreGuardsDoubleTapAndSurfacesError() {
+        val restorationTester = StateRestorationTester(composeRule)
+        val saveGate = CompletableDeferred<Unit>()
+        var saveCalls = 0
+
+        restorationTester.setContent {
+            PitakaTheme {
+                FastEntryForm(
+                    isExpense = true,
+                    wallets = sampleWallets,
+                    defaultWalletId = StarterIds.WALLET_CASH_ID,
+                    categories = sampleCategories,
+                    onDismiss = {},
+                    onSave = { _, _, _, _, _ -> Result.success(Unit) },
+                    onSaveTemplate = { _, _, _, _, _ ->
+                        saveCalls++
+                        saveGate.await()
+                        Result.failure(IllegalStateException("Preset already exists"))
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("9").performScrollTo().performClick()
+        composeRule.onNodeWithText("5").performScrollTo().performClick()
+        composeRule.onNodeWithText("Food").performScrollTo().performClick()
+        composeRule.onNodeWithContentDescription("Save preset").performScrollTo().performClick()
+        composeRule.onNodeWithText("Save preset").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Preset name").performTextInput(" Daily")
+
+        // Survives saved instance state restoration (rememberSaveable)
+        restorationTester.emulateSavedInstanceStateRestore()
+        composeRule.onNodeWithText("Save preset").assertIsDisplayed()
+        composeRule.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).assertExists()
+
+        // Double tap Save inside dialog must only invoke onSaveTemplate once while in flight
+        val saveDialogButton = composeRule.onNode(hasText("Save") and hasAnyAncestor(isDialog()))
+        saveDialogButton.performClick()
+        saveDialogButton.performClick()
+        saveGate.complete(Unit)
+        composeRule.waitForIdle()
+
+        assertEquals(1, saveCalls)
+        composeRule.onNodeWithText("Preset already exists").assertIsDisplayed()
+    }
+
+    @Test
+    fun managePresetsDialog_requiresConfirmationBeforeRemovingAndSurfacesFailure() {
+        val preset = com.pitaka.app.domain.model.EntryTemplate(
+            id = "tpl_kape",
+            title = "Kape",
+            direction = CategoryDirection.EXPENSE,
+            amountCentavos = 12_000L,
+            walletId = StarterIds.WALLET_CASH_ID,
+            categoryId = StarterIds.CAT_EXPENSE_FOOD_ID,
+            note = "Iced coffee",
+            sortOrder = 0,
+            useCount = 1,
+        )
+        var deleteCalls = 0
+
+        composeRule.setContent {
+            PitakaTheme {
+                FastEntryForm(
+                    isExpense = true,
+                    wallets = sampleWallets,
+                    defaultWalletId = StarterIds.WALLET_CASH_ID,
+                    categories = sampleCategories,
+                    templates = listOf(preset),
+                    onDismiss = {},
+                    onSave = { _, _, _, _, _ -> Result.success(Unit) },
+                    onDeleteTemplate = {
+                        deleteCalls++
+                        Result.failure(IllegalStateException("Could not remove preset"))
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Manage").performScrollTo().performClick()
+        composeRule.onNodeWithText("Saved presets").assertIsDisplayed()
+
+        // Tapping Remove must show confirmation dialog first
+        composeRule.onNodeWithText("Remove").performClick()
+        composeRule.onNodeWithText("Remove preset?").assertIsDisplayed()
+        composeRule.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
+        assertEquals(0, deleteCalls)
+
+        // Confirming Remove calls onDeleteTemplate and surfaces failure error
+        composeRule.onNodeWithText("Remove").performClick()
+        composeRule.onNodeWithText("Remove preset?").assertIsDisplayed()
+        composeRule.onAllNodes(hasText("Remove") and hasAnyAncestor(isDialog())).onLast().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, deleteCalls)
+        composeRule.onNodeWithText("Could not remove preset").assertIsDisplayed()
+    }
+
+    @Test
+    fun quickAddForm_tracksMidnightRolloverKkbDraftAndKeyedCategoryList() {
+        val dec14 = LocalDate.of(2026, 12, 14)
+        val dec15 = dec14.plusDays(1)
+        var liveTodayEpochDay by mutableLongStateOf(dec14.toEpochDay())
+        var categories by mutableStateOf(sampleCategories)
+        var latestDraft = false
+
+        composeRule.setContent {
+            PitakaTheme {
+                FastEntryForm(
+                    isExpense = true,
+                    wallets = sampleWallets,
+                    defaultWalletId = StarterIds.WALLET_CASH_ID,
+                    categories = categories,
+                    onDismiss = {},
+                    onSave = { _, _, _, _, _ -> Result.success(Unit) },
+                    onSaveWithKkbSplit = { _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onDraftChanged = { latestDraft = it },
+                    todayEpochDay = liveTodayEpochDay,
+                )
+            }
+        }
+
+        // Initially no draft and default date chip is Today (Dec 14)
+        assertFalse(latestDraft)
+        composeRule.onNodeWithText("Today").assertIsDisplayed()
+
+        // Midnight advances to Dec 15: untouched default date follows live todayEpochDay (still "Today", not "Yesterday")
+        liveTodayEpochDay = dec15.toEpochDay()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Today").assertIsDisplayed()
+
+        // Reordering/inserting categories keeps keyed category selection intact
+        composeRule.onNodeWithText("Food").performScrollTo().performClick()
+        categories = listOf(
+            Category("cat_coffee", "Coffee", CategoryDirection.EXPENSE, "coffee", false, 0),
+        ) + sampleCategories.reversed()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Coffee").assertIsDisplayed()
+        composeRule.onNodeWithText("Food").assertIsDisplayed()
+
+        // Typing into KKB person name marks formHasDraft = true
+        composeRule.onNodeWithContentDescription("Split (KKB)").performScrollTo().performClick()
+        composeRule.onNodeWithText("Who owes you?").performScrollTo().performTextInput("Marco")
+        composeRule.waitForIdle()
+        assertTrue("Typing KKB person name must trigger formHasDraft", latestDraft)
     }
 }

@@ -4,6 +4,7 @@ import com.pitaka.app.domain.model.Category
 import com.pitaka.app.domain.model.DailySpendPoint
 import com.pitaka.app.domain.model.HistoryEntry
 import com.pitaka.app.domain.model.HistoryFilter
+import com.pitaka.app.domain.model.LabelWithCount
 import com.pitaka.app.domain.model.MonthlySummary
 import com.pitaka.app.domain.model.WalletWithBalance
 import java.time.LocalDate
@@ -25,5 +26,6 @@ data class HistoryUiState(
     val wallets: List<WalletWithBalance> = emptyList(),
     val expenseCategories: List<Category> = emptyList(),
     val incomeCategories: List<Category> = emptyList(),
+    val labels: List<LabelWithCount> = emptyList(),
     val isLoading: Boolean = false,
 )

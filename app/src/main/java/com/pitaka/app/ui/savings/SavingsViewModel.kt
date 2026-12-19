@@ -6,6 +6,7 @@ import com.pitaka.app.data.repository.SavingsRepository
 import com.pitaka.app.data.repository.TransactionRepository
 import com.pitaka.app.data.repository.WalletRepository
 import com.pitaka.app.domain.calculator.Money
+import com.pitaka.app.domain.calculator.suspendRunCatching
 import com.pitaka.app.domain.model.GoalAllocationDirection
 import com.pitaka.app.domain.model.WalletKind
 import com.pitaka.app.domain.usecase.ObserveSavingsOverviewUseCase
@@ -72,7 +73,7 @@ class SavingsViewModel(
         name: String,
         targetCentavos: Long?,
         deadlineEpochDay: Long?,
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> = suspendRunCatching {
         savingsRepository.createSavingsGoal(
             walletId = walletId,
             name = name,
@@ -87,7 +88,7 @@ class SavingsViewModel(
         name: String,
         targetCentavos: Long?,
         deadlineEpochDay: Long?,
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> = suspendRunCatching {
         savingsRepository.updateSavingsGoal(
             goalId = goalId,
             name = name,
@@ -100,7 +101,7 @@ class SavingsViewModel(
     suspend fun deleteSavingsGoal(
         goalId: String,
         goalName: String,
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> = suspendRunCatching {
         savingsRepository.deleteSavingsGoal(goalId)
         feedbackBus.emit("Deleted $goalName. Balance returned to unallocated savings.")
     }
@@ -111,7 +112,7 @@ class SavingsViewModel(
         direction: GoalAllocationDirection,
         note: String,
         occurredAtMillis: Long = System.currentTimeMillis(),
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> = suspendRunCatching {
         savingsRepository.allocateWithinSavings(
             goalId = goalId,
             amountCentavos = amountCentavos,
@@ -132,7 +133,7 @@ class SavingsViewModel(
         targetGoalId: String? = null,
         sourceGoalId: String? = null,
         occurredAtMillis: Long = System.currentTimeMillis(),
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> = suspendRunCatching {
         val groupId = transactionRepository.recordTransfer(
             fromWalletId = fromWalletId,
             toWalletId = toWalletId,

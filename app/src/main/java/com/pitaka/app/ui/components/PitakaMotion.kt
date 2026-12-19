@@ -5,7 +5,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -14,11 +13,12 @@ import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,7 +71,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -245,27 +245,6 @@ private class TactilePressNode(
     }
 }
 
-/** Animated corner radius that softens on press for physical key/button morphing. */
-@Composable
-fun rememberMorphCornerRadius(
-    interactionSource: MutableInteractionSource,
-    restingRadius: Dp = 12.dp,
-    pressedRadius: Dp = 18.dp,
-    reducedMotion: Boolean = rememberReducedMotionEnabled(),
-): Dp {
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val radius by animateDpAsState(
-        targetValue = if (!reducedMotion && isPressed) pressedRadius else restingRadius,
-        animationSpec = if (reducedMotion) {
-            snap()
-        } else {
-            spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium)
-        },
-        label = "morphCornerRadius",
-    )
-    return radius
-}
-
 private class RollTextState(
     var lastText: String,
     var direction: Float = 1f,
@@ -375,6 +354,7 @@ fun <T> PitakaSlidingSegmentBar(
     val extended = PitakaThemeDefaults.colors
     val haptics = LocalHapticFeedback.current
     val primaryColor = MaterialTheme.colorScheme.primary
+    val fontScale = LocalDensity.current.fontScale
     val selectedIndex = options.indexOf(selectedOption).coerceAtLeast(0)
 
     val animatedIndex by animateFloatAsState(
@@ -383,78 +363,140 @@ fun <T> PitakaSlidingSegmentBar(
         label = "slidingSegmentIndex",
     )
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(IntrinsicSize.Min)
-            .clip(MaterialTheme.shapes.medium)
-            .background(extended.control)
-            .border(1.dp, extended.divider, MaterialTheme.shapes.medium)
-            .padding(4.dp)
-            .drawBehind {
-                val count = options.size
-                if (count <= 0) return@drawBehind
-                val gapPx = 4.dp.toPx()
-                val slotWidth = ((size.width - gapPx * (count - 1)) / count.toFloat()).coerceAtLeast(1f)
-                val travel = abs(animatedIndex - selectedIndex.toFloat()).coerceIn(0f, 1f)
-                val stretchPx = slotWidth * 0.08f * travel
-                val baseLeft = animatedIndex * (slotWidth + gapPx)
-                val ltrLeft = (baseLeft - stretchPx * 0.5f).coerceIn(0f, (size.width - slotWidth).coerceAtLeast(0f))
-                val width = (slotWidth + stretchPx).coerceAtMost(size.width - ltrLeft)
-                val left = if (layoutDirection == LayoutDirection.Rtl) {
-                    (size.width - ltrLeft - width).coerceAtLeast(0f)
-                } else {
-                    ltrLeft
-                }
-                val corner = CornerRadius(12.dp.toPx(), 12.dp.toPx())
-                drawRoundRect(
-                    color = primaryColor,
-                    topLeft = Offset(left, 0f),
-                    size = Size(width, size.height),
-                    cornerRadius = corner,
-                )
-            },
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            options.forEach { option ->
-                val isSelected = option == selectedOption
-                val content by animateColorAsState(
-                    targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                    animationSpec = if (reducedMotion) snap() else tween(PitakaMotion.StateMs),
-                    label = "segmentContent",
-                )
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .heightIn(min = 48.dp)
-                        .clip(MaterialTheme.shapes.small)
-                        .selectable(
-                            selected = isSelected,
-                            role = Role.Tab,
-                            onClick = {
-                                if (!isSelected) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelect(option)
-                                }
-                            },
-                        )
-                        .padding(horizontal = 8.dp, vertical = 10.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = labelFor(option),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = content,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val useScrollableStrip = options.size >= 3 && (
+            fontScale >= 1.35f ||
+                (options.size >= 4 && maxWidth <= 360.dp)
+            )
+        if (useScrollableStrip) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(extended.control)
+                    .border(1.dp, extended.divider, MaterialTheme.shapes.medium)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(4.dp)
+                    .selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                options.forEach { option ->
+                    val isSelected = option == selectedOption
+                    val bgColor by animateColorAsState(
+                        targetValue = if (isSelected) primaryColor else Color.Transparent,
+                        animationSpec = if (reducedMotion) snap() else tween(PitakaMotion.StateMs),
+                        label = "scrollableSegmentBg",
                     )
+                    val content by animateColorAsState(
+                        targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        animationSpec = if (reducedMotion) snap() else tween(PitakaMotion.StateMs),
+                        label = "scrollableSegmentContent",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(MaterialTheme.shapes.small)
+                            .background(bgColor)
+                            .selectable(
+                                selected = isSelected,
+                                role = Role.Tab,
+                                onClick = {
+                                    if (!isSelected) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelect(option)
+                                    }
+                                },
+                            )
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = labelFor(option),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = content,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(extended.control)
+                    .border(1.dp, extended.divider, MaterialTheme.shapes.medium)
+                    .padding(4.dp)
+                    .drawBehind {
+                        val count = options.size
+                        if (count <= 0) return@drawBehind
+                        val gapPx = 4.dp.toPx()
+                        val slotWidth = ((size.width - gapPx * (count - 1)) / count.toFloat()).coerceAtLeast(1f)
+                        val travel = abs(animatedIndex - selectedIndex.toFloat()).coerceIn(0f, 1f)
+                        val stretchPx = slotWidth * 0.08f * travel
+                        val baseLeft = animatedIndex * (slotWidth + gapPx)
+                        val ltrLeft = (baseLeft - stretchPx * 0.5f).coerceIn(0f, (size.width - slotWidth).coerceAtLeast(0f))
+                        val width = (slotWidth + stretchPx).coerceAtMost(size.width - ltrLeft)
+                        val left = if (layoutDirection == LayoutDirection.Rtl) {
+                            (size.width - ltrLeft - width).coerceAtLeast(0f)
+                        } else {
+                            ltrLeft
+                        }
+                        val corner = CornerRadius(12.dp.toPx(), 12.dp.toPx())
+                        drawRoundRect(
+                            color = primaryColor,
+                            topLeft = Offset(left, 0f),
+                            size = Size(width, size.height),
+                            cornerRadius = corner,
+                        )
+                    },
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    options.forEach { option ->
+                        val isSelected = option == selectedOption
+                        val content by animateColorAsState(
+                            targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                            animationSpec = if (reducedMotion) snap() else tween(PitakaMotion.StateMs),
+                            label = "segmentContent",
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .heightIn(min = 48.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .selectable(
+                                    selected = isSelected,
+                                    role = Role.Tab,
+                                    onClick = {
+                                        if (!isSelected) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelect(option)
+                                        }
+                                    },
+                                )
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = labelFor(option),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = content,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         }

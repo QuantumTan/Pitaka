@@ -168,8 +168,8 @@ internal fun BillEditorSheet(
     var titleError by remember { mutableStateOf<String?>(null) }
     var amountError by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showDatePicker by rememberSaveable(formKey) { mutableStateOf(false) }
+    var showDeleteConfirm by rememberSaveable(formKey) { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
     var showScheduleOptions by rememberSaveable(formKey) { mutableStateOf(false) }
     var showCategoryWalletOptions by rememberSaveable(formKey) { mutableStateOf(false) }
@@ -437,6 +437,7 @@ internal fun BillEditorSheet(
                 enabled = !isSaving,
                 isLoading = isSaving,
                 onClick = {
+                    if (isSaving) return@PrimaryButton
                     val centavos = Money.parsePesosToCentavos(amountInput)
                     when {
                         title.trim().isEmpty() -> titleError = if (isPlannedIncome) {
@@ -447,35 +448,38 @@ internal fun BillEditorSheet(
                         centavos == null || centavos <= 0L -> amountError = "Enter an amount above ₱0"
                         categoryId.isBlank() -> errorMessage = "Pick a category"
                         else -> {
+                            isSaving = true
                             scope.launch {
-                                isSaving = true
-                                val res = if (existing == null) {
-                                    onSaveNew(
-                                        title,
-                                        centavos,
-                                        categoryId,
-                                        walletId,
-                                        recurrence,
-                                        dueEpochDay,
-                                        remindDays,
-                                    )
-                                } else {
-                                    onSaveEdit(
-                                        existing.rule.id,
-                                        title,
-                                        centavos,
-                                        categoryId,
-                                        walletId,
-                                        recurrence,
-                                        remindDays,
-                                        dueEpochDay,
-                                    )
-                                }
-                                isSaving = false
-                                if (res.isSuccess) {
-                                    onDismiss()
-                                } else {
-                                    errorMessage = res.exceptionOrNull()?.message ?: "Could not save schedule."
+                                try {
+                                    val res = if (existing == null) {
+                                        onSaveNew(
+                                            title,
+                                            centavos,
+                                            categoryId,
+                                            walletId,
+                                            recurrence,
+                                            dueEpochDay,
+                                            remindDays,
+                                        )
+                                    } else {
+                                        onSaveEdit(
+                                            existing.rule.id,
+                                            title,
+                                            centavos,
+                                            categoryId,
+                                            walletId,
+                                            recurrence,
+                                            remindDays,
+                                            dueEpochDay,
+                                        )
+                                    }
+                                    if (res.isSuccess) {
+                                        onDismiss()
+                                    } else {
+                                        errorMessage = res.exceptionOrNull()?.message ?: "Could not save schedule."
+                                    }
+                                } finally {
+                                    isSaving = false
                                 }
                             }
                         }
@@ -547,15 +551,19 @@ internal fun BillEditorSheet(
                 TextButton(
                     enabled = !isSaving,
                     onClick = {
+                        if (isSaving) return@TextButton
+                        isSaving = true
                         showDeleteConfirm = false
                         scope.launch {
-                            isSaving = true
-                            val res = onDelete(existing.rule.id)
-                            isSaving = false
-                            if (res.isSuccess) {
-                                onDismiss()
-                            } else {
-                                errorMessage = res.exceptionOrNull()?.message ?: "Could not delete schedule."
+                            try {
+                                val res = onDelete(existing.rule.id)
+                                if (res.isSuccess) {
+                                    onDismiss()
+                                } else {
+                                    errorMessage = res.exceptionOrNull()?.message ?: "Could not delete schedule."
+                                }
+                            } finally {
+                                isSaving = false
                             }
                         }
                     },
@@ -680,19 +688,23 @@ internal fun PayBillSheet(
                 enabled = !isSaving,
                 isLoading = isSaving,
                 onClick = {
+                    if (isSaving) return@PrimaryButton
                     val centavos = Money.parsePesosToCentavos(amountInput)
                     when {
                         centavos == null || centavos <= 0L -> amountError = "Enter an amount above ₱0"
                         selectedWalletId.isBlank() -> errorMessage = "Pick a wallet"
                         else -> {
+                            isSaving = true
                             scope.launch {
-                                isSaving = true
-                                val res = onConfirmPay(centavos, selectedWalletId)
-                                isSaving = false
-                                if (res.isSuccess) {
-                                    onDismiss()
-                                } else {
-                                    errorMessage = res.exceptionOrNull()?.message ?: "Could not save payment."
+                                try {
+                                    val res = onConfirmPay(centavos, selectedWalletId)
+                                    if (res.isSuccess) {
+                                        onDismiss()
+                                    } else {
+                                        errorMessage = res.exceptionOrNull()?.message ?: "Could not save payment."
+                                    }
+                                } finally {
+                                    isSaving = false
                                 }
                             }
                         }
@@ -740,7 +752,7 @@ internal fun AddUtangSheet(
     var personError by remember { mutableStateOf<String?>(null) }
     var amountError by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var showDatePicker by remember { mutableStateOf(false) }
+    var showDatePicker by rememberSaveable { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
     val amountFocusRequester = remember { FocusRequester() }
     val noteFocusRequester = remember { FocusRequester() }
@@ -998,28 +1010,32 @@ internal fun AddUtangSheet(
                 enabled = !isSaving,
                 isLoading = isSaving,
                 onClick = {
+                    if (isSaving) return@PrimaryButton
                     val centavos = Money.parsePesosToCentavos(amountInput)
                     when {
                         personName.trim().isEmpty() -> personError = "Enter a person's name"
                         centavos == null || centavos <= 0L -> amountError = "Enter an amount above ₱0"
                         updateWallet && selectedWalletId.isBlank() -> errorMessage = "Pick a wallet"
                         else -> {
+                            isSaving = true
                             scope.launch {
-                                isSaving = true
-                                val res = onSave(
-                                    personName,
-                                    direction,
-                                    centavos,
-                                    dueEpochDay,
-                                    note,
-                                    updateWallet,
-                                    if (updateWallet) selectedWalletId else null,
-                                )
-                                isSaving = false
-                                if (res.isSuccess) {
-                                    onDismiss()
-                                } else {
-                                    errorMessage = res.exceptionOrNull()?.message ?: "Could not save utang."
+                                try {
+                                    val res = onSave(
+                                        personName,
+                                        direction,
+                                        centavos,
+                                        dueEpochDay,
+                                        note,
+                                        updateWallet,
+                                        if (updateWallet) selectedWalletId else null,
+                                    )
+                                    if (res.isSuccess) {
+                                        onDismiss()
+                                    } else {
+                                        errorMessage = res.exceptionOrNull()?.message ?: "Could not save utang."
+                                    }
+                                } finally {
+                                    isSaving = false
                                 }
                             }
                         }
@@ -1069,16 +1085,37 @@ internal fun PersonUtangSheet(
     val largeFont = LocalDensity.current.fontScale >= 1.35f
     val scope = rememberCoroutineScope()
     val reducedMotion = rememberReducedMotionEnabled()
+    val sheetKey = "${group.personId}_${group.direction.name}"
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var datePickerDebt by remember { mutableStateOf<DebtWithBalance?>(null) }
-    var confirmQuickSettleDebt by remember { mutableStateOf<DebtWithBalance?>(null) }
-    var confirmDeleteDebt by remember { mutableStateOf<DebtWithBalance?>(null) }
-    var confirmDeletePayment by remember { mutableStateOf<DebtPayment?>(null) }
+    var datePickerDebtId by rememberSaveable(sheetKey) { mutableStateOf<String?>(null) }
+    var confirmQuickSettleDebtId by rememberSaveable(sheetKey) { mutableStateOf<String?>(null) }
+    var confirmClearDueDateDebtId by rememberSaveable(sheetKey) { mutableStateOf<String?>(null) }
+    var confirmDeleteDebtId by rememberSaveable(sheetKey) { mutableStateOf<String?>(null) }
+    var confirmDeletePaymentId by rememberSaveable(sheetKey) { mutableStateOf<String?>(null) }
     var isSettlingId by remember { mutableStateOf<String?>(null) }
+    var isBusy by remember { mutableStateOf(false) }
+
+    val datePickerDebt = remember(group.debts, datePickerDebtId) {
+        datePickerDebtId?.let { id -> group.debts.firstOrNull { it.debt.id == id } }
+    }
+    val confirmQuickSettleDebt = remember(group.debts, confirmQuickSettleDebtId) {
+        confirmQuickSettleDebtId?.let { id -> group.debts.firstOrNull { it.debt.id == id } }
+    }
+    val confirmClearDueDateDebt = remember(group.debts, confirmClearDueDateDebtId) {
+        confirmClearDueDateDebtId?.let { id -> group.debts.firstOrNull { it.debt.id == id } }
+    }
+    val confirmDeleteDebt = remember(group.debts, confirmDeleteDebtId) {
+        confirmDeleteDebtId?.let { id -> group.debts.firstOrNull { it.debt.id == id } }
+    }
+    val confirmDeletePayment = remember(paymentsByDebtId, confirmDeletePaymentId) {
+        confirmDeletePaymentId?.let { id ->
+            paymentsByDebtId.values.asSequence().flatten().firstOrNull { it.id == id }
+        }
+    }
 
     PitakaModalSheet(
-        onDismissRequest = { if (isSettlingId == null) onDismiss() },
-        dismissOnBackPress = isSettlingId == null,
+        onDismissRequest = { if (!isBusy && isSettlingId == null) onDismiss() },
+        dismissOnBackPress = !isBusy && isSettlingId == null,
     ) {
         Column(
             modifier = Modifier
@@ -1212,16 +1249,10 @@ internal fun PersonUtangSheet(
                         .padding(vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    if (largeFont) {
                         Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
                                 text = debt.debt.note.ifBlank { "Utang" },
@@ -1234,28 +1265,67 @@ internal fun PersonUtangSheet(
                                 text = "Principal ${Money.formatPhp(debt.debt.principalCentavos)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
+                            if (isSettled) {
+                                BayadStamp(
+                                    compact = true,
+                                    animateSlam = debt.debt.id in justSettledDebtIds,
+                                )
+                            } else {
+                                Text(
+                                    text = Money.formatPhp(debt.remainingCentavos),
+                                    style = PitakaAmountStyles.row,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
                         }
-                        if (isSettled) {
-                            BayadStamp(
-                                compact = true,
-                                animateSlam = debt.debt.id in justSettledDebtIds,
-                            )
-                        } else {
-                            Text(
-                                text = Money.formatPhp(debt.remainingCentavos),
-                                style = PitakaAmountStyles.row,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = debt.debt.note.ifBlank { "Utang" },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "Principal ${Money.formatPhp(debt.debt.principalCentavos)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (isSettled) {
+                                BayadStamp(
+                                    compact = true,
+                                    animateSlam = debt.debt.id in justSettledDebtIds,
+                                )
+                            } else {
+                                Text(
+                                    text = Money.formatPhp(debt.remainingCentavos),
+                                    style = PitakaAmountStyles.row,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
 
                     if (!isSettled) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
@@ -1267,16 +1337,17 @@ internal fun PersonUtangSheet(
                                     color = if (isOverdue) extended.negative.copy(alpha = 0.35f) else extended.divider,
                                 ),
                                 modifier = Modifier
+                                    .weight(1f, fill = false)
                                     .clip(MaterialTheme.shapes.small)
                                     .clickable(
                                         role = Role.Button,
                                         onClickLabel = if (dueEpoch == null) "Set due date" else "Change due date",
-                                        onClick = { datePickerDebt = debt },
+                                        onClick = { datePickerDebtId = debt.debt.id },
                                     ),
                             ) {
                                 Row(
                                     modifier = Modifier
-                                        .heightIn(min = 40.dp)
+                                        .heightIn(min = 48.dp)
                                         .padding(horizontal = 12.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1298,14 +1369,8 @@ internal fun PersonUtangSheet(
                             }
                             if (dueEpoch != null) {
                                 IconButton(
-                                    onClick = {
-                                        scope.launch {
-                                            val res = onUpdateDueDate(debt.debt.id, null)
-                                            if (res.isFailure) {
-                                                errorMessage = res.exceptionOrNull()?.message ?: "Could not clear due date."
-                                            }
-                                        }
-                                    },
+                                    enabled = !isBusy && isSettlingId == null,
+                                    onClick = { confirmClearDueDateDebtId = debt.debt.id },
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Close,
@@ -1347,8 +1412,8 @@ internal fun PersonUtangSheet(
                                 }
                                 if (onQuickSettleFull != null && defaultWalletId != null) {
                                     TextButton(
-                                        enabled = isSettlingId == null,
-                                        onClick = { confirmQuickSettleDebt = debt },
+                                        enabled = !isBusy && isSettlingId == null,
+                                        onClick = { confirmQuickSettleDebtId = debt.debt.id },
                                         modifier = Modifier.heightIn(min = 48.dp),
                                     ) {
                                         Text(
@@ -1359,7 +1424,10 @@ internal fun PersonUtangSheet(
                                 }
                             }
                         }
-                        IconButton(onClick = { confirmDeleteDebt = debt }) {
+                        IconButton(
+                            enabled = !isBusy && isSettlingId == null,
+                            onClick = { confirmDeleteDebtId = debt.debt.id },
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
                                 contentDescription = "Delete ${debt.debt.note.ifBlank { "utang" }}",
@@ -1405,7 +1473,10 @@ internal fun PersonUtangSheet(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                IconButton(onClick = { confirmDeletePayment = p }) {
+                                IconButton(
+                                    enabled = !isBusy && isSettlingId == null,
+                                    onClick = { confirmDeletePaymentId = p.id },
+                                ) {
                                     Icon(
                                         imageVector = Icons.Rounded.DeleteOutline,
                                         contentDescription = "Delete ${Money.formatPhp(p.amountCentavos)} payment",
@@ -1432,7 +1503,7 @@ internal fun PersonUtangSheet(
                 "Record full collection of ${Money.formatPhp(debt.remainingCentavos)} into $walletLabel?"
             }
             AlertDialog(
-                onDismissRequest = { if (isSettlingId == null) confirmQuickSettleDebt = null },
+                onDismissRequest = { if (!isBusy && isSettlingId == null) confirmQuickSettleDebtId = null },
                 shape = MaterialTheme.shapes.large,
                 title = { Text("Mark BAYAD in full?", style = MaterialTheme.typography.titleLarge) },
                 text = {
@@ -1442,8 +1513,8 @@ internal fun PersonUtangSheet(
                 },
                 dismissButton = {
                     TextButton(
-                        enabled = isSettlingId == null,
-                        onClick = { confirmQuickSettleDebt = null },
+                        enabled = !isBusy && isSettlingId == null,
+                        onClick = { confirmQuickSettleDebtId = null },
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text("Cancel")
@@ -1451,15 +1522,19 @@ internal fun PersonUtangSheet(
                 },
                 confirmButton = {
                     TextButton(
-                        enabled = isSettlingId == null,
+                        enabled = !isBusy && isSettlingId == null,
                         onClick = {
-                            confirmQuickSettleDebt = null
+                            if (isBusy || isSettlingId != null) return@TextButton
+                            isSettlingId = debt.debt.id
+                            confirmQuickSettleDebtId = null
                             scope.launch {
-                                isSettlingId = debt.debt.id
-                                val res = onQuickSettleFull(debt, walletId)
-                                isSettlingId = null
-                                if (res.isFailure) {
-                                    errorMessage = res.exceptionOrNull()?.message ?: "Could not settle utang."
+                                try {
+                                    val res = onQuickSettleFull(debt, walletId)
+                                    if (res.isFailure) {
+                                        errorMessage = res.exceptionOrNull()?.message ?: "Could not settle utang."
+                                    }
+                                } finally {
+                                    isSettlingId = null
                                 }
                             }
                         },
@@ -1472,6 +1547,54 @@ internal fun PersonUtangSheet(
         }
     }
 
+    confirmClearDueDateDebt?.let { debt ->
+        AlertDialog(
+            onDismissRequest = { if (!isBusy && isSettlingId == null) confirmClearDueDateDebtId = null },
+            shape = MaterialTheme.shapes.large,
+            title = { Text("Clear due date?", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        text = "Remove the due date for ${debt.debt.note.ifBlank { "this utang" }}?",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isBusy && isSettlingId == null,
+                    onClick = { confirmClearDueDateDebtId = null },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Cancel")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isBusy && isSettlingId == null,
+                    onClick = {
+                        if (isBusy || isSettlingId != null) return@TextButton
+                        isBusy = true
+                        confirmClearDueDateDebtId = null
+                        scope.launch {
+                            try {
+                                val res = onUpdateDueDate(debt.debt.id, null)
+                                if (res.isFailure) {
+                                    errorMessage = res.exceptionOrNull()?.message ?: "Could not clear due date."
+                                }
+                            } finally {
+                                isBusy = false
+                            }
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Clear", color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
+    }
+
     datePickerDebt?.let { debt ->
         val initialMillis = LocalDate.ofEpochDay(debt.debt.dueEpochDay ?: (todayEpochDay + 14L))
             .atStartOfDay(ZoneOffset.UTC)
@@ -1480,21 +1603,27 @@ internal fun PersonUtangSheet(
         PitakaDatePickerDialog(
             initialSelectedMillis = initialMillis,
             onConfirmDate = { selectedDate ->
-                datePickerDebt = null
+                if (isBusy || isSettlingId != null) return@PitakaDatePickerDialog
+                isBusy = true
+                datePickerDebtId = null
                 scope.launch {
-                    val res = onUpdateDueDate(debt.debt.id, selectedDate.toEpochDay())
-                    if (res.isFailure) {
-                        errorMessage = res.exceptionOrNull()?.message ?: "Could not update due date."
+                    try {
+                        val res = onUpdateDueDate(debt.debt.id, selectedDate.toEpochDay())
+                        if (res.isFailure) {
+                            errorMessage = res.exceptionOrNull()?.message ?: "Could not update due date."
+                        }
+                    } finally {
+                        isBusy = false
                     }
                 }
             },
-            onDismiss = { datePickerDebt = null },
+            onDismiss = { datePickerDebtId = null },
         )
     }
 
     confirmDeleteDebt?.let { debt ->
         AlertDialog(
-            onDismissRequest = { confirmDeleteDebt = null },
+            onDismissRequest = { if (!isBusy && isSettlingId == null) confirmDeleteDebtId = null },
             shape = MaterialTheme.shapes.large,
             title = { Text("Delete this utang?", style = MaterialTheme.typography.titleLarge) },
             text = {
@@ -1504,7 +1633,8 @@ internal fun PersonUtangSheet(
             },
             dismissButton = {
                 TextButton(
-                    onClick = { confirmDeleteDebt = null },
+                    enabled = !isBusy && isSettlingId == null,
+                    onClick = { confirmDeleteDebtId = null },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text("Cancel")
@@ -1512,12 +1642,19 @@ internal fun PersonUtangSheet(
             },
             confirmButton = {
                 TextButton(
+                    enabled = !isBusy && isSettlingId == null,
                     onClick = {
-                        confirmDeleteDebt = null
+                        if (isBusy || isSettlingId != null) return@TextButton
+                        isBusy = true
+                        confirmDeleteDebtId = null
                         scope.launch {
-                            val res = onDeleteDebt(debt.debt.id)
-                            if (res.isFailure) {
-                                errorMessage = res.exceptionOrNull()?.message ?: "Could not delete utang."
+                            try {
+                                val res = onDeleteDebt(debt.debt.id)
+                                if (res.isFailure) {
+                                    errorMessage = res.exceptionOrNull()?.message ?: "Could not delete utang."
+                                }
+                            } finally {
+                                isBusy = false
                             }
                         }
                     },
@@ -1531,7 +1668,7 @@ internal fun PersonUtangSheet(
 
     confirmDeletePayment?.let { payment ->
         AlertDialog(
-            onDismissRequest = { confirmDeletePayment = null },
+            onDismissRequest = { if (!isBusy && isSettlingId == null) confirmDeletePaymentId = null },
             shape = MaterialTheme.shapes.large,
             title = { Text("Delete this payment?", style = MaterialTheme.typography.titleLarge) },
             text = {
@@ -1541,7 +1678,8 @@ internal fun PersonUtangSheet(
             },
             dismissButton = {
                 TextButton(
-                    onClick = { confirmDeletePayment = null },
+                    enabled = !isBusy && isSettlingId == null,
+                    onClick = { confirmDeletePaymentId = null },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text("Cancel")
@@ -1549,12 +1687,19 @@ internal fun PersonUtangSheet(
             },
             confirmButton = {
                 TextButton(
+                    enabled = !isBusy && isSettlingId == null,
                     onClick = {
-                        confirmDeletePayment = null
+                        if (isBusy || isSettlingId != null) return@TextButton
+                        isBusy = true
+                        confirmDeletePaymentId = null
                         scope.launch {
-                            val res = onDeletePayment(payment.id)
-                            if (res.isFailure) {
-                                errorMessage = res.exceptionOrNull()?.message ?: "Could not delete payment."
+                            try {
+                                val res = onDeletePayment(payment.id)
+                                if (res.isFailure) {
+                                    errorMessage = res.exceptionOrNull()?.message ?: "Could not delete payment."
+                                }
+                            } finally {
+                                isBusy = false
                             }
                         }
                     },
@@ -1726,6 +1871,7 @@ internal fun RecordDebtPaymentSheet(
                 enabled = !isSaving,
                 isLoading = isSaving,
                 onClick = {
+                    if (isSaving) return@PrimaryButton
                     val centavos = Money.parsePesosToCentavos(amountInput)
                     when {
                         centavos == null || centavos <= 0L -> amountError = "Enter an amount above ₱0"
@@ -1733,14 +1879,17 @@ internal fun RecordDebtPaymentSheet(
                             amountError = "Max is ${Money.formatPhp(debt.remainingCentavos)}"
                         selectedWalletId.isBlank() -> errorMessage = "Pick a wallet"
                         else -> {
+                            isSaving = true
                             scope.launch {
-                                isSaving = true
-                                val res = onConfirmPayment(centavos, selectedWalletId, note)
-                                isSaving = false
-                                if (res.isSuccess) {
-                                    onDismiss()
-                                } else {
-                                    errorMessage = res.exceptionOrNull()?.message ?: "Could not save payment."
+                                try {
+                                    val res = onConfirmPayment(centavos, selectedWalletId, note)
+                                    if (res.isSuccess) {
+                                        onDismiss()
+                                    } else {
+                                        errorMessage = res.exceptionOrNull()?.message ?: "Could not save payment."
+                                    }
+                                } finally {
+                                    isSaving = false
                                 }
                             }
                         }

@@ -44,14 +44,12 @@ fun PitakaLogoMark(
     billPeekProgress: Float = 0f,
     billAccentPrimary: Color = Color.Transparent,
     billAccentSecondary: Color = Color.Transparent,
-    sheenProgress: Float = 0f,
     contentDescription: String? = null,
 ) {
     PitakaLogoMark(
         flapProgressProvider = { flapProgress },
         dotScaleProvider = { dotScale },
         billPeekProgressProvider = { billPeekProgress },
-        sheenProgressProvider = { sheenProgress },
         modifier = modifier,
         size = size,
         tileColor = tileColor,
@@ -71,7 +69,7 @@ fun PitakaLogoMark(
     flapProgressProvider: () -> Float,
     dotScaleProvider: () -> Float,
     billPeekProgressProvider: () -> Float,
-    sheenProgressProvider: () -> Float,
+    @Suppress("UNUSED_PARAMETER") sheenProgressProvider: () -> Float = { 0f },
     modifier: Modifier = Modifier,
     size: Dp = 80.dp,
     tileColor: Color = MaterialTheme.colorScheme.primary,
@@ -256,8 +254,6 @@ fun PitakaLogoMark(
                             center = dotCenter,
                         )
                     }
-                    // Preserve sheenProgressProvider call for callers without washing out pastel dark tiles.
-                    sheenProgressProvider()
                 }
             },
     )

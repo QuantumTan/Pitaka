@@ -137,4 +137,30 @@ class ApkVerifierTest {
 
         assertEquals(ApkVerificationResult.Valid, verifier.verify(apk))
     }
+
+    @Test
+    fun failsClosedWhenInstalledPackageMetadataIsUnavailableOrUnsigned() {
+        val apk = createZipStubFile()
+        val missingInstalledVerifier = AndroidApkVerifier(
+            expectedPackageName = "com.pitaka.app",
+            metadataReader = FakeMetadataReader(
+                installed = null,
+                archive = ApkPackageMetadata("com.pitaka.app", 3L, 26, setOf("02a6c86c")),
+            ),
+            deviceSdkInt = 35,
+        )
+        val missingResult = missingInstalledVerifier.verify(apk) as ApkVerificationResult.Invalid
+        assertEquals(UpdateErrorKind.CORRUPT_APK, missingResult.kind)
+
+        val unsignedInstalledVerifier = AndroidApkVerifier(
+            expectedPackageName = "com.pitaka.app",
+            metadataReader = FakeMetadataReader(
+                installed = ApkPackageMetadata("com.pitaka.app", 2L, 26, emptySet()),
+                archive = ApkPackageMetadata("com.pitaka.app", 3L, 26, setOf("02a6c86c")),
+            ),
+            deviceSdkInt = 35,
+        )
+        val unsignedResult = unsignedInstalledVerifier.verify(apk) as ApkVerificationResult.Invalid
+        assertEquals(UpdateErrorKind.CORRUPT_APK, unsignedResult.kind)
+    }
 }

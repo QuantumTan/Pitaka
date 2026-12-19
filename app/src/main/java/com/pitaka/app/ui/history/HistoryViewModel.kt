@@ -2,60 +2,91 @@ package com.pitaka.app.ui.history
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.pitaka.app.data.repository.LabelRepository
 import com.pitaka.app.data.repository.TransactionRepository
 import com.pitaka.app.data.repository.WalletRepository
+import com.pitaka.app.domain.calculator.suspendRunCatching
 import com.pitaka.app.domain.model.CategoryDirection
-import com.pitaka.app.domain.model.DailySpendPoint
 import com.pitaka.app.domain.model.HistoryEntry
 import com.pitaka.app.domain.model.HistoryFilter
 import com.pitaka.app.domain.model.HistoryTypeFilter
+import com.pitaka.app.domain.model.Label
+import com.pitaka.app.domain.model.LabelWithCount
+import com.pitaka.app.domain.model.LedgerPeriodMode
+import com.pitaka.app.domain.model.MonthlySummary
+import com.pitaka.app.domain.model.TransactionRecord
 import com.pitaka.app.domain.model.TransactionType
 import com.pitaka.app.domain.usecase.ObserveHistoryUseCase
-import com.pitaka.app.domain.usecase.ObserveInsightsUseCase
 import com.pitaka.app.domain.usecase.UndoAction
 import com.pitaka.app.ui.app.UiFeedbackBus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class HistoryViewModel(
-    private val observeHistory: ObserveHistoryUseCase,
+    @Suppress("UNUSED_PARAMETER")
+    observeHistory: ObserveHistoryUseCase? = null,
     private val transactionRepository: TransactionRepository,
     walletRepository: WalletRepository,
     private val feedbackBus: UiFeedbackBus,
     initialMonth: YearMonth = YearMonth.now(),
     private val zoneId: ZoneId = ZoneId.systemDefault(),
+    private val labelRepository: LabelRepository? = null,
+    private val queryDebounceMs: Long = 150L,
 ) : ViewModel() {
 
     private val selectedMonth = MutableStateFlow(initialMonth)
     private val filter = MutableStateFlow(HistoryFilter())
 
+    private data class LookupData(
+        val wallets: List<com.pitaka.app.domain.model.WalletWithBalance>,
+        val expCats: List<com.pitaka.app.domain.model.Category>,
+        val incCats: List<com.pitaka.app.domain.model.Category>,
+        val labels: List<LabelWithCount>,
+    )
+
+    private data class RawMonthData(
+        val month: YearMonth,
+        val summary: MonthlySummary,
+        val rawRecords: List<TransactionRecord>,
+        val labelsByTxId: Map<String, List<Label>>,
+    )
+
     private val lookupFlow = combine(
         walletRepository.observeWalletBalances(),
         walletRepository.observeCategories(CategoryDirection.EXPENSE),
         walletRepository.observeCategories(CategoryDirection.INCOME),
-    ) { wallets, expCats, incCats ->
-        Triple(wallets, expCats.filterNot { it.isSystem }, incCats)
+        labelRepository?.observeLabelsWithCount() ?: flowOf(emptyList()),
+    ) { wallets, expCats, incCats, labels ->
+        LookupData(wallets, expCats.filterNot { it.isSystem }, incCats, labels)
     }
 
-    private val monthDataFlow = combine(
+    private val txLabelsFlow = labelRepository?.observeLabelsByTransactionId() ?: flowOf(emptyMap())
+
+    private val rawMonthDataFlow = combine(
         selectedMonth,
-        filter,
-    ) { month, currentFilter -> month to currentFilter }
-        .flatMapLatest { (month, currentFilter) ->
-            val recordsFlow = if (currentFilter.searchAllMonths) {
+        filter.map { it.searchAllMonths }.distinctUntilChanged(),
+    ) { month, searchAllMonths -> month to searchAllMonths }
+        .distinctUntilChanged()
+        .flatMapLatest { (month, searchAllMonths) ->
+            val recordsFlow = if (searchAllMonths) {
                 transactionRepository.observeAllTransactions()
             } else {
                 transactionRepository.observeTransactionsInMonth(month, zoneId)
@@ -63,33 +94,61 @@ class HistoryViewModel(
             combine(
                 transactionRepository.observeMonthlySummary(month, zoneId),
                 recordsFlow,
-            ) { summary, rawRecords ->
-                val entries = ObserveHistoryUseCase.transformAndFilter(rawRecords, currentFilter, zoneId)
-                val dateGroups = buildHistoryDateGroups(entries, zoneId)
-                val dailySpend = ObserveInsightsUseCase.computeDailySpendForMonth(
-                    records = rawRecords,
-                    yearMonth = month,
-                    zoneId = zoneId,
-                    walletId = currentFilter.walletId,
+                txLabelsFlow,
+            ) { summary, rawRecords, labelsByTxId ->
+                RawMonthData(
+                    month = month,
+                    summary = summary,
+                    rawRecords = rawRecords,
+                    labelsByTxId = labelsByTxId,
                 )
-                MonthSnapshot(month, currentFilter, summary, dailySpend, entries, dateGroups)
             }
         }
 
+    private val debouncedQueryFlow = filter
+        .map { it.query }
+        .distinctUntilChanged()
+        .debounce { query ->
+            if (queryDebounceMs <= 0L || query.isBlank()) 0L else queryDebounceMs
+        }
+
+    private val effectiveFilterFlow = combine(
+        filter.map { it.copy(query = "") }.distinctUntilChanged(),
+        debouncedQueryFlow,
+    ) { nonQueryFilter, debouncedQuery ->
+        nonQueryFilter.copy(query = debouncedQuery)
+    }.distinctUntilChanged()
+
+    private val monthDataFlow = combine(
+        rawMonthDataFlow,
+        effectiveFilterFlow,
+    ) { rawData, effectiveFilter ->
+        val entries = ObserveHistoryUseCase.transformAndFilter(
+            rows = rawData.rawRecords,
+            filter = effectiveFilter,
+            zoneId = zoneId,
+            labelsByTransactionId = rawData.labelsByTxId,
+        )
+        val dateGroups = buildHistoryDateGroups(entries, zoneId)
+        MonthSnapshot(rawData.month, rawData.summary, entries, dateGroups)
+    }
+
     val uiState: StateFlow<HistoryUiState> = combine(
         monthDataFlow,
+        filter,
         lookupFlow,
-    ) { snapshot, (wallets, expCats, incCats) ->
+    ) { snapshot, currentFilter, lookup ->
         HistoryUiState(
             selectedMonth = snapshot.month,
-            filter = snapshot.filter,
+            filter = currentFilter,
             monthlySummary = snapshot.summary,
-            dailySpend = snapshot.dailySpend,
+            dailySpend = emptyList(),
             entries = snapshot.entries,
             dateGroups = snapshot.dateGroups,
-            wallets = wallets,
-            expenseCategories = expCats,
-            incomeCategories = incCats,
+            wallets = lookup.wallets,
+            expenseCategories = lookup.expCats,
+            incomeCategories = lookup.incCats,
+            labels = lookup.labels,
             isLoading = false,
         )
     }
@@ -111,6 +170,11 @@ class HistoryViewModel(
     fun selectMonthAndCategory(month: YearMonth, categoryId: String?) {
         selectedMonth.value = month
         filter.value = HistoryFilter(categoryId = categoryId)
+    }
+
+    fun selectMonthAndWallet(month: YearMonth, walletId: String) {
+        selectedMonth.value = month
+        filter.value = HistoryFilter(walletId = walletId)
     }
 
     fun setSearchAllMonths(enabled: Boolean) {
@@ -159,6 +223,20 @@ class HistoryViewModel(
         )
     }
 
+    fun setLabelFilter(labelId: String?) {
+        val current = filter.value.labelId
+        filter.value = filter.value.copy(
+            labelId = if (current == labelId) null else labelId,
+        )
+    }
+
+    fun setPeriodMode(mode: LedgerPeriodMode) {
+        filter.value = filter.value.copy(
+            periodMode = mode,
+            searchAllMonths = if (mode != LedgerPeriodMode.FULL_MONTH) false else filter.value.searchAllMonths,
+        )
+    }
+
     fun toggleDayFilter(epochDay: Long) {
         val current = filter.value.selectedEpochDay
         filter.value = filter.value.copy(
@@ -177,7 +255,7 @@ class HistoryViewModel(
         categoryId: String?,
         note: String,
         occurredAtMillis: Long,
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> = suspendRunCatching {
         transactionRepository.updateTransaction(
             transactionId = transactionId,
             amountCentavos = amountCentavos,
@@ -192,12 +270,12 @@ class HistoryViewModel(
     suspend fun updateTransactionReceipt(
         transactionId: String,
         receiptFileName: String?,
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> = suspendRunCatching {
         transactionRepository.updateReceiptFileName(transactionId, receiptFileName)
         feedbackBus.emit(if (receiptFileName != null) "Receipt attached" else "Receipt removed")
     }
 
-    suspend fun deleteTransaction(transactionId: String): Result<Unit> = runCatching {
+    suspend fun deleteTransaction(transactionId: String): Result<Unit> = suspendRunCatching {
         val result = transactionRepository.deleteTransactionWithUndo(transactionId)
         val message = if (result.keptNextBillCycle) {
             "Entry deleted. Next bill cycle was kept because it was already edited or paid."
@@ -218,7 +296,7 @@ class HistoryViewModel(
         feeCentavos: Long,
         note: String,
         occurredAtMillis: Long,
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> = suspendRunCatching {
         transactionRepository.updateTransferGroup(
             transferGroupId = transferGroupId,
             amountCentavos = amountCentavos,
@@ -229,18 +307,32 @@ class HistoryViewModel(
         feedbackBus.emit("Transfer updated")
     }
 
-    suspend fun deleteTransferGroup(transferGroupId: String): Result<Unit> = runCatching {
-        transactionRepository.deleteTransferGroup(transferGroupId)
-        feedbackBus.emit("Transfer deleted")
+    suspend fun deleteTransferGroup(transferGroupId: String): Result<Unit> = suspendRunCatching {
+        val legId = transactionRepository.observeTransactionsInMonth(selectedMonth.value, zoneId)
+            .first()
+            .firstOrNull { it.transferGroupId == transferGroupId }
+            ?.id
+            ?: transactionRepository.observeAllTransactions()
+                .first()
+                .firstOrNull { it.transferGroupId == transferGroupId }
+                ?.id
+        if (legId != null) {
+            val result = transactionRepository.deleteTransactionWithUndo(legId)
+            feedbackBus.emit(
+                message = "Transfer deleted",
+                undoAction = result.undoSnapshotId?.let { UndoAction.RestoreDeletedEntry(it) },
+            )
+        } else {
+            transactionRepository.deleteTransferGroup(transferGroupId)
+            feedbackBus.emit("Transfer deleted")
+        }
     }.onFailure { err ->
         feedbackBus.emit(err.message ?: "Could not delete transfer")
     }
 
     private data class MonthSnapshot(
         val month: YearMonth,
-        val filter: HistoryFilter,
-        val summary: com.pitaka.app.domain.model.MonthlySummary,
-        val dailySpend: List<DailySpendPoint>,
+        val summary: MonthlySummary,
         val entries: List<HistoryEntry>,
         val dateGroups: List<HistoryDateGroup>,
     )
@@ -259,11 +351,16 @@ internal fun buildHistoryDateGroups(
     return grouped.entries.map { (date, dayEntries) ->
         var dayNet = 0L
         for (entry in dayEntries) {
-            if (entry is HistoryEntry.Single) {
-                when (entry.type) {
-                    TransactionType.INCOME -> dayNet += entry.amountCentavos
-                    TransactionType.EXPENSE -> dayNet -= entry.amountCentavos
-                    else -> Unit
+            when (entry) {
+                is HistoryEntry.Single -> {
+                    when (entry.type) {
+                        TransactionType.INCOME -> dayNet += entry.amountCentavos
+                        TransactionType.EXPENSE -> dayNet -= entry.amountCentavos
+                        else -> Unit
+                    }
+                }
+                is HistoryEntry.Transfer -> {
+                    dayNet -= entry.feeCentavos
                 }
             }
         }

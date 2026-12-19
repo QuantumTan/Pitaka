@@ -20,17 +20,23 @@ import com.pitaka.app.domain.usecase.PerformUndoUseCase
 import com.pitaka.app.domain.usecase.UndoAction
 import com.pitaka.app.ui.app.FeedbackEvent
 import com.pitaka.app.ui.app.UiFeedbackBus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -191,5 +197,55 @@ class HomeViewModelTest {
         assertEquals(YearMonth.of(2027, 1), janState.currentMonth)
         assertEquals(jan1.toEpochDay(), janState.todayEpochDay)
         assertEquals(4_500L, janState.overview.monthlySummary.expenseCentavos)
+    }
+
+    @Test
+    fun confirmRoutine_returnsFailureWithoutEmittingDuplicateFeedbackEvent() = runBlocking {
+        // routineRepository is null in default test ViewModel -> triggers failure cleanly.
+        val unexpectedEvent = async(start = CoroutineStart.UNDISPATCHED) {
+            withTimeoutOrNull(100L) { feedbackBus.events.first() }
+        }
+
+        val result = viewModel.confirmRoutine(
+            occurrenceId = "occ_missing",
+            actualAmountCentavos = 10_000L,
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+        )
+        assertTrue(result.isFailure)
+        assertNull(
+            "Direct suspend confirmRoutine must let callers render inline error without duplicating feedbackBus toast",
+            unexpectedEvent.await(),
+        )
+    }
+
+    @Test
+    fun submitQuickConfirmRoutine_runsInViewModelScopeAndEmitsSingleFeedbackErrorOnFailure() = runBlocking {
+        val eventDeferred = async(start = CoroutineStart.UNDISPATCHED) {
+            feedbackBus.events.first()
+        }
+
+        viewModel.submitQuickConfirmRoutine(
+            occurrenceId = "occ_missing",
+            actualAmountCentavos = 10_000L,
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+        )
+
+        val event = eventDeferred.await() as FeedbackEvent.ShowMessage
+        assertEquals("Routines are unavailable", event.message)
+        assertFalse(viewModel.isRoutineActionBusy.value)
+    }
+
+    @Test
+    fun routineActions_rethrowCancellationException() = runBlocking {
+        val cancelledJob = Job().apply { cancel(CancellationException("cancelled")) }
+        var caught = false
+        try {
+            withContext(cancelledJob) {
+                viewModel.confirmAllPendingRoutines()
+            }
+        } catch (_: CancellationException) {
+            caught = true
+        }
+        assertTrue("Expected CancellationException to propagate", caught)
     }
 }

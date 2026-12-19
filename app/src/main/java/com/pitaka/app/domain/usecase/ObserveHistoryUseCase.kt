@@ -4,6 +4,8 @@ import com.pitaka.app.data.repository.TransactionRepository
 import com.pitaka.app.domain.model.HistoryEntry
 import com.pitaka.app.domain.model.HistoryFilter
 import com.pitaka.app.domain.model.HistoryTypeFilter
+import com.pitaka.app.domain.model.Label
+import com.pitaka.app.domain.model.LedgerPeriodMode
 import com.pitaka.app.domain.model.TransactionRecord
 import com.pitaka.app.domain.model.TransactionType
 import kotlinx.coroutines.flow.Flow
@@ -19,7 +21,7 @@ class ObserveHistoryUseCase(
     operator fun invoke(
         yearMonth: YearMonth,
         filter: HistoryFilter = HistoryFilter(),
-        zoneId: ZoneId = ZoneId.of("UTC"),
+        zoneId: ZoneId = ZoneId.systemDefault(),
     ): Flow<List<HistoryEntry>> {
         return transactionRepository.observeTransactionsInMonth(yearMonth, zoneId).map { rows ->
             transformAndFilter(rows, filter, zoneId)
@@ -31,10 +33,11 @@ class ObserveHistoryUseCase(
             rows: List<TransactionRecord>,
             filter: HistoryFilter,
             zoneId: ZoneId = ZoneId.systemDefault(),
+            labelsByTransactionId: Map<String, List<Label>> = emptyMap(),
         ): List<HistoryEntry> {
             val rawEntries: List<HistoryEntry> =
-                if (filter.type == HistoryTypeFilter.EXPENSES || filter.categoryId != null) {
-                    rows.map { it.toSingleEntry() }
+                if (filter.type == HistoryTypeFilter.EXPENSES || filter.categoryId != null || filter.labelId != null) {
+                    rows.map { it.toSingleEntry(labelsByTransactionId[it.id].orEmpty()) }
                 } else {
                     val groupedTransfers = rows
                         .filter { it.transferGroupId != null }
@@ -65,10 +68,10 @@ class ObserveHistoryUseCase(
                                         ),
                                     )
                                 } else {
-                                    legs.forEach { add(it.toSingleEntry()) }
+                                    legs.forEach { add(it.toSingleEntry(labelsByTransactionId[it.id].orEmpty())) }
                                 }
                             } else {
-                                add(row.toSingleEntry())
+                                add(row.toSingleEntry(labelsByTransactionId[row.id].orEmpty()))
                             }
                         }
                     }
@@ -80,7 +83,7 @@ class ObserveHistoryUseCase(
             }
         }
 
-        private fun TransactionRecord.toSingleEntry(): HistoryEntry.Single = HistoryEntry.Single(
+        private fun TransactionRecord.toSingleEntry(labels: List<Label> = emptyList()): HistoryEntry.Single = HistoryEntry.Single(
             id = id,
             type = type,
             amountCentavos = amountCentavos,
@@ -94,6 +97,7 @@ class ObserveHistoryUseCase(
             debtPaymentId = debtPaymentId,
             transferGroupId = transferGroupId,
             receiptFileName = receiptFileName,
+            labels = labels,
         )
 
         private fun matchesHistoryFilter(
@@ -106,6 +110,15 @@ class ObserveHistoryUseCase(
             if (targetDay != null) {
                 val entryDay = Instant.ofEpochMilli(entry.occurredAtMillis).atZone(zoneId).toLocalDate().toEpochDay()
                 if (entryDay != targetDay) return false
+            }
+
+            if (!filter.searchAllMonths && filter.periodMode != LedgerPeriodMode.FULL_MONTH) {
+                val dayOfMonth = Instant.ofEpochMilli(entry.occurredAtMillis).atZone(zoneId).toLocalDate().dayOfMonth
+                when (filter.periodMode) {
+                    LedgerPeriodMode.KINSENAS_FIRST -> if (dayOfMonth > 15) return false
+                    LedgerPeriodMode.KINSENAS_SECOND -> if (dayOfMonth <= 15) return false
+                    LedgerPeriodMode.FULL_MONTH -> Unit
+                }
             }
 
             val typeMatches = when (filter.type) {
@@ -141,6 +154,11 @@ class ObserveHistoryUseCase(
                 if (!catMatches) return false
             }
 
+            if (filter.labelId != null) {
+                val labelMatches = entry is HistoryEntry.Single && entry.labels.any { it.id == filter.labelId }
+                if (!labelMatches) return false
+            }
+
             if (normalizedQuery.isNotEmpty()) {
                 val searchable = when (entry) {
                     is HistoryEntry.Single -> listOfNotNull(
@@ -148,6 +166,7 @@ class ObserveHistoryUseCase(
                         entry.walletName,
                         entry.note,
                         entry.type.name.replace('_', ' '),
+                        entry.labels.joinToString(" ") { "#${it.name} ${it.name}" }.takeIf { it.isNotBlank() },
                     ).joinToString(" ").lowercase(Locale.US)
 
                     is HistoryEntry.Transfer -> listOf(

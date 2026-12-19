@@ -14,6 +14,8 @@ import com.pitaka.app.domain.model.DebtWithBalance
 import com.pitaka.app.domain.model.Person
 import com.pitaka.app.domain.model.TransactionType
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import java.util.Locale
 import java.util.UUID
@@ -45,6 +47,26 @@ class DebtRepository(
         debtDao.observePaymentsForDebt(debtId).map { rows ->
             rows.map { it.toDomain() }
         }
+
+    fun observePaymentsForDebts(debtIds: List<String>): Flow<Map<String, List<DebtPayment>>> {
+        val distinctIds = debtIds.distinct()
+        if (distinctIds.isEmpty()) return flowOf(emptyMap())
+        if (distinctIds.size <= 900) {
+            return debtDao.observePaymentsForDebts(distinctIds).map { rows ->
+                val grouped = rows.map { it.toDomain() }.groupBy { it.debtId }
+                distinctIds.associateWith { grouped[it].orEmpty() }
+            }
+        }
+        val chunkFlows = distinctIds.chunked(900).map { chunk ->
+            debtDao.observePaymentsForDebts(chunk).map { rows ->
+                rows.map { it.toDomain() }
+            }
+        }
+        return combine(chunkFlows) { lists ->
+            val grouped = lists.asSequence().flatten().groupBy { it.debtId }
+            distinctIds.associateWith { grouped[it].orEmpty() }
+        }
+    }
 
     suspend fun getDueForReminder(
         todayEpochDay: Long,
@@ -193,7 +215,6 @@ class DebtRepository(
 
     suspend fun deleteDebtPayment(paymentId: String) {
         database.withTransaction {
-            val payment = debtDao.getPaymentById(paymentId)
             val linkedTxns = transactionDao.getByDebtPaymentId(paymentId)
             val affectedWallets = linkedTxns
                 .map { it.walletId }
@@ -211,34 +232,32 @@ class DebtRepository(
     }
 
     suspend fun deleteDebt(debtId: String) {
-        var deleted = false
         database.withTransaction {
             val debt = debtDao.getDebtById(debtId) ?: return@withTransaction
+            val originTxn = debt.originTransactionId?.let { transactionDao.getById(it) }
+            val originTxnToDelete = originTxn?.takeIf {
+                it.type == TransactionType.DEBT_LENT || it.type == TransactionType.DEBT_BORROWED
+            }
             val payments = debtDao.getPaymentsForDebt(debtId)
             val paymentIds = payments.map { it.id }
             val repaymentTxns = if (paymentIds.isNotEmpty()) {
-                transactionDao.getByDebtPaymentIds(paymentIds)
+                paymentIds.chunked(900).flatMap { transactionDao.getByDebtPaymentIds(it) }
             } else {
                 emptyList()
             }
 
             val affectedWallets = buildList {
-                debt.originTransactionId?.let { originId ->
-                    transactionDao.getById(originId)?.walletId?.let { add(it) }
-                }
+                originTxnToDelete?.walletId?.let { add(it) }
                 repaymentTxns.forEach { add(it.walletId) }
             }.distinct()
 
             // Deleting debt cascades to debt_payments -> linked repayment transactions.
             debtDao.deleteDebtById(debtId)
-            // Also remove origin transaction if this utang updated a wallet balance.
-            debt.originTransactionId?.let { transactionDao.deleteById(it) }
+            // Only remove origin transaction when it is a dedicated debt-origin entry;
+            // keep KKB split EXPENSE transactions intact.
+            originTxnToDelete?.let { transactionDao.deleteById(it.id) }
 
             affectedWallets.forEach { savingsGuard.assertWithinBalance(it) }
-
-            deleted = true
-        }
-        if (deleted) {
         }
     }
 

@@ -81,20 +81,27 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.pitaka.app.R
+import com.pitaka.app.domain.model.WalletKind
 import com.pitaka.app.ui.auth.AuthScreen
 import com.pitaka.app.ui.auth.AuthViewModel
 import com.pitaka.app.ui.components.AdaptiveMaxContentWidth
@@ -289,9 +296,10 @@ private fun WelcomeIntroStage(
                         .fillMaxWidth()
                         .heightIn(min = 52.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
@@ -303,6 +311,8 @@ private fun WelcomeIntroStage(
                             text = appName,
                             style = PitakaAmountStyles.brandWordmark,
                             color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
 
@@ -430,6 +440,7 @@ private fun WelcomeSlidePage(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
+        val stageSize = if (largeFont) 244.dp else 286.dp
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -452,16 +463,19 @@ private fun WelcomeSlidePage(
                 WelcomeSlide.RESIBO -> WalletDeckResiboStage(
                     isActive = isActive,
                     reducedMotion = reducedMotion,
+                    stageSize = stageSize,
                 )
 
                 WelcomeSlide.KWADERNO -> KwadernoBayadStage(
                     isActive = isActive,
                     reducedMotion = reducedMotion,
+                    stageSize = stageSize,
                 )
 
                 WelcomeSlide.ALKANSYA -> AlkansyaCoinDropStage(
                     isActive = isActive,
                     reducedMotion = reducedMotion,
+                    stageSize = stageSize,
                 )
             }
         }
@@ -510,6 +524,7 @@ private fun WelcomeSlidePage(
 private fun WalletDeckResiboStage(
     isActive: Boolean,
     reducedMotion: Boolean,
+    stageSize: Dp = 286.dp,
 ) {
     val extended = PitakaThemeDefaults.colors
     val colorScheme = MaterialTheme.colorScheme
@@ -570,12 +585,17 @@ private fun WalletDeckResiboStage(
     val bankAccent = extended.vaultHero.warningAccent
     val ewalletColor = extended.ewalletHero.surface
     val ewalletAccent = extended.ewalletHero.onSurface
-    val cashColor = extended.positive
+    val cashColor = extended.walletCardColors(WalletKind.CASH).surface
     val cashAccent = extended.positiveContainer
+    val frontCardLabel = when (frontCardIndex % 3) {
+        0 -> "Cash"
+        1 -> "E-wallet"
+        else -> "Bank"
+    }
 
     Box(
         modifier = Modifier
-            .size(286.dp)
+            .size(stageSize)
             .clip(MaterialTheme.shapes.large)
             .tactilePress(
                 interactionSource = interactionSource,
@@ -591,6 +611,9 @@ private fun WalletDeckResiboStage(
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 frontCardIndex = (frontCardIndex + 1) % 3
             }
+            .semantics {
+                contentDescription = "Interactive wallet deck showing $frontCardLabel card in front with printed receipt"
+            }
             .testTag("onboarding_stage_resibo"),
         contentAlignment = Alignment.Center,
     ) {
@@ -602,8 +625,14 @@ private fun WalletDeckResiboStage(
                     scaleY = shufflePulse.value
                 },
         ) {
-            val cx = size.width / 2f
-            val cy = size.height / 2f + 14.dp.toPx()
+            val basePx = 286.dp.toPx()
+            val stageScale = (size.minDimension / basePx).coerceAtMost(1f)
+            val offsetX = (size.width - basePx * stageScale) / 2f
+            val offsetY = (size.height - basePx * stageScale) / 2f
+            translate(left = offsetX, top = offsetY) {
+                scale(scale = stageScale, pivot = Offset.Zero) {
+            val cx = basePx / 2f
+            val cy = basePx / 2f + 14.dp.toPx()
             val fan = fanProgress.value
             val slip = resiboProgress.value
 
@@ -615,9 +644,9 @@ private fun WalletDeckResiboStage(
                         Color.Transparent,
                     ),
                     center = Offset(cx, cy - 8.dp.toPx()),
-                    radius = size.minDimension * 0.48f,
+                    radius = basePx * 0.48f,
                 ),
-                radius = size.minDimension * 0.48f,
+                radius = basePx * 0.48f,
                 center = Offset(cx, cy - 8.dp.toPx()),
             )
 
@@ -631,7 +660,7 @@ private fun WalletDeckResiboStage(
                 clipRect(
                     left = 0f,
                     top = 0f,
-                    right = size.width,
+                    right = basePx,
                     bottom = cy + 8.dp.toPx(),
                 ) {
                     val slipPath = Path().apply {
@@ -832,6 +861,8 @@ private fun WalletDeckResiboStage(
 
                 drawContext.canvas.restore()
             }
+                }
+            }
         }
     }
 }
@@ -844,6 +875,7 @@ private fun WalletDeckResiboStage(
 private fun KwadernoBayadStage(
     isActive: Boolean,
     reducedMotion: Boolean,
+    stageSize: Dp = 286.dp,
 ) {
     val extended = PitakaThemeDefaults.colors
     val colorScheme = MaterialTheme.colorScheme
@@ -901,9 +933,10 @@ private fun KwadernoBayadStage(
         }
     }
 
+    val stageScale = (stageSize / 286.dp).coerceAtMost(1f)
     Box(
         modifier = Modifier
-            .size(286.dp)
+            .size(stageSize)
             .clip(MaterialTheme.shapes.large)
             .tactilePress(
                 interactionSource = interactionSource,
@@ -922,8 +955,14 @@ private fun KwadernoBayadStage(
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val cx = size.width / 2f
-            val cy = size.height / 2f
+            val basePx = 286.dp.toPx()
+            val drawScale = (size.minDimension / basePx).coerceAtMost(1f)
+            val offsetX = (size.width - basePx * drawScale) / 2f
+            val offsetY = (size.height - basePx * drawScale) / 2f
+            translate(left = offsetX, top = offsetY) {
+                scale(scale = drawScale, pivot = Offset.Zero) {
+            val cx = basePx / 2f
+            val cy = basePx / 2f
 
             // Ambient soft emerald halo
             drawCircle(
@@ -933,9 +972,9 @@ private fun KwadernoBayadStage(
                         Color.Transparent,
                     ),
                     center = Offset(cx, cy),
-                    radius = size.minDimension * 0.48f,
+                    radius = basePx * 0.48f,
                 ),
-                radius = size.minDimension * 0.48f,
+                radius = basePx * 0.48f,
                 center = Offset(cx, cy),
             )
 
@@ -1050,15 +1089,17 @@ private fun KwadernoBayadStage(
                     style = Stroke(width = (3.dp.toPx() * (1f - r)).coerceAtLeast(1f)),
                 )
             }
+                }
+            }
         }
 
         // Physical BAYAD stamp slamming onto the lower-right of the Kwaderno
         Box(
             modifier = Modifier
-                .padding(top = 74.dp, start = 40.dp)
+                .padding(top = 74.dp * stageScale, start = 40.dp * stageScale)
                 .graphicsLayer {
-                    scaleX = stampScale.value
-                    scaleY = stampScale.value
+                    scaleX = stampScale.value * stageScale
+                    scaleY = stampScale.value * stageScale
                     rotationZ = stampRotation.value
                     alpha = stampAlpha.value
                 },
@@ -1080,6 +1121,7 @@ private fun KwadernoBayadStage(
 private fun AlkansyaCoinDropStage(
     isActive: Boolean,
     reducedMotion: Boolean,
+    stageSize: Dp = 286.dp,
 ) {
     val extended = PitakaThemeDefaults.colors
     val haptics = LocalHapticFeedback.current
@@ -1152,10 +1194,11 @@ private fun AlkansyaCoinDropStage(
 
     val hero = extended.alkansyaHero
     val reached = animatedFill >= 0.96f
+    val stageScale = (stageSize / 286.dp).coerceAtMost(1f)
 
     Box(
         modifier = Modifier
-            .size(286.dp)
+            .size(stageSize)
             .clip(MaterialTheme.shapes.large)
             .tactilePress(
                 interactionSource = interactionSource,
@@ -1174,8 +1217,14 @@ private fun AlkansyaCoinDropStage(
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val cx = size.width / 2f
-            val vesselCy = size.height / 2f + 26.dp.toPx()
+            val basePx = 286.dp.toPx()
+            val drawScale = (size.minDimension / basePx).coerceAtMost(1f)
+            val offsetX = (size.width - basePx * drawScale) / 2f
+            val offsetY = (size.height - basePx * drawScale) / 2f
+            translate(left = offsetX, top = offsetY) {
+                scale(scale = drawScale, pivot = Offset.Zero) {
+            val cx = basePx / 2f
+            val vesselCy = basePx / 2f + 26.dp.toPx()
 
             // Warm terracotta ambient halo
             drawCircle(
@@ -1185,9 +1234,9 @@ private fun AlkansyaCoinDropStage(
                         Color.Transparent,
                     ),
                     center = Offset(cx, vesselCy),
-                    radius = size.minDimension * 0.48f,
+                    radius = basePx * 0.48f,
                 ),
-                radius = size.minDimension * 0.48f,
+                radius = basePx * 0.48f,
                 center = Offset(cx, vesselCy),
             )
 
@@ -1206,7 +1255,7 @@ private fun AlkansyaCoinDropStage(
                 val squashX = abs(spinCos).coerceAtLeast(0.22f)
                 val coinR = 17.dp.toPx()
 
-                clipRect(left = 0f, top = 0f, right = size.width, bottom = slotY) {
+                clipRect(left = 0f, top = 0f, right = basePx, bottom = slotY) {
                     val coinCenter = Offset(cx, coinY)
                     scale(scaleX = squashX, scaleY = 1f, pivot = coinCenter) {
                         drawCircle(color = extended.warningContainer, radius = coinR, center = coinCenter)
@@ -1339,9 +1388,9 @@ private fun AlkansyaCoinDropStage(
                     cornerRadius = CornerRadius(3.dp.toPx()),
                 )
 
-                // Subtle center emblem
+                // High-contrast backing circle behind white Peso emblem
                 drawCircle(
-                    color = hero.surface.copy(alpha = 0.22f),
+                    color = hero.footerSurface.copy(alpha = 0.76f),
                     radius = 22.dp.toPx(),
                     center = Offset(cx, vesselCy + 8.dp.toPx()),
                 )
@@ -1350,6 +1399,8 @@ private fun AlkansyaCoinDropStage(
                     radius = 12.dp.toPx(),
                     color = Color.White.copy(alpha = 0.92f),
                 )
+            }
+                }
             }
         }
 
@@ -1360,7 +1411,11 @@ private fun AlkansyaCoinDropStage(
             border = BorderStroke(1.dp, if (reached) extended.positive.copy(alpha = 0.4f) else extended.divider),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 26.dp, bottom = 22.dp),
+                .padding(end = 26.dp * stageScale, bottom = 22.dp * stageScale)
+                .semantics(mergeDescendants = true) {
+                    liveRegion = LiveRegionMode.Polite
+                    stateDescription = if (reached) "Alkansya goal reached" else "Alkansya fill"
+                },
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -1447,6 +1502,7 @@ private fun WelcomePageIndicators(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.semantics {
+            liveRegion = LiveRegionMode.Polite
             contentDescription = "Step ${currentPage + 1} of $pageCount"
         },
     ) {

@@ -37,4 +37,12 @@ class MoneyTest {
         assertNull(Money.parsePesosToCentavos("abc"))
         assertNull(Money.parsePesosToCentavos("12.3.4"))
     }
+
+    @Test
+    fun formatPhp_handlesLongMinAndMaxValueWithoutOverflow() {
+        assertEquals("-₱92,233,720,368,547,758.08", Money.formatPhp(Long.MIN_VALUE))
+        assertEquals("-₱92,233,720,368,547,758.08", Money.formatPhp(Long.MIN_VALUE, showSign = true))
+        assertEquals("₱92,233,720,368,547,758.07", Money.formatPhp(Long.MAX_VALUE))
+        assertEquals("+₱92,233,720,368,547,758.07", Money.formatPhp(Long.MAX_VALUE, showSign = true))
+    }
 }

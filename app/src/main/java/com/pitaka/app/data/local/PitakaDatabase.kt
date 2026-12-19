@@ -10,6 +10,7 @@ import com.pitaka.app.data.local.dao.CategoryBudgetDao
 import com.pitaka.app.data.local.dao.CategoryDao
 import com.pitaka.app.data.local.dao.DebtDao
 import com.pitaka.app.data.local.dao.EntryTemplateDao
+import com.pitaka.app.data.local.dao.LabelDao
 import com.pitaka.app.data.local.dao.RoutineDao
 import com.pitaka.app.data.local.dao.SavingsGoalDao
 import com.pitaka.app.data.local.dao.TransactionDao
@@ -21,12 +22,14 @@ import com.pitaka.app.data.local.entity.CategoryEntity
 import com.pitaka.app.data.local.entity.DebtEntity
 import com.pitaka.app.data.local.entity.DebtPaymentEntity
 import com.pitaka.app.data.local.entity.EntryTemplateEntity
+import com.pitaka.app.data.local.entity.LabelEntity
 import com.pitaka.app.data.local.entity.PersonEntity
 import com.pitaka.app.data.local.entity.RoutineOccurrenceEntity
 import com.pitaka.app.data.local.entity.RoutineRuleEntity
 import com.pitaka.app.data.local.entity.SavingsGoalAllocationEntity
 import com.pitaka.app.data.local.entity.SavingsGoalEntity
 import com.pitaka.app.data.local.entity.TransactionEntity
+import com.pitaka.app.data.local.entity.TransactionLabelCrossRef
 import com.pitaka.app.data.local.entity.WalletEntity
 import com.pitaka.app.data.local.model.LedgerTypeConverters
 
@@ -46,6 +49,8 @@ import com.pitaka.app.data.local.model.LedgerTypeConverters
         CategoryBudgetEntity::class,
         RoutineRuleEntity::class,
         RoutineOccurrenceEntity::class,
+        LabelEntity::class,
+        TransactionLabelCrossRef::class,
     ],
     version = PitakaDatabase.DATABASE_VERSION,
     exportSchema = true,
@@ -61,10 +66,11 @@ abstract class PitakaDatabase : RoomDatabase() {
     abstract fun entryTemplateDao(): EntryTemplateDao
     abstract fun categoryBudgetDao(): CategoryBudgetDao
     abstract fun routineDao(): RoutineDao
+    abstract fun labelDao(): LabelDao
 
     companion object {
         const val DATABASE_NAME: String = "pitaka.db"
-        const val DATABASE_VERSION: Int = 7
+        const val DATABASE_VERSION: Int = 8
         const val ALLOW_DESTRUCTIVE_MIGRATION: Boolean = false
 
         fun create(context: Context): PitakaDatabase {

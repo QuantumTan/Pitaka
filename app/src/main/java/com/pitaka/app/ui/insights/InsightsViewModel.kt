@@ -4,7 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pitaka.app.data.repository.BudgetRepository
 import com.pitaka.app.data.repository.WalletRepository
+import com.pitaka.app.domain.calculator.BalanceTrendCalculator
+import com.pitaka.app.domain.calculator.suspendRunCatching
 import com.pitaka.app.domain.model.BudgetOverview
+import com.pitaka.app.domain.model.BudgetPeriod
 import com.pitaka.app.domain.model.InsightsOverview
 import com.pitaka.app.domain.model.InsightsRange
 import com.pitaka.app.domain.model.MonthlySummary
@@ -36,28 +39,31 @@ class InsightsViewModel(
     private val feedbackBus: UiFeedbackBus? = null,
 ) : ViewModel() {
 
+    private val balanceAnchorMonth: YearMonth = initialAnchorMonth
     private val range = MutableStateFlow(InsightsRange.SIX_MONTHS)
     private val anchorMonth = MutableStateFlow(initialAnchorMonth)
     private val selectedMonth = MutableStateFlow(initialAnchorMonth)
+    private val budgetMonth = MutableStateFlow(initialAnchorMonth)
     private val selectedWalletId = MutableStateFlow<String?>(null)
 
     private val windowRecordsFlow = combine(anchorMonth, range) { anchor, activeRange ->
         anchor to activeRange
     }.flatMapLatest { (anchor, activeRange) ->
-        observeInsights.observeWindowRecords(
-            anchorMonth = anchor,
-            range = activeRange,
+        val overviewFetchStart = anchor.minusMonths(activeRange.monthCount.toLong())
+        val balanceFetchStart = balanceAnchorMonth.minusMonths((activeRange.monthCount - 1).toLong())
+        observeInsights.observeRecordsFrom(
+            startMonth = minOf(overviewFetchStart, balanceFetchStart),
             zoneId = zoneId,
         )
     }
 
-    private val budgetOverviewFlow = selectedMonth.flatMapLatest { month ->
+    private val budgetOverviewFlow = budgetMonth.flatMapLatest { month ->
         observeBudgetOverview?.invoke(yearMonth = month, zoneId = zoneId) ?: flowOf(BudgetOverview())
     }
 
     val uiState: StateFlow<InsightsUiState> = combine(
-        combine(anchorMonth, range, selectedMonth, selectedWalletId) { anchor, activeRange, selected, walletId ->
-            SelectionSnapshot(anchor, activeRange, selected, walletId)
+        combine(anchorMonth, range, selectedMonth, selectedWalletId, budgetMonth) { anchor, activeRange, selected, walletId, activeBudgetMonth ->
+            SelectionSnapshot(anchor, activeRange, selected, walletId, activeBudgetMonth)
         },
         windowRecordsFlow,
         walletRepository.observeWalletBalances(),
@@ -71,14 +77,23 @@ class InsightsViewModel(
             zoneId = zoneId,
             walletId = sel.walletId,
         )
+        val balanceTrend = BalanceTrendCalculator.computeMonthlyTrend(
+            wallets = wallets,
+            recordsSinceStart = records,
+            anchorMonth = balanceAnchorMonth,
+            monthCount = sel.range.monthCount,
+            zoneId = zoneId,
+        )
         InsightsUiState(
             range = sel.range,
             anchorMonth = sel.anchorMonth,
             selectedMonth = overview.selectedMonth,
+            budgetMonth = sel.budgetMonth,
             selectedWalletId = sel.walletId,
             wallets = wallets,
             overview = overview,
             budgetOverview = budgetOverview,
+            balanceTrend = balanceTrend,
             isLoading = false,
         )
     }
@@ -90,6 +105,7 @@ class InsightsViewModel(
             initialValue = InsightsUiState(
                 anchorMonth = initialAnchorMonth,
                 selectedMonth = initialAnchorMonth,
+                budgetMonth = initialAnchorMonth,
                 overview = InsightsOverview(
                     range = InsightsRange.SIX_MONTHS,
                     anchorMonth = initialAnchorMonth,
@@ -121,6 +137,10 @@ class InsightsViewModel(
         selectedMonth.value = month
     }
 
+    fun selectBudgetMonth(month: YearMonth) {
+        budgetMonth.value = month
+    }
+
     fun previousAnchorMonth() {
         val nextAnchor = anchorMonth.value.minusMonths(1)
         anchorMonth.value = nextAnchor
@@ -140,13 +160,20 @@ class InsightsViewModel(
     suspend fun setCategoryBudget(
         categoryId: String,
         monthlyLimitCentavos: Long,
-    ): Result<Unit> = runCatching {
+        periodType: BudgetPeriod = BudgetPeriod.MONTHLY,
+        rolloverEnabled: Boolean = false,
+    ): Result<Unit> = suspendRunCatching {
         val repo = budgetRepository ?: error("Budgets unavailable")
-        repo.setMonthlyLimit(categoryId = categoryId, monthlyLimitCentavos = monthlyLimitCentavos)
+        repo.setMonthlyLimit(
+            categoryId = categoryId,
+            monthlyLimitCentavos = monthlyLimitCentavos,
+            periodType = periodType,
+            rolloverEnabled = rolloverEnabled,
+        )
         feedbackBus?.emit("Budget limit saved")
     }
 
-    suspend fun removeCategoryBudget(categoryId: String): Result<Unit> = runCatching {
+    suspend fun removeCategoryBudget(categoryId: String): Result<Unit> = suspendRunCatching {
         budgetRepository?.removeMonthlyLimit(categoryId)
         feedbackBus?.emit("Budget limit removed")
     }
@@ -169,5 +196,6 @@ class InsightsViewModel(
         val range: InsightsRange,
         val selectedMonth: YearMonth,
         val walletId: String?,
+        val budgetMonth: YearMonth,
     )
 }

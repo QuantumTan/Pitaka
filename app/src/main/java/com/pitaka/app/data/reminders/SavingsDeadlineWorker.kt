@@ -20,12 +20,13 @@ class SavingsDeadlineWorker(
 
     override suspend fun doWork(): Result {
         val app = applicationContext as? PitakaApplication ?: return Result.success()
-        checkAndNotify(
-            context = applicationContext,
-            savingsRepository = app.container.savingsRepository,
-            settingsRepository = app.container.settingsRepository,
-        )
-        return Result.success()
+        return PitakaReminderScheduler.runReminderWork(runAttemptCount) {
+            checkAndNotify(
+                context = applicationContext,
+                savingsRepository = app.container.savingsRepository,
+                settingsRepository = app.container.settingsRepository,
+            )
+        }
     }
 
     companion object {

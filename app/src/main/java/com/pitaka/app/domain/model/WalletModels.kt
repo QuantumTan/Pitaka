@@ -28,12 +28,44 @@ data class Wallet(
     val openingBalanceCentavos: Long,
     val isArchived: Boolean = false,
     val sortOrder: Int = 0,
+    val excludeFromTotal: Boolean = false,
+    val creditLimitCentavos: Long? = null,
+    val statementDayOfMonth: Int? = null,
+    val dueDayOfMonth: Int? = null,
 )
 
 data class WalletWithBalance(
     val wallet: Wallet,
     val balanceCentavos: Long,
-)
+) {
+    val isCreditCard: Boolean
+        get() = wallet.kind == WalletKind.CREDIT_CARD
+
+    /** Amount currently owed on a credit card wallet (>= 0). */
+    val creditOwedCentavos: Long
+        get() = if (isCreditCard) (-balanceCentavos).coerceAtLeast(0L) else 0L
+
+    /** Remaining credit limit available on a credit card wallet when a limit is configured. */
+    val availableCreditCentavos: Long?
+        get() = if (isCreditCard) {
+            wallet.creditLimitCentavos?.let { limit -> (limit - creditOwedCentavos).coerceAtLeast(0L) }
+        } else {
+            null
+        }
+
+    /** Utilization ratio in [0f, 1.5f] when a positive credit limit is configured. */
+    val creditUtilizationFraction: Float?
+        get() = if (isCreditCard) {
+            val limit = wallet.creditLimitCentavos
+            if (limit != null && limit > 0L) {
+                (creditOwedCentavos.toFloat() / limit.toFloat()).coerceIn(0f, 1.5f)
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+}
 
 data class Category(
     val id: String,

@@ -19,7 +19,7 @@ class ObserveSavingsOverviewUseCase(
 ) {
     operator fun invoke(
         currentMonth: YearMonth,
-        zoneId: ZoneId = ZoneId.of("UTC"),
+        zoneId: ZoneId = ZoneId.systemDefault(),
     ): Flow<SavingsOverview> {
         return combine(
             savingsRepository.observeSavingsBreakdown(),
@@ -39,7 +39,7 @@ class ObserveSavingsOverviewUseCase(
             breakdowns: List<SavingsWalletBreakdown>,
             savingsTxns: List<WalletCashFlowPoint>,
             currentMonth: YearMonth,
-            zoneId: ZoneId = ZoneId.of("UTC"),
+            zoneId: ZoneId = ZoneId.systemDefault(),
         ): SavingsOverview {
             val totalOpening = breakdowns.sumOf { it.wallet.openingBalanceCentavos }
             val totalSavings = breakdowns.sumOf { it.walletBalanceCentavos }

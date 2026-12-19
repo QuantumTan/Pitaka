@@ -10,17 +10,32 @@ data class WalletsUiState(
     val isLoading: Boolean = false,
 ) {
     val everydayWallets: List<WalletWithBalance> =
-        wallets.filter { it.wallet.kind != WalletKind.SAVINGS }
+        wallets.filter { it.wallet.kind != WalletKind.SAVINGS && it.wallet.kind != WalletKind.CREDIT_CARD }
+
+    val creditCardWallets: List<WalletWithBalance> =
+        wallets.filter { it.wallet.kind == WalletKind.CREDIT_CARD }
 
     val savingsWallets: List<WalletWithBalance> =
         wallets.filter { it.wallet.kind == WalletKind.SAVINGS }
 
     val everydayTotalCentavos: Long =
-        everydayWallets.sumOf { it.balanceCentavos }
+        everydayWallets
+            .filter { !it.wallet.excludeFromTotal }
+            .sumOf { it.balanceCentavos }
 
     val totalSavingsCentavos: Long =
-        savingsWallets.sumOf { it.balanceCentavos }
+        savingsWallets
+            .filter { !it.wallet.excludeFromTotal }
+            .sumOf { it.balanceCentavos }
+
+    val totalCreditOwedCentavos: Long =
+        creditCardWallets
+            .filter { !it.wallet.excludeFromTotal }
+            .sumOf { it.creditOwedCentavos }
 
     val totalMoneyCentavos: Long =
         everydayTotalCentavos + totalSavingsCentavos
+
+    val netWorthCentavos: Long =
+        totalMoneyCentavos - totalCreditOwedCentavos
 }

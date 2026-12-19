@@ -9,15 +9,18 @@ import com.pitaka.app.data.local.entity.CategoryEntity
 import com.pitaka.app.data.local.entity.DebtEntity
 import com.pitaka.app.data.local.entity.DebtPaymentEntity
 import com.pitaka.app.data.local.entity.EntryTemplateEntity
+import com.pitaka.app.data.local.entity.LabelEntity
 import com.pitaka.app.data.local.entity.PersonEntity
 import com.pitaka.app.data.local.entity.RoutineOccurrenceEntity
 import com.pitaka.app.data.local.entity.RoutineRuleEntity
 import com.pitaka.app.data.local.entity.SavingsGoalAllocationEntity
 import com.pitaka.app.data.local.entity.SavingsGoalEntity
 import com.pitaka.app.data.local.entity.TransactionEntity
+import com.pitaka.app.data.local.entity.TransactionLabelCrossRef
 import com.pitaka.app.data.local.entity.WalletEntity
 import com.pitaka.app.domain.model.BillOccurrenceStatus
 import com.pitaka.app.domain.model.BillRecurrence
+import com.pitaka.app.domain.model.BudgetPeriod
 import com.pitaka.app.domain.model.CategoryDirection
 import com.pitaka.app.domain.model.DebtDirection
 import com.pitaka.app.domain.model.DebtStatus
@@ -26,6 +29,9 @@ import com.pitaka.app.domain.model.PlannedFlowDirection
 import com.pitaka.app.domain.model.RoutineOccurrenceStatus
 import com.pitaka.app.domain.model.TransactionType
 import com.pitaka.app.domain.model.WalletKind
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -62,6 +68,22 @@ data class PitakaBackupData(
     val categoryBudgets: List<CategoryBudgetBackupDto> = emptyList(),
     val routineRules: List<RoutineRuleBackupDto> = emptyList(),
     val routineOccurrences: List<RoutineOccurrenceBackupDto> = emptyList(),
+    val labels: List<LabelBackupDto> = emptyList(),
+    val transactionLabels: List<TransactionLabelBackupDto> = emptyList(),
+)
+
+@Serializable
+data class LabelBackupDto(
+    val id: String,
+    val name: String,
+    val toneIndex: Int = 0,
+    val createdAtMillis: Long,
+)
+
+@Serializable
+data class TransactionLabelBackupDto(
+    val transactionId: String,
+    val labelId: String,
 )
 
 @Serializable
@@ -98,6 +120,8 @@ data class CategoryBudgetBackupDto(
     val categoryId: String,
     val monthlyLimitCentavos: Long,
     val updatedAtMillis: Long,
+    val periodType: String = BudgetPeriod.MONTHLY.name,
+    val rolloverEnabled: Boolean = false,
 )
 
 @Serializable
@@ -121,6 +145,10 @@ data class WalletBackupDto(
     val openingBalanceCentavos: Long,
     val isArchived: Boolean,
     val sortOrder: Int,
+    val excludeFromTotal: Boolean = false,
+    val creditLimitCentavos: Long? = null,
+    val statementDayOfMonth: Int? = null,
+    val dueDayOfMonth: Int? = null,
 )
 
 @Serializable
@@ -227,8 +255,28 @@ data class TransactionBackupDto(
     val receiptFileName: String? = null,
 )
 
+data class ValidatedBackupEntities(
+    val wallets: List<WalletEntity>,
+    val categories: List<CategoryEntity>,
+    val savingsGoals: List<SavingsGoalEntity>,
+    val allocations: List<SavingsGoalAllocationEntity>,
+    val billRules: List<BillRuleEntity>,
+    val billOccurrences: List<BillOccurrenceEntity>,
+    val people: List<PersonEntity>,
+    val debts: List<DebtEntity>,
+    val debtPayments: List<DebtPaymentEntity>,
+    val transactions: List<TransactionEntity>,
+    val entryTemplates: List<EntryTemplateEntity>,
+    val categoryBudgets: List<CategoryBudgetEntity>,
+    val routineRules: List<RoutineRuleEntity>,
+    val routineOccurrences: List<RoutineOccurrenceEntity>,
+    val labels: List<LabelEntity> = emptyList(),
+    val transactionLabels: List<TransactionLabelCrossRef> = emptyList(),
+)
+
 class PitakaBackupManager(
     private val database: PitakaDatabase,
+    internal val workDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private val compactJson = Json {
         encodeDefaults = true
@@ -240,8 +288,8 @@ class PitakaBackupManager(
         ignoreUnknownKeys = false
     }
 
-    suspend fun exportJson(exportedAtMillis: Long = System.currentTimeMillis()): String {
-        val data = database.withTransaction {
+    suspend fun exportBackupData(): PitakaBackupData {
+        return database.withTransaction {
             PitakaBackupData(
                 wallets = database.walletDao().getAll().map {
                     WalletBackupDto(
@@ -251,6 +299,10 @@ class PitakaBackupManager(
                         openingBalanceCentavos = it.openingBalanceCentavos,
                         isArchived = it.isArchived,
                         sortOrder = it.sortOrder,
+                        excludeFromTotal = it.excludeFromTotal,
+                        creditLimitCentavos = it.creditLimitCentavos,
+                        statementDayOfMonth = it.statementDayOfMonth,
+                        dueDayOfMonth = it.dueDayOfMonth,
                     )
                 },
                 categories = database.categoryDao().getAll().map {
@@ -375,6 +427,8 @@ class PitakaBackupManager(
                         categoryId = it.categoryId,
                         monthlyLimitCentavos = it.monthlyLimitCentavos,
                         updatedAtMillis = it.updatedAtMillis,
+                        periodType = it.periodType.name,
+                        rolloverEnabled = it.rolloverEnabled,
                     )
                 },
                 routineRules = database.routineDao().getAllRules().map {
@@ -406,9 +460,26 @@ class PitakaBackupManager(
                         transactionId = it.transactionId,
                     )
                 },
+                labels = database.labelDao().getAllLabels().map {
+                    LabelBackupDto(
+                        id = it.id,
+                        name = it.name,
+                        toneIndex = it.toneIndex,
+                        createdAtMillis = it.createdAtMillis,
+                    )
+                },
+                transactionLabels = database.labelDao().getAllCrossRefs().map {
+                    TransactionLabelBackupDto(
+                        transactionId = it.transactionId,
+                        labelId = it.labelId,
+                    )
+                },
             )
         }
+    }
 
+    suspend fun exportJson(exportedAtMillis: Long = System.currentTimeMillis()): String = withContext(workDispatcher) {
+        val data = exportBackupData()
         val digest = sha256Hex(compactJson.encodeToString(data))
         val envelope = PitakaBackupEnvelope(
             schemaVersion = CURRENT_SCHEMA_VERSION,
@@ -416,7 +487,7 @@ class PitakaBackupManager(
             sha256 = digest,
             data = data,
         )
-        return prettyJson.encodeToString(envelope)
+        prettyJson.encodeToString(envelope)
     }
 
     /**
@@ -424,7 +495,7 @@ class PitakaBackupManager(
      * and referential integrity) BEFORE touching the live database. If anything is invalid,
      * throws [BackupValidationException] and leaves existing data completely untouched.
      */
-    suspend fun restoreFromJson(rawJson: String) {
+    suspend fun restoreFromJson(rawJson: String) = withContext(workDispatcher) {
         val envelope = try {
             compactJson.decodeFromString<PitakaBackupEnvelope>(rawJson)
         } catch (e: Exception) {
@@ -445,7 +516,19 @@ class PitakaBackupManager(
             throw BackupValidationException("Backup file is corrupted or was modified")
         }
 
-        val data = envelope.data
+        restoreFromBackupData(envelope.data)
+    }
+
+    /**
+     * Validates all 14 tables (enums, non-empty wallets/categories, and referential integrity)
+     * in memory and atomically replaces the Room database inside a single transaction.
+     */
+    suspend fun restoreFromBackupData(data: PitakaBackupData) = withContext(workDispatcher) {
+        val validated = validateBackupData(data)
+        applyValidatedEntities(validated)
+    }
+
+    fun validateBackupData(data: PitakaBackupData): ValidatedBackupEntities {
         if (data.wallets.isEmpty()) {
             throw BackupValidationException("Backup has no wallets")
         }
@@ -462,6 +545,10 @@ class PitakaBackupManager(
                     openingBalanceCentavos = it.openingBalanceCentavos,
                     isArchived = it.isArchived,
                     sortOrder = it.sortOrder,
+                    excludeFromTotal = it.excludeFromTotal,
+                    creditLimitCentavos = it.creditLimitCentavos,
+                    statementDayOfMonth = it.statementDayOfMonth,
+                    dueDayOfMonth = it.dueDayOfMonth,
                 )
             }
         } catch (e: Exception) {
@@ -698,6 +785,8 @@ class PitakaBackupManager(
                     categoryId = it.categoryId,
                     monthlyLimitCentavos = it.monthlyLimitCentavos,
                     updatedAtMillis = it.updatedAtMillis,
+                    periodType = runCatching { BudgetPeriod.valueOf(it.periodType) }.getOrDefault(BudgetPeriod.MONTHLY),
+                    rolloverEnabled = it.rolloverEnabled,
                 )
             }
         } catch (e: BackupValidationException) {
@@ -762,11 +851,56 @@ class PitakaBackupManager(
             throw BackupValidationException("Backup contains an invalid routine check-in")
         }
 
-        val nonDebtPaymentTxns = transactions.filter { it.debtPaymentId == null }
-        val debtPaymentTxns = transactions.filter { it.debtPaymentId != null }
+        val labels = data.labels.map {
+            LabelEntity(
+                id = it.id,
+                name = it.name,
+                toneIndex = it.toneIndex,
+                createdAtMillis = it.createdAtMillis,
+            )
+        }
+        val labelIds = labels.map { it.id }.toSet()
+        val transactionLabels = data.transactionLabels.map {
+            if (it.transactionId !in transactionIds) {
+                throw BackupValidationException("Backup label link references missing transaction")
+            }
+            if (it.labelId !in labelIds) {
+                throw BackupValidationException("Backup label link references missing label")
+            }
+            TransactionLabelCrossRef(
+                transactionId = it.transactionId,
+                labelId = it.labelId,
+            )
+        }
+
+        return ValidatedBackupEntities(
+            wallets = wallets,
+            categories = categories,
+            savingsGoals = savingsGoals,
+            allocations = allocations,
+            billRules = billRules,
+            billOccurrences = billOccurrences,
+            people = people,
+            debts = debts,
+            debtPayments = debtPayments,
+            transactions = transactions,
+            entryTemplates = entryTemplates,
+            categoryBudgets = categoryBudgets,
+            routineRules = routineRules,
+            routineOccurrences = routineOccurrences,
+            labels = labels,
+            transactionLabels = transactionLabels,
+        )
+    }
+
+    private suspend fun applyValidatedEntities(validated: ValidatedBackupEntities) {
+        val nonDebtPaymentTxns = validated.transactions.filter { it.debtPaymentId == null }
+        val debtPaymentTxns = validated.transactions.filter { it.debtPaymentId != null }
 
         database.withTransaction {
             // Clear children before parents
+            database.labelDao().deleteAllCrossRefs()
+            database.labelDao().deleteAllLabels()
             database.routineDao().deleteAllOccurrences()
             database.routineDao().deleteAllRules()
             database.categoryBudgetDao().deleteAll()
@@ -783,37 +917,52 @@ class PitakaBackupManager(
             database.walletDao().deleteAll()
 
             // Insert parents before children (preserving Debt <-> Transaction FKs cleanly)
-            database.walletDao().insertAll(wallets)
-            database.categoryDao().insertAll(categories)
-            database.billDao().insertRules(billRules)
-            database.billDao().insertOccurrences(billOccurrences)
-            database.savingsGoalDao().insertGoals(savingsGoals)
-            database.debtDao().insertPeople(people)
+            database.walletDao().insertAll(validated.wallets)
+            database.categoryDao().insertAll(validated.categories)
+            database.billDao().insertRules(validated.billRules)
+            database.billDao().insertOccurrences(validated.billOccurrences)
+            database.savingsGoalDao().insertGoals(validated.savingsGoals)
+            database.debtDao().insertPeople(validated.people)
             database.transactionDao().insertAll(nonDebtPaymentTxns)
-            database.debtDao().insertDebts(debts)
-            database.debtDao().insertPayments(debtPayments)
+            database.debtDao().insertDebts(validated.debts)
+            database.debtDao().insertPayments(validated.debtPayments)
             database.transactionDao().insertAll(debtPaymentTxns)
-            database.savingsGoalDao().insertAllocations(allocations)
-            if (entryTemplates.isNotEmpty()) {
-                database.entryTemplateDao().insertAll(entryTemplates)
+            database.savingsGoalDao().insertAllocations(validated.allocations)
+            if (validated.entryTemplates.isNotEmpty()) {
+                database.entryTemplateDao().insertAll(validated.entryTemplates)
             }
-            if (categoryBudgets.isNotEmpty()) {
-                database.categoryBudgetDao().insertAll(categoryBudgets)
+            if (validated.categoryBudgets.isNotEmpty()) {
+                database.categoryBudgetDao().insertAll(validated.categoryBudgets)
             }
-            if (routineRules.isNotEmpty()) {
-                database.routineDao().insertRules(routineRules)
+            if (validated.routineRules.isNotEmpty()) {
+                database.routineDao().insertRules(validated.routineRules)
             }
-            if (routineOccurrences.isNotEmpty()) {
-                database.routineDao().insertOccurrences(routineOccurrences)
+            if (validated.routineOccurrences.isNotEmpty()) {
+                database.routineDao().insertOccurrences(validated.routineOccurrences)
+            }
+            if (validated.labels.isNotEmpty()) {
+                database.labelDao().insertAllLabels(validated.labels)
+            }
+            if (validated.transactionLabels.isNotEmpty()) {
+                database.labelDao().insertCrossRefs(validated.transactionLabels)
             }
         }
     }
 
-    suspend fun exportTransactionsCsv(zoneId: ZoneId = ZoneId.systemDefault()): String {
+    suspend fun exportTransactionsCsv(zoneId: ZoneId = ZoneId.systemDefault()): String = withContext(workDispatcher) {
         val rows = database.transactionDao().getAllForCsv()
+        val labelNameById = database.labelDao().getAllLabels().associate { it.id to it.name }
+        val labelsByTxnId = database.labelDao().getAllCrossRefs()
+            .groupBy { it.transactionId }
+            .mapValues { (_, refs) ->
+                refs.mapNotNull { labelNameById[it.labelId] }
+                    .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it })
+                    .joinToString("; ")
+            }
         val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US)
         val sb = StringBuilder()
-        sb.appendLine("Date,Type,Category,Wallet,Amount (PHP),Note,Transfer Group")
+        sb.append('\uFEFF')
+        sb.appendLine("Date,Type,Category,Wallet,Amount (PHP),Note,Transfer Group,Labels")
         for (row in rows) {
             val dateStr = Instant.ofEpochMilli(row.occurredAtMillis).atZone(zoneId).format(formatter)
             val signedCentavos = when (row.type) {
@@ -830,23 +979,38 @@ class PitakaBackupManager(
                 TransactionType.ADJUSTMENT_OUT -> -row.amountCentavos
             }
             val amountDecimal = formatPlainDecimal(signedCentavos)
+            val labelsCell = labelsByTxnId[row.id].orEmpty()
             sb.append(csvCell(dateStr)).append(',')
             sb.append(csvCell(row.type.name)).append(',')
-            sb.append(csvCell(row.categoryName.orEmpty())).append(',')
-            sb.append(csvCell(row.walletName)).append(',')
+            sb.append(csvTextCell(row.categoryName.orEmpty())).append(',')
+            sb.append(csvTextCell(row.walletName)).append(',')
             sb.append(csvCell(amountDecimal)).append(',')
-            sb.append(csvCell(row.note)).append(',')
-            sb.appendLine(csvCell(row.transferGroupId.orEmpty()))
+            sb.append(csvTextCell(row.note)).append(',')
+            sb.append(csvTextCell(row.transferGroupId.orEmpty())).append(',')
+            sb.appendLine(csvTextCell(labelsCell))
         }
-        return sb.toString()
+        sb.toString()
     }
 
-    private fun formatPlainDecimal(centavos: Long): String {
-        val sign = if (centavos < 0L) "-" else ""
-        val abs = kotlin.math.abs(centavos)
-        val pesos = abs / 100L
-        val cents = abs % 100L
+    internal fun formatPlainDecimal(centavos: Long): String {
+        val negative = centavos < 0L
+        val sign = if (negative) "-" else ""
+        val absCentavos: ULong = if (negative) 0UL - centavos.toULong() else centavos.toULong()
+        val pesos = (absCentavos / 100UL).toLong()
+        val cents = (absCentavos % 100UL).toLong()
         return String.format(Locale.US, "%s%d.%02d", sign, pesos, cents)
+    }
+
+    private fun csvTextCell(value: String): String {
+        val sanitized = if (isFormulaInjectionRisk(value)) "'$value" else value
+        return csvCell(sanitized)
+    }
+
+    private fun isFormulaInjectionRisk(value: String): Boolean {
+        if (value.isEmpty()) return false
+        if (value[0] in FORMULA_TRIGGER_CHARS) return true
+        val trimmed = value.trimStart()
+        return trimmed.isNotEmpty() && trimmed[0] in FORMULA_TRIGGER_CHARS
     }
 
     private fun csvCell(value: String): String {
@@ -876,5 +1040,6 @@ class PitakaBackupManager(
 
     companion object {
         const val CURRENT_SCHEMA_VERSION = 1
+        private val FORMULA_TRIGGER_CHARS = charArrayOf('=', '+', '-', '@', '\t', '\r')
     }
 }

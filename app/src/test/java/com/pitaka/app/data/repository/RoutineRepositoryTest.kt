@@ -247,4 +247,50 @@ class RoutineRepositoryTest {
         )
         assertTrue(routineRepository.observePendingOccurrences().first().isEmpty())
     }
+
+    @Test
+    fun resumingPausedRoutineAdvancesStartEpochDayAndDoesNotBackfillPausedDays() = runTest {
+        val monday9am = ZonedDateTime.of(2026, 12, 7, 9, 0, 0, 0, zone)
+        val ruleId = routineRepository.createRoutine(
+            title = "Daily jeepney",
+            direction = PlannedFlowDirection.EXPENSE,
+            amountCentavos = 15_00L,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FARE_ID,
+            defaultWalletId = StarterDataSeeder.WALLET_CASH_ID,
+            note = "Commute",
+            daysOfWeekMask = RoutineScheduleCalculator.DAYS_EVERY_DAY,
+            triggerMinuteOfDay = 8 * 60,
+            includeTodayIfPassed = true,
+            now = monday9am,
+        )
+        // Skip Monday's initial pending check-in and pause the routine
+        val mondayOcc = routineRepository.observePendingOccurrences().first().single()
+        routineRepository.skipOccurrence(mondayOcc.occurrence.id)
+        routineRepository.setRoutineActive(ruleId, isActive = false, now = monday9am)
+
+        // Resume 4 days later on Friday Dec 11 at 9:00 AM -> must NOT backfill Tue/Wed/Thu (Dec 8..10)
+        val friday9am = ZonedDateTime.of(2026, 12, 11, 9, 0, 0, 0, zone)
+        routineRepository.setRoutineActive(ruleId, isActive = true, now = friday9am)
+
+        val ruleAfterResume = database.routineDao().getRuleById(ruleId)!!
+        assertEquals(LocalDate.of(2026, 12, 11).toEpochDay(), ruleAfterResume.startEpochDay)
+
+        val pendingOnFriday = routineRepository.observePendingOccurrences().first()
+        assertEquals(
+            listOf(LocalDate.of(2026, 12, 11).toEpochDay()),
+            pendingOnFriday.map { it.occurrence.scheduledEpochDay },
+        )
+
+        // Subsequent catch-up materialization on Saturday Dec 12 still never backfills paused days
+        val saturday9am = ZonedDateTime.of(2026, 12, 12, 9, 0, 0, 0, zone)
+        routineRepository.materializeDueOccurrences(now = saturday9am)
+        val pendingOnSaturday = routineRepository.observePendingOccurrences().first()
+        assertEquals(
+            setOf(
+                LocalDate.of(2026, 12, 11).toEpochDay(),
+                LocalDate.of(2026, 12, 12).toEpochDay(),
+            ),
+            pendingOnSaturday.map { it.occurrence.scheduledEpochDay }.toSet(),
+        )
+    }
 }

@@ -95,6 +95,9 @@ interface DebtDao {
     @Query("SELECT * FROM debt_payments WHERE debtId = :debtId ORDER BY paidAtMillis DESC")
     fun observePaymentsForDebt(debtId: String): Flow<List<DebtPaymentEntity>>
 
+    @Query("SELECT * FROM debt_payments WHERE debtId IN (:debtIds) ORDER BY paidAtMillis DESC")
+    fun observePaymentsForDebts(debtIds: List<String>): Flow<List<DebtPaymentEntity>>
+
     @Query("SELECT * FROM debt_payments WHERE debtId = :debtId")
     suspend fun getPaymentsForDebt(debtId: String): List<DebtPaymentEntity>
 

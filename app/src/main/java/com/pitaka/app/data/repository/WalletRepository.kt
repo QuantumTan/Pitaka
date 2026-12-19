@@ -50,10 +50,23 @@ class WalletRepository(
         name: String,
         kind: WalletKind,
         openingBalanceCentavos: Long = 0L,
+        excludeFromTotal: Boolean = false,
+        creditLimitCentavos: Long? = null,
+        statementDayOfMonth: Int? = null,
+        dueDayOfMonth: Int? = null,
     ): String {
         val cleaned = name.trim()
         require(cleaned.isNotEmpty()) { "Wallet name is required" }
-        require(openingBalanceCentavos >= 0L) { "Opening balance cannot be negative" }
+        if (kind != WalletKind.CREDIT_CARD) {
+            require(openingBalanceCentavos >= 0L) { "Opening balance cannot be negative" }
+        }
+        val cleanCreditLimit = if (kind == WalletKind.CREDIT_CARD) {
+            creditLimitCentavos?.also { require(it > 0L) { "Credit limit must be above ₱0" } }
+        } else {
+            null
+        }
+        val cleanStatementDay = if (kind == WalletKind.CREDIT_CARD) statementDayOfMonth?.coerceIn(1, 31) else null
+        val cleanDueDay = if (kind == WalletKind.CREDIT_CARD) dueDayOfMonth?.coerceIn(1, 31) else null
 
         val id = UUID.randomUUID().toString()
         database.withTransaction {
@@ -66,6 +79,10 @@ class WalletRepository(
                     openingBalanceCentavos = openingBalanceCentavos,
                     isArchived = false,
                     sortOrder = nextSort,
+                    excludeFromTotal = excludeFromTotal,
+                    creditLimitCentavos = cleanCreditLimit,
+                    statementDayOfMonth = cleanStatementDay,
+                    dueDayOfMonth = cleanDueDay,
                 ),
             )
         }
@@ -76,18 +93,47 @@ class WalletRepository(
         walletId: String,
         name: String,
         kind: WalletKind,
+        excludeFromTotal: Boolean = false,
+        creditLimitCentavos: Long? = null,
+        statementDayOfMonth: Int? = null,
+        dueDayOfMonth: Int? = null,
     ) {
         val cleaned = name.trim()
         require(cleaned.isNotEmpty()) { "Wallet name is required" }
+        val cleanCreditLimit = if (kind == WalletKind.CREDIT_CARD) {
+            creditLimitCentavos?.also { require(it > 0L) { "Credit limit must be above ₱0" } }
+        } else {
+            null
+        }
+        val cleanStatementDay = if (kind == WalletKind.CREDIT_CARD) statementDayOfMonth?.coerceIn(1, 31) else null
+        val cleanDueDay = if (kind == WalletKind.CREDIT_CARD) dueDayOfMonth?.coerceIn(1, 31) else null
+
         database.withTransaction {
             val existing = requireNotNull(walletDao.getById(walletId)) { "Wallet not found" }
+            if (existing.kind == WalletKind.CREDIT_CARD &&
+                kind != WalletKind.CREDIT_CARD &&
+                existing.openingBalanceCentavos < 0L
+            ) {
+                throw IllegalArgumentException(
+                    "Clear the credit card's negative starting balance before changing wallet type",
+                )
+            }
             if (existing.kind == WalletKind.SAVINGS && kind != WalletKind.SAVINGS) {
                 val allocated = savingsGoalDao.getTotalAllocatedInWalletCentavos(walletId)
                 require(allocated <= 0L) {
                     "Release savings goal allocations before changing this wallet out of Savings"
                 }
+                savingsGoalDao.archiveActiveGoalsForWallet(walletId)
             }
-            walletDao.updateDetails(walletId = walletId, name = cleaned, kind = kind)
+            walletDao.updateDetails(
+                walletId = walletId,
+                name = cleaned,
+                kind = kind,
+                excludeFromTotal = excludeFromTotal,
+                creditLimitCentavos = cleanCreditLimit,
+                statementDayOfMonth = cleanStatementDay,
+                dueDayOfMonth = cleanDueDay,
+            )
         }
     }
 
@@ -114,9 +160,11 @@ class WalletRepository(
         walletId: String,
         openingBalanceCentavos: Long,
     ) {
-        require(openingBalanceCentavos >= 0L) { "Opening balance cannot be negative" }
         database.withTransaction {
-            requireNotNull(walletDao.getById(walletId)) { "Wallet not found" }
+            val wallet = requireNotNull(walletDao.getById(walletId)) { "Wallet not found" }
+            if (wallet.kind != WalletKind.CREDIT_CARD) {
+                require(openingBalanceCentavos >= 0L) { "Opening balance cannot be negative" }
+            }
             walletDao.updateOpeningBalance(walletId, openingBalanceCentavos)
             savingsGuard.assertWithinBalance(walletId)
         }
@@ -125,12 +173,12 @@ class WalletRepository(
     suspend fun updateOpeningBalancesBatch(
         balancesByWalletId: Map<String, Long>,
     ) {
-        balancesByWalletId.values.forEach { centavos ->
-            require(centavos >= 0L) { "Opening balance cannot be negative" }
-        }
         database.withTransaction {
             balancesByWalletId.forEach { (walletId, centavos) ->
-                requireNotNull(walletDao.getById(walletId)) { "Wallet not found" }
+                val wallet = requireNotNull(walletDao.getById(walletId)) { "Wallet not found" }
+                if (wallet.kind != WalletKind.CREDIT_CARD) {
+                    require(centavos >= 0L) { "Opening balance cannot be negative" }
+                }
                 walletDao.updateOpeningBalance(walletId, centavos)
                 savingsGuard.assertWithinBalance(walletId)
             }

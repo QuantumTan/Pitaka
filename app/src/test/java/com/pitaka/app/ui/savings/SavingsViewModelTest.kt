@@ -13,11 +13,15 @@ import com.pitaka.app.domain.model.GoalAllocationDirection
 import com.pitaka.app.domain.usecase.ObserveSavingsOverviewUseCase
 import com.pitaka.app.ui.app.FeedbackEvent
 import com.pitaka.app.ui.app.UiFeedbackBus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -232,5 +236,28 @@ class SavingsViewModelTest {
         }
         assertEquals(jan2027, janState.currentMonth)
         assertEquals(35_000L, janState.savingsOverview.thisMonthFlow.addedCentavos)
+    }
+
+    @Test
+    fun createSavingsGoal_rethrowsCancellationExceptionInsteadOfSwallowing() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        var caughtCancellation = false
+        var returnedResult: Result<Unit>? = null
+        val job = launch {
+            currentCoroutineContext().cancel()
+            try {
+                returnedResult = viewModel.createSavingsGoal(
+                    walletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+                    name = "Laptop",
+                    targetCentavos = 500_000L,
+                    deadlineEpochDay = null,
+                )
+            } catch (_: CancellationException) {
+                caughtCancellation = true
+            }
+        }
+        job.join()
+        assertTrue("Expected CancellationException to be rethrown", caughtCancellation)
+        assertEquals(null, returnedResult)
     }
 }

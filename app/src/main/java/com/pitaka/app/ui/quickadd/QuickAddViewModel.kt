@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pitaka.app.data.media.ReceiptStorageManager
 import com.pitaka.app.data.repository.DebtRepository
+import com.pitaka.app.data.repository.LabelRepository
 import com.pitaka.app.data.repository.SettingsRepository
 import com.pitaka.app.data.repository.TemplateRepository
 import com.pitaka.app.data.repository.TransactionRepository
@@ -39,6 +40,7 @@ class QuickAddViewModel(
     private val templateRepository: TemplateRepository? = null,
     observeBudgetOverview: ObserveBudgetOverviewUseCase? = null,
     private val debtRepository: DebtRepository? = null,
+    private val labelRepository: LabelRepository? = null,
 ) : ViewModel() {
 
     private val currentMonth = MutableStateFlow(YearMonth.now())
@@ -150,22 +152,24 @@ class QuickAddViewModel(
         val cleanPerson = splitPersonName.trim()
         require(cleanPerson.isNotEmpty()) { "Enter who owes you for the KKB split" }
         require(splitShareCentavos in 1L..amountCentavos) { "Split share must be within the total expense" }
+        val (cleanNote, tagNames) = extractHashtags(note)
         val state = uiState.value
         val catName = state.expenseCategories.firstOrNull { it.id == categoryId }?.name ?: "Expense"
         val walletName = state.wallets.firstOrNull { it.wallet.id == walletId }?.wallet?.name ?: "Wallet"
-        val debtNote = if (note.isNotBlank()) "KKB: ${note.trim()}" else "KKB: $catName"
+        val debtNote = if (cleanNote.isNotBlank()) "KKB: ${cleanNote.trim()}" else "KKB: $catName"
         val receipt = pendingReceiptFileName
         val (txId, debtId) = transactionRepository.recordExpenseWithKkbSplit(
             walletId = walletId,
             categoryId = categoryId,
             amountCentavos = amountCentavos,
-            note = note,
+            note = cleanNote,
             occurredAtMillis = occurredAtMillis,
             splitPersonName = cleanPerson,
             splitShareCentavos = splitShareCentavos,
             debtNote = debtNote,
             receiptFileName = receipt,
         )
+        attachTagsIfPresent(txId, tagNames)
         pendingReceiptFileName = null
         settingsRepository.setLastUsedWalletId(walletId)
 
@@ -189,15 +193,17 @@ class QuickAddViewModel(
         note: String,
         occurredAtMillis: Long,
     ): Result<Unit> = runCatching {
+        val (cleanNote, tagNames) = extractHashtags(note)
         val receipt = pendingReceiptFileName
         val id = transactionRepository.recordExpense(
             walletId = walletId,
             categoryId = categoryId,
             amountCentavos = amountCentavos,
-            note = note,
+            note = cleanNote,
             occurredAtMillis = occurredAtMillis,
             receiptFileName = receipt,
         )
+        attachTagsIfPresent(id, tagNames)
         pendingReceiptFileName = null
         settingsRepository.setLastUsedWalletId(walletId)
         val state = uiState.value
@@ -210,7 +216,7 @@ class QuickAddViewModel(
             receiptSlip = PrintedReceiptSlip(
                 id = System.nanoTime(),
                 title = catName,
-                subtitle = if (note.isNotBlank()) "$walletName, ${note.trim()}" else walletName,
+                subtitle = if (cleanNote.isNotBlank()) "$walletName, ${cleanNote.trim()}" else walletName,
                 amountText = formatted,
                 isPositive = false,
             ),
@@ -224,15 +230,17 @@ class QuickAddViewModel(
         note: String,
         occurredAtMillis: Long,
     ): Result<Unit> = runCatching {
+        val (cleanNote, tagNames) = extractHashtags(note)
         val receipt = pendingReceiptFileName
         val id = transactionRepository.recordIncome(
             walletId = walletId,
             categoryId = categoryId,
             amountCentavos = amountCentavos,
-            note = note,
+            note = cleanNote,
             occurredAtMillis = occurredAtMillis,
             receiptFileName = receipt,
         )
+        attachTagsIfPresent(id, tagNames)
         pendingReceiptFileName = null
         settingsRepository.setLastUsedWalletId(walletId)
         val state = uiState.value
@@ -245,11 +253,38 @@ class QuickAddViewModel(
             receiptSlip = PrintedReceiptSlip(
                 id = System.nanoTime(),
                 title = catName,
-                subtitle = if (note.isNotBlank()) "$walletName, ${note.trim()}" else walletName,
+                subtitle = if (cleanNote.isNotBlank()) "$walletName, ${cleanNote.trim()}" else walletName,
                 amountText = formatted,
                 isPositive = true,
             ),
         )
+    }
+
+    private suspend fun attachTagsIfPresent(transactionId: String, tagNames: List<String>) {
+        val repo = labelRepository ?: return
+        if (tagNames.isEmpty()) return
+        val labelIds = repo.resolveOrCreateLabelIds(tagNames)
+        if (labelIds.isNotEmpty()) {
+            repo.setLabelsForTransaction(transactionId, labelIds)
+        }
+    }
+
+    private fun extractHashtags(rawNote: String): Pair<String, List<String>> {
+        if (!rawNote.contains('#')) return rawNote to emptyList()
+        val tokens = rawNote.trim().split(Regex("\\s+"))
+        val kept = mutableListOf<String>()
+        val tags = mutableListOf<String>()
+        for (token in tokens) {
+            if (token.startsWith("#") && token.length > 1) {
+                val cleaned = LabelRepository.normalizeLabelName(token)
+                if (cleaned.isNotEmpty()) {
+                    tags.add(cleaned)
+                    continue
+                }
+            }
+            kept.add(token)
+        }
+        return kept.joinToString(" ") to tags
     }
 
     suspend fun saveTransfer(

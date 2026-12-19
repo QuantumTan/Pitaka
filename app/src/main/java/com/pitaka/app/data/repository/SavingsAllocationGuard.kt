@@ -20,7 +20,7 @@ internal class SavingsAllocationGuard(
         if (wallet.kind != WalletKind.SAVINGS) return
         val balance = walletDao.getBalanceCentavos(walletId) ?: 0L
         val totalAllocated = savingsGoalDao.getTotalAllocatedInWalletCentavos(walletId)
-        if (totalAllocated > balance) {
+        if (totalAllocated > 0L && totalAllocated > balance) {
             throw SavingsGoalOverAllocatedException(
                 walletName = wallet.name,
                 walletBalanceCentavos = balance,

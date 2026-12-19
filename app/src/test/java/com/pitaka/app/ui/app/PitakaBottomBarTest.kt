@@ -53,8 +53,10 @@ class PitakaBottomBarTest {
             }
         }
 
-        assertEquals("Bills", PitakaTab.BILLS_UTANG.dockLabel)
-        assertEquals("Bills & Utang", PitakaTab.BILLS_UTANG.label)
+        assertEquals("Plan", PitakaTab.PLAN.dockLabel)
+        assertEquals("Plan", PitakaTab.PLAN.label)
+        assertEquals("Ledger", PitakaTab.LEDGER.label)
+        assertEquals("Stats", PitakaTab.STATS.label)
 
         PitakaTab.entries.forEach { tab ->
             val node = composeRule.onNodeWithContentDescription(tab.label)
@@ -99,18 +101,18 @@ class PitakaBottomBarTest {
         assertEquals(PitakaTab.HOME, selected)
         assertEquals(listOf(PitakaTab.HOME), reselected)
 
-        // Tap History -> switches tab, does not fire reselect
-        composeRule.onNodeWithContentDescription("History").performClick()
+        // Tap Ledger -> switches tab, does not fire reselect
+        composeRule.onNodeWithContentDescription("Ledger").performClick()
         composeRule.waitForIdle()
-        assertEquals(PitakaTab.HISTORY, selected)
+        assertEquals(PitakaTab.LEDGER, selected)
         assertEquals(listOf(PitakaTab.HOME), reselected)
-        composeRule.onNodeWithContentDescription("History").assertIsSelected()
+        composeRule.onNodeWithContentDescription("Ledger").assertIsSelected()
         composeRule.onNodeWithContentDescription("Home").assertIsNotSelected()
 
-        // Re-tap History -> fires reselect
-        composeRule.onNodeWithContentDescription("History").performClick()
+        // Re-tap Ledger -> fires reselect
+        composeRule.onNodeWithContentDescription("Ledger").performClick()
         composeRule.waitForIdle()
-        assertEquals(listOf(PitakaTab.HOME, PitakaTab.HISTORY), reselected)
+        assertEquals(listOf(PitakaTab.HOME, PitakaTab.LEDGER), reselected)
     }
 
     @OptIn(ExperimentalTestApi::class)
@@ -122,7 +124,7 @@ class PitakaBottomBarTest {
         composeRule.setContent {
             PitakaTheme(darkTheme = true) {
                 PitakaBottomBar(
-                    selectedTab = PitakaTab.BILLS_UTANG,
+                    selectedTab = PitakaTab.PLAN,
                     reducedMotion = true,
                     onSelectTab = {},
                     onOpenQuickAdd = { quickAddCount++ },
@@ -160,7 +162,7 @@ class PitakaBottomBarTest {
             ) {
                 PitakaTheme(darkTheme = false) {
                     PitakaBottomBar(
-                        selectedTab = PitakaTab.SAVINGS,
+                        selectedTab = PitakaTab.STATS,
                         reducedMotion = true,
                         onSelectTab = {},
                         onOpenQuickAdd = {},
@@ -170,7 +172,7 @@ class PitakaBottomBarTest {
             }
         }
 
-        val orderedDescriptions = listOf("Home", "History", "Add entry", "Bills & Utang", "Savings")
+        val orderedDescriptions = listOf("Home", "Ledger", "Add entry", "Plan", "Stats")
         val bounds = orderedDescriptions.map { desc ->
             composeRule.onNodeWithContentDescription(desc).apply {
                 assertIsDisplayed()
@@ -202,7 +204,7 @@ class PitakaBottomBarTest {
 
         composeRule.onNodeWithTag("pitaka_overdue_badge", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("3").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Bills & Utang, 3 overdue items").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Plan, 3 overdue items").assertIsDisplayed()
     }
 
     @Test
@@ -210,7 +212,7 @@ class PitakaBottomBarTest {
         composeRule.setContent {
             PitakaTheme(darkTheme = true) {
                 PitakaBottomBar(
-                    selectedTab = PitakaTab.BILLS_UTANG,
+                    selectedTab = PitakaTab.PLAN,
                     reducedMotion = true,
                     overdueCount = 12,
                     onSelectTab = {},
@@ -221,7 +223,7 @@ class PitakaBottomBarTest {
         }
 
         composeRule.onNodeWithText("9+").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Bills & Utang, 12 overdue items").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Plan, 12 overdue items").assertIsDisplayed()
     }
 
     @Test
@@ -240,6 +242,6 @@ class PitakaBottomBarTest {
         }
 
         composeRule.onNodeWithText("1").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Bills & Utang, 1 overdue item").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Plan, 1 overdue item").assertIsDisplayed()
     }
 }

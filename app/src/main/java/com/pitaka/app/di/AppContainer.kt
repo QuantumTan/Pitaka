@@ -12,6 +12,7 @@ import com.pitaka.app.data.backup.PitakaBackupManager
 import com.pitaka.app.data.local.PitakaDatabase
 import com.pitaka.app.data.media.ReceiptStorageManager
 import com.pitaka.app.data.preferences.PitakaPreferences
+import com.pitaka.app.data.reminders.PitakaReminderScheduler
 import com.pitaka.app.data.reminders.ReminderCheckRunner
 import com.pitaka.app.data.repository.AppUpdateRepository
 import com.pitaka.app.data.repository.AuthRepository
@@ -19,6 +20,7 @@ import com.pitaka.app.data.repository.BackupRepository
 import com.pitaka.app.data.repository.BillRepository
 import com.pitaka.app.data.repository.BudgetRepository
 import com.pitaka.app.data.repository.DebtRepository
+import com.pitaka.app.data.repository.LabelRepository
 import com.pitaka.app.data.repository.PreferencesUpdateStore
 import com.pitaka.app.data.repository.RoutineRepository
 import com.pitaka.app.data.repository.SavingsRepository
@@ -26,6 +28,19 @@ import com.pitaka.app.data.repository.SettingsRepository
 import com.pitaka.app.data.repository.TemplateRepository
 import com.pitaka.app.data.repository.TransactionRepository
 import com.pitaka.app.data.repository.WalletRepository
+import com.pitaka.app.data.sync.AndroidConnectivityMonitor
+import com.pitaka.app.data.sync.CloudSyncManager
+import com.pitaka.app.data.sync.CloudSyncWorkScheduler
+import com.pitaka.app.data.sync.ConnectivityMonitor
+import com.pitaka.app.data.sync.FileSyncBaseSnapshotStore
+import com.pitaka.app.data.sync.FirestoreSyncRemoteDataSource
+import com.pitaka.app.data.sync.NoOpCloudSyncWorkScheduler
+import com.pitaka.app.data.sync.NoOpSyncRemoteDataSource
+import com.pitaka.app.data.sync.StaticConnectivityMonitor
+import com.pitaka.app.data.sync.SyncBaseSnapshotStore
+import com.pitaka.app.data.sync.SyncRemoteDataSource
+import com.pitaka.app.data.sync.WorkManagerCloudSyncScheduler
+import com.pitaka.app.ui.widget.PitakaQuickWidgetProvider
 import com.pitaka.app.data.update.AndroidApkVerifier
 import com.pitaka.app.data.update.ApkDownloader
 import com.pitaka.app.data.update.ApkInstaller
@@ -50,6 +65,7 @@ import com.pitaka.app.ui.quickadd.QuickAddViewModel
 import com.pitaka.app.ui.routines.RoutinesViewModel
 import com.pitaka.app.ui.savings.SavingsViewModel
 import com.pitaka.app.ui.settings.SettingsViewModel
+import com.pitaka.app.ui.wallets.WalletDetailViewModel
 import com.pitaka.app.ui.wallets.WalletsViewModel
 
 /**
@@ -80,6 +96,7 @@ class AppContainer(
     val templateRepository: TemplateRepository by lazy { TemplateRepository(database) }
     val budgetRepository: BudgetRepository by lazy { BudgetRepository(database) }
     val routineRepository: RoutineRepository by lazy { RoutineRepository(database) }
+    val labelRepository: LabelRepository by lazy { LabelRepository(database) }
     val settingsRepository: SettingsRepository by lazy { SettingsRepository(preferences) }
     val authDataSource: AuthDataSource by lazy {
         if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
@@ -92,6 +109,54 @@ class AppContainer(
         AuthRepository(
             dataSource = authDataSource,
             settingsRepository = settingsRepository,
+        )
+    }
+    val connectivityMonitor: ConnectivityMonitor by lazy {
+        if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+            StaticConnectivityMonitor(initialOnline = true)
+        } else {
+            AndroidConnectivityMonitor(appContext)
+        }
+    }
+    val syncRemoteDataSource: SyncRemoteDataSource by lazy {
+        if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+            NoOpSyncRemoteDataSource()
+        } else {
+            FirestoreSyncRemoteDataSource(appContext)
+        }
+    }
+    val syncBaseSnapshotStore: SyncBaseSnapshotStore by lazy {
+        FileSyncBaseSnapshotStore(File(appContext.filesDir, "sync"))
+    }
+    val cloudSyncWorkScheduler: CloudSyncWorkScheduler by lazy {
+        if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+            NoOpCloudSyncWorkScheduler
+        } else {
+            WorkManagerCloudSyncScheduler(appContext)
+        }
+    }
+    val cloudSyncManager: CloudSyncManager by lazy {
+        CloudSyncManager(
+            database = database,
+            backupManager = backupManager,
+            preferences = preferences,
+            authRepository = authRepository,
+            remoteDataSource = syncRemoteDataSource,
+            baseSnapshotStore = syncBaseSnapshotStore,
+            connectivityMonitor = connectivityMonitor,
+            workScheduler = cloudSyncWorkScheduler,
+            hasExistingUserData = ::hasExistingUserData,
+            onRemoteSnapshotApplied = {
+                runCatching { PitakaQuickWidgetProvider.requestUpdate(appContext) }
+                runCatching {
+                    PitakaReminderScheduler.syncAll(
+                        context = appContext,
+                        settings = settingsRepository,
+                        replaceExisting = true,
+                    )
+                }
+            },
+            appVersion = BuildConfig.VERSION_NAME,
         )
     }
     val backupRepository: BackupRepository by lazy {
@@ -131,6 +196,7 @@ class AppContainer(
             walletRepository = walletRepository,
             budgetRepository = budgetRepository,
             transactionRepository = transactionRepository,
+            settingsRepository = settingsRepository,
         )
     }
 
@@ -181,10 +247,48 @@ class AppContainer(
 
     suspend fun hasExistingUserData(): Boolean {
         if (database.transactionDao().countAll() > 0) return true
-        if (database.walletDao().getAll().any { it.openingBalanceCentavos != 0L }) return true
+        val starterWalletIds = setOf(
+            com.pitaka.app.data.local.StarterDataSeeder.WALLET_CASH_ID,
+            com.pitaka.app.data.local.StarterDataSeeder.WALLET_GCASH_ID,
+            com.pitaka.app.data.local.StarterDataSeeder.WALLET_SAVINGS_ID,
+        )
+        if (
+            database.walletDao().getAll().any { wallet ->
+                wallet.id !in starterWalletIds ||
+                    wallet.openingBalanceCentavos != 0L ||
+                    wallet.isArchived ||
+                    wallet.excludeFromTotal ||
+                    wallet.kind == com.pitaka.app.domain.model.WalletKind.CREDIT_CARD ||
+                    wallet.creditLimitCentavos != null ||
+                    wallet.statementDayOfMonth != null ||
+                    wallet.dueDayOfMonth != null
+            }
+        ) {
+            return true
+        }
+        val starterCategoryIds = setOf(
+            com.pitaka.app.data.local.StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            com.pitaka.app.data.local.StarterDataSeeder.CAT_EXPENSE_FARE_ID,
+            com.pitaka.app.data.local.StarterDataSeeder.CAT_EXPENSE_SCHOOL_ID,
+            com.pitaka.app.data.local.StarterDataSeeder.CAT_EXPENSE_LOAD_ID,
+            com.pitaka.app.data.local.StarterDataSeeder.CAT_EXPENSE_BILLS_ID,
+            com.pitaka.app.data.local.StarterDataSeeder.CAT_EXPENSE_PERSONAL_ID,
+            com.pitaka.app.data.local.StarterDataSeeder.CAT_EXPENSE_OTHER_ID,
+            com.pitaka.app.data.local.StarterDataSeeder.CAT_EXPENSE_TRANSFER_FEES_ID,
+            com.pitaka.app.data.local.StarterDataSeeder.CAT_INCOME_ALLOWANCE_ID,
+            com.pitaka.app.data.local.StarterDataSeeder.CAT_INCOME_SALARY_ID,
+            com.pitaka.app.data.local.StarterDataSeeder.CAT_INCOME_SIDELINE_ID,
+            com.pitaka.app.data.local.StarterDataSeeder.CAT_INCOME_GIFT_ID,
+            com.pitaka.app.data.local.StarterDataSeeder.CAT_INCOME_OTHER_ID,
+        )
+        if (database.categoryDao().getAll().any { !it.isSystem && it.id !in starterCategoryIds }) return true
         if (database.billDao().getAllRules().isNotEmpty()) return true
         if (database.debtDao().getAllPeople().isNotEmpty()) return true
         if (database.savingsGoalDao().getAllGoals().isNotEmpty()) return true
+        if (database.routineDao().getAllRules().isNotEmpty()) return true
+        if (database.entryTemplateDao().getAll().isNotEmpty()) return true
+        if (database.categoryBudgetDao().getAll().isNotEmpty()) return true
+        if (database.labelDao().getAllLabels().isNotEmpty()) return true
         return false
     }
 
@@ -198,6 +302,7 @@ class AppContainer(
                     feedbackBus = feedbackBus,
                     appUpdateRepository = appUpdateRepository,
                     authRepository = authRepository,
+                    cloudSyncManager = cloudSyncManager,
                     hasExistingUserData = ::hasExistingUserData,
                 ) as T
 
@@ -221,6 +326,7 @@ class AppContainer(
                     transactionRepository = transactionRepository,
                     walletRepository = walletRepository,
                     feedbackBus = feedbackBus,
+                    labelRepository = labelRepository,
                 ) as T
 
                 modelClass.isAssignableFrom(DuesViewModel::class.java) -> DuesViewModel(
@@ -245,6 +351,11 @@ class AppContainer(
                     settingsRepository = settingsRepository,
                 ) as T
 
+                modelClass.isAssignableFrom(WalletDetailViewModel::class.java) -> WalletDetailViewModel(
+                    walletRepository = walletRepository,
+                    observeHistory = observeHistory,
+                ) as T
+
                 modelClass.isAssignableFrom(QuickAddViewModel::class.java) -> QuickAddViewModel(
                     walletRepository = walletRepository,
                     transactionRepository = transactionRepository,
@@ -253,6 +364,7 @@ class AppContainer(
                     templateRepository = templateRepository,
                     observeBudgetOverview = observeBudgetOverview,
                     debtRepository = debtRepository,
+                    labelRepository = labelRepository,
                 ) as T
 
                 modelClass.isAssignableFrom(SettingsViewModel::class.java) -> SettingsViewModel(
@@ -265,6 +377,7 @@ class AppContainer(
                     transactionRepository = transactionRepository,
                     appUpdateRepository = appUpdateRepository,
                     authRepository = authRepository,
+                    cloudSyncManager = cloudSyncManager,
                 ) as T
 
                 modelClass.isAssignableFrom(InsightsViewModel::class.java) -> InsightsViewModel(

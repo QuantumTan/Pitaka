@@ -5,9 +5,12 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ListenableWorker
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.pitaka.app.data.preferences.PitakaPreferences
 import com.pitaka.app.data.repository.SettingsRepository
+import com.pitaka.app.domain.calculator.suspendRunCatching
 import java.time.DayOfWeek
 import java.time.Duration
+import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
 
@@ -19,6 +22,23 @@ object PitakaReminderScheduler {
     const val WORK_SAVINGS = "pitaka_daily_savings_reminders"
 
     private val MIN_INITIAL_DELAY_MILLIS = TimeUnit.MINUTES.toMillis(1)
+    internal const val MAX_WORKER_RETRY_ATTEMPTS = 3
+
+    internal suspend fun runReminderWork(
+        runAttemptCount: Int,
+        block: suspend () -> Unit,
+    ): ListenableWorker.Result = suspendRunCatching {
+        block()
+    }.fold(
+        onSuccess = { ListenableWorker.Result.success() },
+        onFailure = {
+            if (runAttemptCount < MAX_WORKER_RETRY_ATTEMPTS) {
+                ListenableWorker.Result.retry()
+            } else {
+                ListenableWorker.Result.failure()
+            }
+        },
+    )
 
     fun computeInitialDelayMillis(
         now: ZonedDateTime,
@@ -137,6 +157,35 @@ object PitakaReminderScheduler {
         hourOfDay = hourOfDay,
         replaceExisting = replaceExisting,
     )
+
+    fun syncAllForCurrentZone(
+        context: Context,
+        settings: SettingsRepository,
+        preferences: PitakaPreferences,
+        currentZoneId: ZoneId = ZoneId.systemDefault(),
+    ): Boolean = syncAllWithTimezone(
+        preferences = preferences,
+        currentZoneId = currentZoneId,
+    ) { replaceExisting ->
+        syncAll(
+            context = context,
+            settings = settings,
+            replaceExisting = replaceExisting,
+        )
+    }
+
+    internal fun syncAllWithTimezone(
+        preferences: PitakaPreferences,
+        currentZoneId: ZoneId = ZoneId.systemDefault(),
+        schedule: (replaceExisting: Boolean) -> Unit,
+    ): Boolean {
+        val currentId = currentZoneId.id
+        val lastZoneId = preferences.getLastScheduledReminderZoneId()
+        val zoneChanged = lastZoneId != currentId
+        schedule(zoneChanged)
+        preferences.setLastScheduledReminderZoneId(currentId)
+        return zoneChanged
+    }
 
     fun syncAll(
         context: Context,

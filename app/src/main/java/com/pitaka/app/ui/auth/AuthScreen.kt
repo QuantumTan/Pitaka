@@ -181,9 +181,9 @@ fun AuthScreen(
     val screenTitle = if (showContinueOffline) "Account" else if (isSignUp) "Create account" else "Sign in"
     val headingText = if (isSignUp) "Create your account" else "Welcome back"
     val subtitleText = if (showContinueOffline) {
-        "Optional. Sign in or stay offline."
+        "Sign in to auto-sync when online, or stay offline."
     } else {
-        "Your ledger stays saved on this phone."
+        "Your ledger syncs automatically whenever you're online."
     }
 
     Surface(

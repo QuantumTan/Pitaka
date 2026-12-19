@@ -1,0 +1,177 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Firebase Project: pitaka-effaa (Cloud Firestore Standard Edition, (default))
+// Application: Pitaka Android personal finance app (encrypted/chunked ledger sync)
+//
+// All user financial sync data is strictly private and accessible only to the
+// authenticated Firebase Auth owner whose UID matches {userId}.
+//
+// Document: users/{userId}/sync/ledger
+// Document ID: "ledger" (singleton per user)
+// Fields (all 12 required; no extraneous fields permitted):
+//   - formatVersion: int (required, must equal 1; effectively immutable)
+//   - schemaVersion: int (required, 1..100) - local Room/ledger schema version
+//   - revision: int (required, >= 1; strictly monotonic on update: > resource.data.revision)
+//   - updatedAtMillis: int (required, > 0) - client epoch timestamp in milliseconds
+//   - serverUpdatedAt: timestamp (required, must equal request.time via FieldValue.serverTimestamp())
+//   - deviceId: string (required, length 1..128) - originating device identifier
+//   - contentHash: string (required, length 64, SHA-256 hex) - snapshot integrity digest
+//   - chunkCount: int (required, 1..25) - number of active chunks for this revision
+//   - totalByteLength: int (required, 1..16000000) - total payload size in bytes
+//   - walletCount: int (required, 1..10000) - count of wallets in snapshot
+//   - transactionCount: int (required, 0..1000000) - count of transactions in snapshot
+//   - appVersion: string (required, length 1..64) - Pitaka app version string
+//
+// Collection: users/{userId}/sync/ledger/chunks/{chunkId}
+// Document ID: numeric string matching ^[0-9]{1,2}$ (e.g. "0".."24" or "00".."24")
+// Fields (all 3 required; no extraneous fields permitted):
+//   - index: int (required, 0..24) - zero-based chunk index
+//   - revision: int (required, >= 1) - ledger revision this chunk belongs to
+//   - data: string (required, length 1..700000) - encoded chunk payload
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is from an authenticated Firebase Auth user
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the path scoped to userId
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Verify request.resource.data contains only the allowed keys
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Verify request.resource.data contains all required keys
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Verify request.resource.data has the exact expected schema keys
+    function hasExactFields(fields) {
+      return hasOnlyAllowedFields(fields) && hasRequiredFields(fields);
+    }
+
+    // Validate string type and inclusive length bounds
+    function isValidString(value, minLen, maxLen) {
+      return value is string &&
+        value.size() >= minLen &&
+        value.size() <= maxLen;
+    }
+
+    // Validate integer type and inclusive range bounds
+    function isValidIntRange(value, minVal, maxVal) {
+      return value is int &&
+        value >= minVal &&
+        value <= maxVal;
+    }
+
+    // Validate a 64-character SHA-256 hex digest
+    function isValidSha256Hex(value) {
+      return value is string &&
+        value.size() == 64 &&
+        value.matches('^[0-9a-fA-F]{64}$');
+    }
+
+    // Validate numeric chunk document ID (1 to 2 ASCII digits)
+    function isValidChunkId(chunkId) {
+      return chunkId.matches('^[0-9]{1,2}$');
+    }
+
+    // Enforce strictly monotonic compare-and-swap (CAS) revision increments on update
+    function isMonotonicRevision(newData, existingData) {
+      return existingData.revision is int &&
+        newData.revision is int &&
+        newData.revision > existingData.revision;
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidLedgerMetadata(data) {
+      return hasExactFields([
+          'formatVersion',
+          'schemaVersion',
+          'revision',
+          'updatedAtMillis',
+          'serverUpdatedAt',
+          'deviceId',
+          'contentHash',
+          'chunkCount',
+          'totalByteLength',
+          'walletCount',
+          'transactionCount',
+          'appVersion'
+        ]) &&
+        data.formatVersion is int && data.formatVersion == 1 &&
+        isValidIntRange(data.schemaVersion, 1, 100) &&
+        data.revision is int && data.revision >= 1 &&
+        data.updatedAtMillis is int && data.updatedAtMillis > 0 &&
+        data.serverUpdatedAt is timestamp && data.serverUpdatedAt == request.time &&
+        isValidString(data.deviceId, 1, 128) &&
+        isValidSha256Hex(data.contentHash) &&
+        isValidIntRange(data.chunkCount, 1, 25) &&
+        isValidIntRange(data.totalByteLength, 1, 16000000) &&
+        isValidIntRange(data.walletCount, 1, 10000) &&
+        isValidIntRange(data.transactionCount, 0, 1000000) &&
+        isValidString(data.appVersion, 1, 64);
+    }
+
+    function isValidLedgerChunk(data) {
+      return hasExactFields(['index', 'revision', 'data']) &&
+        isValidIntRange(data.index, 0, 24) &&
+        data.revision is int && data.revision >= 1 &&
+        isValidString(data.data, 1, 700000);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // User's private synced ledger metadata document
+    match /users/{userId}/sync/ledger {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+        isValidLedgerMetadata(request.resource.data);
+      allow update: if isOwner(userId) &&
+        isValidLedgerMetadata(request.resource.data) &&
+        isMonotonicRevision(request.resource.data, resource.data);
+      allow delete: if isOwner(userId);
+
+      // User's private synced ledger payload chunks
+      // Note: allow read omits chunkId regex so collection list queries (e.g. orderBy('index')) succeed.
+      match /chunks/{chunkId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidChunkId(chunkId) &&
+          isValidLedgerChunk(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidChunkId(chunkId) &&
+          isValidLedgerChunk(request.resource.data);
+        allow delete: if isOwner(userId) &&
+          isValidChunkId(chunkId);
+      }
+    }
+
+    // Default deny: block access to all other documents and collections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

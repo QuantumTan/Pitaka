@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -47,10 +48,13 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -59,6 +63,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -164,31 +169,64 @@ internal fun EditTransactionSheet(
     val focusManager = LocalFocusManager.current
     val reducedMotion = rememberReducedMotionEnabled()
     val extended = PitakaThemeDefaults.colors
-    val isLinked = entry.transferGroupId != null || entry.debtPaymentId != null
+    val isLinked = entry.transferGroupId != null ||
+        entry.debtPaymentId != null ||
+        entry.type == TransactionType.DEBT_LENT ||
+        entry.type == TransactionType.DEBT_BORROWED
     val categories = when (entry.type) {
         TransactionType.EXPENSE -> expenseCategories
         TransactionType.INCOME -> incomeCategories
         else -> emptyList()
     }
 
-    var amountInput by rememberSaveable(entry.id) { mutableStateOf(formatCentavosForEdit(entry.amountCentavos)) }
+    val initialAmountInput = remember(entry.id, entry.amountCentavos) {
+        formatCentavosForEdit(entry.amountCentavos)
+    }
+    val initialEpochDay = remember(entry.id, entry.occurredAtMillis) {
+        Instant.ofEpochMilli(entry.occurredAtMillis).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
+    }
+    var amountInput by rememberSaveable(entry.id) { mutableStateOf(initialAmountInput) }
     var selectedWalletId by rememberSaveable(entry.id) { mutableStateOf(entry.walletId) }
     var selectedCategoryId by rememberSaveable(entry.id) { mutableStateOf(entry.categoryId) }
     var note by rememberSaveable(entry.id) { mutableStateOf(entry.note) }
-    var selectedEpochDay by rememberSaveable(entry.id) {
-        mutableStateOf(
-            Instant.ofEpochMilli(entry.occurredAtMillis).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay(),
-        )
-    }
+    var selectedEpochDay by rememberSaveable(entry.id) { mutableStateOf(initialEpochDay) }
     var amountError by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
-    var showFullReceipt by remember { mutableStateOf(false) }
+    var showDatePicker by rememberSaveable(entry.id) { mutableStateOf(false) }
+    var showDeleteConfirm by rememberSaveable(entry.id) { mutableStateOf(false) }
+    var showFullReceipt by rememberSaveable(entry.id) { mutableStateOf(false) }
+    var showDiscardConfirm by rememberSaveable(entry.id) { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
+    var isReceiptBusy by remember { mutableStateOf(false) }
     var currentReceiptFileName by rememberSaveable(entry.id) { mutableStateOf(entry.receiptFileName) }
     val selectedDate = remember(selectedEpochDay) { LocalDate.ofEpochDay(selectedEpochDay) }
     val largeFont = LocalDensity.current.fontScale >= 1.35f
+    val isDirty = !isLinked && (
+        amountInput != initialAmountInput ||
+            selectedWalletId != entry.walletId ||
+            selectedCategoryId != entry.categoryId ||
+            note != entry.note ||
+            selectedEpochDay != initialEpochDay
+        )
+    val currentIsBusy by rememberUpdatedState(isSaving || isReceiptBusy)
+    val currentIsDirty by rememberUpdatedState(isDirty)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { target ->
+            if (target == SheetValue.Hidden) {
+                when {
+                    currentIsBusy -> false
+                    currentIsDirty -> {
+                        showDiscardConfirm = true
+                        false
+                    }
+                    else -> true
+                }
+            } else {
+                true
+            }
+        },
+    )
 
     val receiptDecodeState by produceState<ReceiptDecodeState>(
         initialValue = if (currentReceiptFileName == null) ReceiptDecodeState.None else ReceiptDecodeState.Loading,
@@ -221,38 +259,53 @@ internal fun EditTransactionSheet(
     val receiptPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
-        if (uri != null) {
+        if (uri != null && !isReceiptBusy && !isSaving) {
+            isReceiptBusy = true
+            errorMessage = null
             scope.launch {
-                val imported = withContext(Dispatchers.IO) {
-                    ReceiptStorageManager.importFromUri(context, uri)
-                }
-                if (imported != null) {
-                    val previous = currentReceiptFileName
-                    onUpdateReceipt(entry.id, imported)
-                        .onSuccess {
-                            currentReceiptFileName = imported
-                            if (previous != null && previous != imported) {
-                                withContext(Dispatchers.IO) {
-                                    ReceiptStorageManager.deleteReceipt(context, previous)
+                try {
+                    val imported = withContext(Dispatchers.IO) {
+                        ReceiptStorageManager.importFromUri(context, uri)
+                    }
+                    if (imported != null) {
+                        val previous = currentReceiptFileName
+                        onUpdateReceipt(entry.id, imported)
+                            .onSuccess {
+                                currentReceiptFileName = imported
+                                if (previous != null && previous != imported) {
+                                    withContext(Dispatchers.IO) {
+                                        ReceiptStorageManager.deleteReceipt(context, previous)
+                                    }
                                 }
                             }
-                        }
-                        .onFailure { err ->
-                            withContext(Dispatchers.IO) {
-                                ReceiptStorageManager.deleteReceipt(context, imported)
+                            .onFailure { err ->
+                                withContext(Dispatchers.IO) {
+                                    ReceiptStorageManager.deleteReceipt(context, imported)
+                                }
+                                errorMessage = err.message ?: "Could not attach receipt photo."
                             }
-                            errorMessage = err.message ?: "Could not attach receipt photo."
-                        }
-                } else {
-                    errorMessage = "Could not import receipt photo."
+                    } else {
+                        errorMessage = "Could not import receipt photo."
+                    }
+                } finally {
+                    isReceiptBusy = false
                 }
             }
         }
     }
 
     PitakaModalSheet(
-        onDismissRequest = { if (!isSaving) onDismiss() },
-        dismissOnBackPress = !isSaving,
+        onDismissRequest = {
+            if (!isSaving && !isReceiptBusy) {
+                if (isDirty) {
+                    showDiscardConfirm = true
+                } else {
+                    onDismiss()
+                }
+            }
+        },
+        dismissOnBackPress = !isSaving && !isReceiptBusy,
+        sheetState = sheetState,
     ) {
         Column(
             modifier = Modifier
@@ -485,11 +538,10 @@ internal fun EditTransactionSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                PitakaChip(
-                    label = if (currentReceiptFileName != null) "Replace receipt" else "Add receipt photo",
-                    selected = currentReceiptFileName != null,
-                    leadingIcon = Icons.Outlined.PhotoCamera,
+                OutlinedButton(
+                    enabled = !isSaving && !isReceiptBusy,
                     onClick = {
+                        if (isSaving || isReceiptBusy) return@OutlinedButton
                         suppressNextAppLock()
                         runCatching {
                             receiptPicker.launch(
@@ -497,23 +549,39 @@ internal fun EditTransactionSheet(
                             )
                         }
                     },
-                    reducedMotion = reducedMotion,
-                )
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.PhotoCamera,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(if (currentReceiptFileName != null) "Replace receipt" else "Add receipt photo")
+                }
                 if (currentReceiptFileName != null) {
                     TextButton(
+                        enabled = !isSaving && !isReceiptBusy,
                         onClick = {
+                            if (isSaving || isReceiptBusy) return@TextButton
                             val removed = currentReceiptFileName
+                            isReceiptBusy = true
+                            errorMessage = null
                             scope.launch {
-                                onUpdateReceipt(entry.id, null)
-                                    .onSuccess {
-                                        currentReceiptFileName = null
-                                        withContext(Dispatchers.IO) {
-                                            ReceiptStorageManager.deleteReceipt(context, removed)
+                                try {
+                                    onUpdateReceipt(entry.id, null)
+                                        .onSuccess {
+                                            currentReceiptFileName = null
+                                            withContext(Dispatchers.IO) {
+                                                ReceiptStorageManager.deleteReceipt(context, removed)
+                                            }
                                         }
-                                    }
-                                    .onFailure { err ->
-                                        errorMessage = err.message ?: "Could not remove receipt photo."
-                                    }
+                                        .onFailure { err ->
+                                            errorMessage = err.message ?: "Could not remove receipt photo."
+                                        }
+                                } finally {
+                                    isReceiptBusy = false
+                                }
                             }
                         },
                         modifier = Modifier.heightIn(min = 48.dp),
@@ -525,8 +593,10 @@ internal fun EditTransactionSheet(
 
             if (isLinked) {
                 val linkedReason = when {
-                    entry.transferGroupId != null -> "Part of a wallet transfer. Edit or delete it from the transfer entry in History."
+                    entry.transferGroupId != null -> "Part of a wallet transfer. Edit or delete it from the transfer entry in Ledger."
                     entry.debtPaymentId != null -> "Linked to an utang payment. Manage it from Bills & Utang."
+                    entry.type == TransactionType.DEBT_LENT || entry.type == TransactionType.DEBT_BORROWED ->
+                        "Linked to an utang record. Manage it from Bills & Utang."
                     else -> "Linked to another record."
                 }
                 Text(
@@ -734,11 +804,28 @@ internal fun EditTransactionSheet(
     }
 
     if (showDeleteConfirm) {
+        val deleteTitle = when {
+            entry.transferGroupId != null -> "Delete linked transfer?"
+            entry.debtPaymentId != null -> "Delete linked utang payment?"
+            entry.type == TransactionType.DEBT_LENT || entry.type == TransactionType.DEBT_BORROWED ->
+                "Delete linked utang entry?"
+            else -> "Delete this entry?"
+        }
+        val deleteMessage = when {
+            entry.transferGroupId != null ->
+                "Deleting this removes both transfer legs, any transfer fee, and linked savings allocations together."
+            entry.debtPaymentId != null ->
+                "Deleting this also removes the linked utang payment and updates the remaining utang balance."
+            entry.type == TransactionType.DEBT_LENT || entry.type == TransactionType.DEBT_BORROWED ->
+                "Deleting this removes the wallet transaction linked to this utang record."
+            else ->
+                "Wallet balances and monthly totals will update automatically."
+        }
         AlertDialog(
             onDismissRequest = { if (!isSaving) showDeleteConfirm = false },
             shape = MaterialTheme.shapes.large,
-            title = { Text("Delete this entry?", style = MaterialTheme.typography.titleLarge) },
-            text = { Text("Wallet balances and monthly totals will update automatically.", style = MaterialTheme.typography.bodyMedium) },
+            title = { Text(deleteTitle, style = MaterialTheme.typography.titleLarge) },
+            text = { Text(deleteMessage, style = MaterialTheme.typography.bodyMedium) },
             dismissButton = {
                 TextButton(
                     enabled = !isSaving,
@@ -766,6 +853,34 @@ internal fun EditTransactionSheet(
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
+    }
+
+    if (showDiscardConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDiscardConfirm = false },
+            shape = MaterialTheme.shapes.large,
+            title = { Text("Discard changes?", style = MaterialTheme.typography.titleLarge) },
+            text = { Text("You have unsaved edits to this entry.", style = MaterialTheme.typography.bodyMedium) },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDiscardConfirm = false },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Keep editing")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardConfirm = false
+                        onDismiss()
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Discard", color = MaterialTheme.colorScheme.error)
                 }
             },
         )
@@ -828,25 +943,6 @@ internal fun EditTransactionSheet(
                                 }
                             },
                         )
-                    }
-                    .semantics {
-                        customActions = listOf(
-                            CustomAccessibilityAction(if (isZoomed) "Reset zoom" else "Zoom in") {
-                                viewerScope.launch {
-                                    if (zoomAnim.value > 1.2f) {
-                                        pan = Offset.Zero
-                                        zoomAnim.snapTo(1f)
-                                    } else {
-                                        zoomAnim.snapTo(2.2f)
-                                    }
-                                }
-                                true
-                            },
-                            CustomAccessibilityAction("Close receipt viewer") {
-                                showFullReceipt = false
-                                true
-                            },
-                        )
                     },
                 contentAlignment = Alignment.Center,
             ) {
@@ -863,6 +959,25 @@ internal fun EditTransactionSheet(
                             scaleY = z
                             translationX = pan.x
                             translationY = pan.y
+                        }
+                        .semantics {
+                            customActions = listOf(
+                                CustomAccessibilityAction(if (isZoomed) "Reset zoom" else "Zoom in") {
+                                    viewerScope.launch {
+                                        if (zoomAnim.value > 1.2f) {
+                                            pan = Offset.Zero
+                                            zoomAnim.snapTo(1f)
+                                        } else {
+                                            zoomAnim.snapTo(2.2f)
+                                        }
+                                    }
+                                    true
+                                },
+                                CustomAccessibilityAction("Close receipt viewer") {
+                                    showFullReceipt = false
+                                    true
+                                },
+                            )
                         },
                 )
                 IconButton(
@@ -909,32 +1024,66 @@ internal fun EditTransferSheet(
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val extended = PitakaThemeDefaults.colors
-    var amountInput by rememberSaveable(entry.transferGroupId) {
-        mutableStateOf(formatCentavosForEdit(entry.amountCentavos))
+    val initialAmountInput = remember(entry.transferGroupId, entry.amountCentavos) {
+        formatCentavosForEdit(entry.amountCentavos)
     }
-    var feeInput by rememberSaveable(entry.transferGroupId) {
-        mutableStateOf(if (entry.feeCentavos == 0L) "" else formatCentavosForEdit(entry.feeCentavos))
+    val initialFeeInput = remember(entry.transferGroupId, entry.feeCentavos) {
+        if (entry.feeCentavos == 0L) "" else formatCentavosForEdit(entry.feeCentavos)
     }
+    val initialEpochDay = remember(entry.transferGroupId, entry.occurredAtMillis) {
+        Instant.ofEpochMilli(entry.occurredAtMillis).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
+    }
+    var amountInput by rememberSaveable(entry.transferGroupId) { mutableStateOf(initialAmountInput) }
+    var feeInput by rememberSaveable(entry.transferGroupId) { mutableStateOf(initialFeeInput) }
     var note by rememberSaveable(entry.transferGroupId) { mutableStateOf(entry.note) }
-    var selectedEpochDay by rememberSaveable(entry.transferGroupId) {
-        mutableStateOf(
-            Instant.ofEpochMilli(entry.occurredAtMillis).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay(),
-        )
-    }
+    var selectedEpochDay by rememberSaveable(entry.transferGroupId) { mutableStateOf(initialEpochDay) }
     var amountError by remember { mutableStateOf<String?>(null) }
     var feeError by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showDatePicker by rememberSaveable(entry.transferGroupId) { mutableStateOf(false) }
+    var showDeleteConfirm by rememberSaveable(entry.transferGroupId) { mutableStateOf(false) }
+    var showDiscardConfirm by rememberSaveable(entry.transferGroupId) { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
     val selectedDate = remember(selectedEpochDay) { LocalDate.ofEpochDay(selectedEpochDay) }
     val largeFont = LocalDensity.current.fontScale >= 1.35f
     val liveAmountCentavos = Money.parsePesosToCentavos(amountInput) ?: entry.amountCentavos
     val liveFeeCentavos = if (feeInput.trim().isEmpty()) 0L else Money.parsePesosToCentavos(feeInput) ?: entry.feeCentavos
+    val isDirty = amountInput != initialAmountInput ||
+        feeInput != initialFeeInput ||
+        note != entry.note ||
+        selectedEpochDay != initialEpochDay
+    val currentIsSaving by rememberUpdatedState(isSaving)
+    val currentIsDirty by rememberUpdatedState(isDirty)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { target ->
+            if (target == SheetValue.Hidden) {
+                when {
+                    currentIsSaving -> false
+                    currentIsDirty -> {
+                        showDiscardConfirm = true
+                        false
+                    }
+                    else -> true
+                }
+            } else {
+                true
+            }
+        },
+    )
 
     PitakaModalSheet(
-        onDismissRequest = { if (!isSaving) onDismiss() },
+        onDismissRequest = {
+            if (!isSaving) {
+                if (isDirty) {
+                    showDiscardConfirm = true
+                } else {
+                    onDismiss()
+                }
+            }
+        },
         dismissOnBackPress = !isSaving,
+        sheetState = sheetState,
     ) {
         Column(
             modifier = Modifier
@@ -1232,7 +1381,7 @@ internal fun EditTransferSheet(
             onDismissRequest = { if (!isSaving) showDeleteConfirm = false },
             shape = MaterialTheme.shapes.large,
             title = { Text("Delete this transfer?", style = MaterialTheme.typography.titleLarge) },
-            text = { Text("Both wallet legs and any linked transfer fee will be removed together.", style = MaterialTheme.typography.bodyMedium) },
+            text = { Text("Both wallet legs, any transfer fee, and linked savings allocations will be removed together.", style = MaterialTheme.typography.bodyMedium) },
             dismissButton = {
                 TextButton(
                     enabled = !isSaving,
@@ -1260,6 +1409,34 @@ internal fun EditTransferSheet(
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
+    }
+
+    if (showDiscardConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDiscardConfirm = false },
+            shape = MaterialTheme.shapes.large,
+            title = { Text("Discard changes?", style = MaterialTheme.typography.titleLarge) },
+            text = { Text("You have unsaved edits to this transfer.", style = MaterialTheme.typography.bodyMedium) },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDiscardConfirm = false },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Keep editing")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardConfirm = false
+                        onDismiss()
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Discard", color = MaterialTheme.colorScheme.error)
                 }
             },
         )

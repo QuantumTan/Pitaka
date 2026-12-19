@@ -7,6 +7,7 @@ import com.pitaka.app.data.repository.SettingsRepository
 import com.pitaka.app.data.repository.WalletRepository
 import com.pitaka.app.domain.calculator.Money
 import com.pitaka.app.domain.calculator.RoutineSuggestionEngine
+import com.pitaka.app.domain.calculator.suspendRunCatching
 import com.pitaka.app.domain.model.CategoryDirection
 import com.pitaka.app.domain.model.PlannedFlowDirection
 import com.pitaka.app.domain.model.WalletKind
@@ -113,7 +114,7 @@ class RoutinesViewModel(
             dayAnchor.value = today
         }
         viewModelScope.launch {
-            runCatching {
+            suspendRunCatching {
                 routineRepository.materializeDueOccurrences(now = now)
             }
         }
@@ -130,7 +131,7 @@ class RoutinesViewModel(
         triggerMinuteOfDay: Int,
         includeTodayIfPassed: Boolean = true,
         sourceSuggestionSignature: String? = null,
-    ): Result<String> = runCatching {
+    ): Result<String> = suspendRunCatching {
         val ruleId = routineRepository.createRoutine(
             title = title,
             direction = direction,
@@ -146,8 +147,6 @@ class RoutinesViewModel(
         sourceSuggestionSignature?.let { settingsRepository.dismissRoutineSuggestion(it) }
         feedbackBus.emit("Routine \"$title\" saved")
         ruleId
-    }.onFailure { error ->
-        feedbackBus.emit(error.message ?: "Could not save routine")
     }
 
     suspend fun updateRoutine(
@@ -160,7 +159,7 @@ class RoutinesViewModel(
         note: String,
         daysOfWeekMask: Int,
         triggerMinuteOfDay: Int,
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> = suspendRunCatching {
         routineRepository.updateRoutine(
             ruleId = ruleId,
             title = title,
@@ -174,22 +173,16 @@ class RoutinesViewModel(
             now = nowProvider(),
         )
         feedbackBus.emit("Routine updated")
-    }.onFailure { error ->
-        feedbackBus.emit(error.message ?: "Could not update routine")
     }
 
-    suspend fun setRoutineActive(ruleId: String, isActive: Boolean): Result<Unit> = runCatching {
+    suspend fun setRoutineActive(ruleId: String, isActive: Boolean): Result<Unit> = suspendRunCatching {
         routineRepository.setRoutineActive(ruleId = ruleId, isActive = isActive, now = nowProvider())
         feedbackBus.emit(if (isActive) "Routine resumed" else "Routine paused")
-    }.onFailure { error ->
-        feedbackBus.emit(error.message ?: "Could not update routine")
     }
 
-    suspend fun deleteRoutine(ruleId: String): Result<Unit> = runCatching {
+    suspend fun deleteRoutine(ruleId: String): Result<Unit> = suspendRunCatching {
         routineRepository.deleteRoutine(ruleId)
         feedbackBus.emit("Routine deleted")
-    }.onFailure { error ->
-        feedbackBus.emit(error.message ?: "Could not delete routine")
     }
 
     suspend fun confirmOccurrence(
@@ -197,7 +190,7 @@ class RoutinesViewModel(
         actualAmountCentavos: Long,
         walletId: String,
         noteOverride: String? = null,
-    ): Result<String> = runCatching {
+    ): Result<String> = suspendRunCatching {
         val currentState = uiState.value
         val item = currentState.pendingOccurrences.firstOrNull { it.occurrence.id == occurrenceId }
         val walletName = currentState.wallets.firstOrNull { it.wallet.id == walletId }?.wallet?.name
@@ -227,11 +220,9 @@ class RoutinesViewModel(
             ),
         )
         txnId
-    }.onFailure { error ->
-        feedbackBus.emit(error.message ?: "Could not confirm routine")
     }
 
-    suspend fun confirmAllPending(): Result<Unit> = runCatching {
+    suspend fun confirmAllPending(): Result<Unit> = suspendRunCatching {
         val fallbackWalletId = uiState.value.defaultWalletId
         val result = routineRepository.confirmAllPending(
             fallbackWalletId = fallbackWalletId,
@@ -249,24 +240,18 @@ class RoutinesViewModel(
                 "Confirmed ${result.confirmedCount} ${if (result.confirmedCount == 1) "routine" else "routines"}"
         }
         feedbackBus.emit(message)
-    }.onFailure { error ->
-        feedbackBus.emit(error.message ?: "Could not confirm routines")
     }
 
-    suspend fun skipOccurrence(occurrenceId: String): Result<Unit> = runCatching {
+    suspend fun skipOccurrence(occurrenceId: String): Result<Unit> = suspendRunCatching {
         routineRepository.skipOccurrence(occurrenceId)
         feedbackBus.emit("Routine skipped")
-    }.onFailure { error ->
-        feedbackBus.emit(error.message ?: "Could not skip routine")
     }
 
-    suspend fun skipOlderPending(): Result<Unit> = runCatching {
+    suspend fun skipOlderPending(): Result<Unit> = suspendRunCatching {
         val skipped = routineRepository.skipOlderPending(dayAnchor.value)
         if (skipped > 0) {
             feedbackBus.emit("Skipped $skipped missed ${if (skipped == 1) "check-in" else "check-ins"}")
         }
-    }.onFailure { error ->
-        feedbackBus.emit(error.message ?: "Could not skip old check-ins")
     }
 
     fun dismissSuggestion(signature: String) {

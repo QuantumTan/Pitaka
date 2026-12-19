@@ -3,6 +3,7 @@ package com.pitaka.app.ui.savings
 import android.app.Application
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -10,6 +11,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -25,8 +27,12 @@ import com.pitaka.app.domain.model.SavingsMonthPoint
 import com.pitaka.app.domain.model.SavingsMonthlyFlow
 import com.pitaka.app.domain.model.SavingsOverview
 import com.pitaka.app.domain.model.SavingsWalletBreakdown
+import com.pitaka.app.domain.model.WalletWithBalance
 import com.pitaka.app.ui.theme.PitakaTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -327,5 +333,131 @@ class SavingsScreenTest {
         }
 
         composeRule.onNodeWithText("Grew +₱5,000.00 over 2 months").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun alkansyaVessel_usesStrongerLiquidAlphaAndDrawsMeniscusForNearEmptyAndNearFullFills() {
+        assertEquals(0.44f, ALKANSYA_LIQUID_FILL_ALPHA, 0.001f)
+        assertFalse(shouldDrawAlkansyaMeniscus(0.01f))
+        assertTrue(shouldDrawAlkansyaMeniscus(0.02f))
+        assertTrue(shouldDrawAlkansyaMeniscus(0.04f)) // near-empty where waveAmp == 0f
+        assertTrue(shouldDrawAlkansyaMeniscus(0.50f))
+        assertTrue(shouldDrawAlkansyaMeniscus(0.96f)) // near-full where waveAmp == 0f
+        assertTrue(shouldDrawAlkansyaMeniscus(0.98f))
+        assertFalse(shouldDrawAlkansyaMeniscus(0.99f))
+        assertFalse(shouldDrawAlkansyaMeniscus(1.00f))
+
+        composeRule.setContent {
+            PitakaTheme(darkTheme = true) {
+                Row {
+                    AlkansyaVessel(fillFraction = 0.04f, hasTarget = true, isReached = false, reducedMotion = true)
+                    AlkansyaVessel(fillFraction = 0.96f, hasTarget = true, isReached = false, reducedMotion = true)
+                }
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Alkansya 4% full").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Alkansya 96% full").assertIsDisplayed()
+    }
+
+    @Test
+    fun goalItemRow_exposesProgressBarRangeInfoOnlyWhenTargetIsSet() {
+        val wallet = Wallet(
+            id = "w_sav",
+            name = "Maya Savings",
+            kind = WalletKind.SAVINGS,
+            openingBalanceCentavos = 1_000_000L,
+        )
+        val targeted = SavingsGoalProgress(
+            goal = SavingsGoal("g_target", "w_sav", "New Laptop", 1_000_000L, null),
+            allocatedCentavos = 250_000L,
+        )
+        val openEnded = SavingsGoalProgress(
+            goal = SavingsGoal("g_open", "w_sav", "Rainy Day", null, null),
+            allocatedCentavos = 300_000L,
+        )
+        val overview = SavingsOverview(
+            totalSavingsCentavos = 1_000_000L,
+            totalAllocatedCentavos = 550_000L,
+            totalUnallocatedCentavos = 450_000L,
+            walletBreakdowns = listOf(
+                SavingsWalletBreakdown(
+                    wallet = wallet,
+                    walletBalanceCentavos = 1_000_000L,
+                    goals = listOf(targeted, openEnded),
+                ),
+            ),
+        )
+
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                SavingsScreen(
+                    currentMonth = dec2026,
+                    savingsOverview = overview,
+                    everydayWallets = emptyList(),
+                    contentPadding = PaddingValues(),
+                    onOpenWallets = {},
+                    onCreateGoal = { _, _, _, _ -> Result.success(Unit) },
+                    onUpdateGoal = { _, _, _, _ -> Result.success(Unit) },
+                    onDeleteGoal = { _, _ -> Result.success(Unit) },
+                    onAllocateWithinSavings = { _, _, _, _ -> Result.success(Unit) },
+                    onTransferForSavings = { _, _, _, _, _, _, _ -> Result.success(Unit) },
+                )
+            }
+        }
+
+        val targetedNode = composeRule.onNodeWithText("New Laptop").performScrollTo().fetchSemanticsNode()
+        assertEquals(
+            ProgressBarRangeInfo(current = 0.25f, range = 0f..1f),
+            targetedNode.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo),
+        )
+
+        val openNode = composeRule.onNodeWithText("Rainy Day").performScrollTo().fetchSemanticsNode()
+        assertNull(openNode.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo))
+    }
+
+    @Test
+    fun savingsSheets_persistDeleteConfirmAndLowBalanceWarningAcrossStateRestoration() {
+        val savingsWallet = Wallet(
+            id = "w_sav",
+            name = "Maya Savings",
+            kind = WalletKind.SAVINGS,
+            openingBalanceCentavos = 500_000L,
+        )
+        val cashWallet = WalletWithBalance(
+            wallet = Wallet("w_cash", "Cash", WalletKind.CASH, 10_000L),
+            balanceCentavos = 10_000L,
+        )
+        val goal = SavingsGoalProgress(
+            goal = SavingsGoal("g_1", "w_sav", "Japan Trip", 500_000L, null),
+            allocatedCentavos = 100_000L,
+        )
+        val breakdown = SavingsWalletBreakdown(
+            wallet = savingsWallet,
+            walletBalanceCentavos = 500_000L,
+            goals = listOf(goal),
+        )
+
+        val restorationTester = StateRestorationTester(composeRule)
+        restorationTester.setContent {
+            PitakaTheme(darkTheme = false) {
+                SavingsTransferSheet(
+                    savingsWallet = breakdown,
+                    allSavingsWallets = listOf(breakdown),
+                    goal = goal,
+                    isDeposit = true,
+                    everydayWallets = listOf(cashWallet),
+                    onDismiss = {},
+                    onSaveTransfer = { _, _, _, _, _, _, _ -> Result.success(Unit) },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Amount").performTextInput("500")
+        composeRule.onNodeWithText("Deposit").performScrollTo().performClick()
+        composeRule.onNodeWithText("Low balance").performScrollTo().assertIsDisplayed()
+
+        restorationTester.emulateSavedInstanceStateRestore()
+        composeRule.onNodeWithText("Low balance").performScrollTo().assertIsDisplayed()
     }
 }

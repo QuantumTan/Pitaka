@@ -5,6 +5,13 @@ enum class WalletKind {
     BANK,
     EWALLET,
     SAVINGS,
+    CREDIT_CARD,
+}
+
+enum class BudgetPeriod(val label: String) {
+    MONTHLY("Monthly"),
+    WEEKLY("Weekly"),
+    SEMI_MONTHLY("Kinsenas"),
 }
 
 enum class CategoryDirection {

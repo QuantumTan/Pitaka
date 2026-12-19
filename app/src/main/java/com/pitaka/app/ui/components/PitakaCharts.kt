@@ -16,9 +16,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,12 +30,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -63,9 +69,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
@@ -76,6 +84,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.pitaka.app.domain.calculator.Money
 import com.pitaka.app.domain.model.CategorySpend
@@ -97,11 +106,13 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private val DayShortFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.US)
+internal const val DAILY_SCRUB_GUIDE_ALPHA = 0.78f
 
 /**
  * Interactive grouped bar chart comparing monthly Income (green) and Expenses (neutral ink / cobalt).
  * Supports tap and horizontal scrub gestures with a spring-gliding selection column.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun IncomeExpenseBarChart(
     points: List<MonthlyCashFlowPoint>,
@@ -116,6 +127,7 @@ fun IncomeExpenseBarChart(
 
     val extended = PitakaThemeDefaults.colors
     val haptics = LocalHapticFeedback.current
+    val largeFont = LocalDensity.current.fontScale >= 1.35f
     val currentSelectedMonth by rememberUpdatedState(selectedMonth)
     val currentOnSelectMonth by rememberUpdatedState(onSelectMonth)
     val incomeColor = extended.positive
@@ -123,7 +135,7 @@ fun IncomeExpenseBarChart(
     val selectedExpenseColor = MaterialTheme.colorScheme.onSurface
     val highlightBg = extended.control
     val gridColor = extended.divider
-    val averageLineColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.72f)
+    val averageLineColor = MaterialTheme.colorScheme.outline
 
     val rawMax = remember(points, averageExpenseCentavos) {
         max(
@@ -167,35 +179,55 @@ fun IncomeExpenseBarChart(
     val chartHeight = if (compact) 112.dp else 168.dp
     val denseLabels = points.size > 7
 
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Column(
+            modifier = modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+        val headerMetaText = if (!compact && averageExpenseCentavos > 0L) {
+            "Avg out ${formatCompactPesoAxis(averageExpenseCentavos)}"
+        } else {
+            formatCompactPesoAxis(rawMax)
+        }
+        if (largeFont) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    ChartLegendDot(color = incomeColor, label = "Income")
+                    ChartLegendDot(color = selectedExpenseColor, label = "Expenses")
+                }
+                Text(
+                    text = headerMetaText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ChartLegendDot(color = incomeColor, label = "Income")
-                ChartLegendDot(color = selectedExpenseColor, label = "Expenses")
-            }
-            if (!compact && averageExpenseCentavos > 0L) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ChartLegendDot(color = incomeColor, label = "Income")
+                    ChartLegendDot(color = selectedExpenseColor, label = "Expenses")
+                }
                 Text(
-                    text = "Avg out ${formatCompactPesoAxis(averageExpenseCentavos)}",
+                    text = headerMetaText,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                )
-            } else {
-                Text(
-                    text = formatCompactPesoAxis(rawMax),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -349,25 +381,22 @@ fun IncomeExpenseBarChart(
             )
         }
 
+        val scrollableTabs = denseLabels || largeFont
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(if (scrollableTabs) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
                 .selectableGroup(),
+            horizontalArrangement = if (scrollableTabs) Arrangement.spacedBy(2.dp) else Arrangement.Start,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             points.forEachIndexed { idx, point ->
                 val isSelected = idx == selectedIndex
                 val fullMonthLabel = "${point.yearMonth.month.getDisplayName(TextStyle.FULL, Locale.US)} ${point.yearMonth.year}"
-                val label = when {
-                    !denseLabels -> point.yearMonth.month.getDisplayName(TextStyle.SHORT, Locale.US)
-                    isSelected -> point.yearMonth.month.getDisplayName(TextStyle.SHORT, Locale.US)
-                    idx % 2 == 0 || idx == points.lastIndex ->
-                        point.yearMonth.month.getDisplayName(TextStyle.NARROW, Locale.US)
-                    else -> ""
-                }
+                val label = point.yearMonth.month.getDisplayName(TextStyle.SHORT, Locale.US)
                 Box(
                     modifier = Modifier
-                        .weight(1f)
+                        .then(if (scrollableTabs) Modifier.widthIn(min = 48.dp) else Modifier.weight(1f))
                         .heightIn(min = 48.dp)
                         .clip(MaterialTheme.shapes.extraSmall)
                         .selectable(
@@ -381,11 +410,11 @@ fun IncomeExpenseBarChart(
                             },
                         )
                         .semantics {
-                            if (denseLabels) {
+                            if (scrollableTabs) {
                                 contentDescription = fullMonthLabel
                             }
                         }
-                        .padding(vertical = 4.dp),
+                        .padding(horizontal = if (scrollableTabs) 6.dp else 2.dp, vertical = 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -398,9 +427,11 @@ fun IncomeExpenseBarChart(
                         },
                         textAlign = TextAlign.Center,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
+        }
         }
     }
 }
@@ -464,6 +495,24 @@ internal fun buildPieSlices(
         cursor += sweep
         slice
     }
+}
+
+internal fun shouldDrawPieSliceLabel(
+    sliceCount: Int,
+    sweepAngleDeg: Float,
+    labelDistPx: Float,
+    labelWidthPx: Float,
+    labelHeightPx: Float,
+    radiusPx: Float,
+    horizontalMarginPx: Float = 0f,
+): Boolean {
+    if (sliceCount <= 0 || radiusPx <= 0f) return false
+    if (sliceCount == 1) {
+        return labelWidthPx <= radiusPx * 1.6f && labelHeightPx <= radiusPx * 1.6f
+    }
+    val halfAngleDeg = (sweepAngleDeg / 2.0).coerceAtMost(90.0)
+    val chordWidth = 2f * labelDistPx * sin(Math.toRadians(halfAngleDeg)).toFloat()
+    return labelWidthPx + horizontalMarginPx <= chordWidth && labelHeightPx <= radiusPx * 0.65f
 }
 
 /**
@@ -741,23 +790,34 @@ fun CategoryPieChart(
                             if (sweepProgress >= 0.92f && (!hasSelection || isSelected)) {
                                 val labelLayout = cachedSliceLabels[slice.id]
                                 if (labelLayout != null) {
-                                    val labelAnchor = if (slices.size == 1) {
-                                        baseCenter
-                                    } else {
-                                        val labelDist = radius * 0.60f
-                                        Offset(
-                                            baseCenter.x + shift.x + (cos(midRad) * labelDist).toFloat(),
-                                            baseCenter.y + shift.y + (sin(midRad) * labelDist).toFloat(),
+                                    val labelDist = radius * 0.60f
+                                    val fitsInSlice = shouldDrawPieSliceLabel(
+                                        sliceCount = slices.size,
+                                        sweepAngleDeg = slice.sweepAngle,
+                                        labelDistPx = labelDist,
+                                        labelWidthPx = labelLayout.size.width.toFloat(),
+                                        labelHeightPx = labelLayout.size.height.toFloat(),
+                                        radiusPx = radius,
+                                        horizontalMarginPx = 6.dp.toPx(),
+                                    )
+                                    if (fitsInSlice) {
+                                        val labelAnchor = if (slices.size == 1) {
+                                            baseCenter
+                                        } else {
+                                            Offset(
+                                                baseCenter.x + shift.x + (cos(midRad) * labelDist).toFloat(),
+                                                baseCenter.y + shift.y + (sin(midRad) * labelDist).toFloat(),
+                                            )
+                                        }
+                                        drawText(
+                                            textLayoutResult = labelLayout,
+                                            color = sliceLabelColor,
+                                            topLeft = Offset(
+                                                labelAnchor.x - labelLayout.size.width / 2f,
+                                                labelAnchor.y - labelLayout.size.height / 2f,
+                                            ),
                                         )
                                     }
-                                    drawText(
-                                        textLayoutResult = labelLayout,
-                                        color = sliceLabelColor,
-                                        topLeft = Offset(
-                                            labelAnchor.x - labelLayout.size.width / 2f,
-                                            labelAnchor.y - labelLayout.size.height / 2f,
-                                        ),
-                                    )
                                 }
                             }
                         }
@@ -861,12 +921,56 @@ fun CategoryPieChart(
     }
 }
 
-private data class DonutSlice(
+internal data class DonutSlice(
     val category: CategorySpend,
     val startAngle: Float,
+    val rawSweep: Float,
     val sweepAngle: Float,
     val color: Color,
 )
+
+internal fun buildDonutSlices(
+    activeCategories: List<CategorySpend>,
+    colorForCategory: (String) -> Color,
+): List<DonutSlice> {
+    if (activeCategories.isEmpty()) return emptyList()
+    val sumTotal = activeCategories.sumOf { it.totalCentavos }.coerceAtLeast(1L)
+    val gapDegrees = if (activeCategories.size > 1) 2.5f else 0f
+    var cursor = -90f
+    return activeCategories.mapIndexed { idx, cat ->
+        val rawSweep = if (idx == activeCategories.lastIndex) {
+            (270f - cursor).coerceAtLeast(0f)
+        } else {
+            (cat.totalCentavos.toFloat() / sumTotal.toFloat()) * 360f
+        }
+        val drawSweep = (rawSweep - gapDegrees)
+            .coerceAtLeast(min(rawSweep, 1f))
+            .coerceAtMost(rawSweep)
+        val slice = DonutSlice(
+            category = cat,
+            startAngle = cursor,
+            rawSweep = rawSweep,
+            sweepAngle = drawSweep,
+            color = colorForCategory(cat.categoryName),
+        )
+        cursor += rawSweep
+        slice
+    }
+}
+
+internal fun hitTestDonutSlice(
+    slices: List<DonutSlice>,
+    fromTopClockwise: Float,
+): DonutSlice? {
+    for (slice in slices) {
+        val normalizedStart = (slice.startAngle + 90f + 360f) % 360f
+        val delta = (fromTopClockwise - normalizedStart + 360f) % 360f
+        if (delta <= slice.rawSweep) {
+            return slice
+        }
+    }
+    return null
+}
 
 /**
  * Interactive category spending donut ring with radial sweep reveal and morphing active slice
@@ -917,25 +1021,11 @@ fun CategoryDonutChart(
         }
     }
 
-    val sumTotal = remember(activeCategories) {
-        activeCategories.sumOf { it.totalCentavos }.coerceAtLeast(1L)
-    }
-    val gapDegrees = if (activeCategories.size > 1) 2.5f else 0f
-
-    val slices = remember(activeCategories, sumTotal, extended) {
-        var cursor = -90f
-        activeCategories.map { cat ->
-            val rawSweep = (cat.totalCentavos.toFloat() / sumTotal.toFloat()) * 360f
-            val drawSweep = (rawSweep - gapDegrees).coerceAtLeast(if (rawSweep > 1f) rawSweep.coerceAtMost(3f) else 1f)
-            val slice = DonutSlice(
-                category = cat,
-                startAngle = cursor,
-                sweepAngle = drawSweep,
-                color = extended.categoryToneFor(cat.categoryName).content,
-            )
-            cursor += rawSweep
-            slice
-        }
+    val slices = remember(activeCategories, extended) {
+        buildDonutSlices(
+            activeCategories = activeCategories,
+            colorForCategory = { name -> extended.categoryToneFor(name).content },
+        )
     }
 
     val selectedCategory = activeCategories.firstOrNull { it.categoryId == selectedCategoryId }
@@ -989,16 +1079,7 @@ fun CategoryDonutChart(
 
                         val angleDeg = (atan2(dy, dx) * (180f / PI.toFloat()) + 360f) % 360f
                         val fromTopClockwise = (angleDeg + 90f) % 360f
-                        var matched: DonutSlice? = null
-                        for (slice in slices) {
-                            val normalizedStart = (slice.startAngle + 90f + 360f) % 360f
-                            val span = slice.sweepAngle + gapDegrees
-                            val delta = (fromTopClockwise - normalizedStart + 360f) % 360f
-                            if (delta <= span) {
-                                matched = slice
-                                break
-                            }
-                        }
+                        val matched = hitTestDonutSlice(slices, fromTopClockwise)
                         if (matched != null) {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             currentOnToggleCategory(matched.category.categoryId)
@@ -1140,6 +1221,29 @@ fun CategoryDonutChart(
     }
 }
 
+internal fun buildDailyAxisTicks(points: List<DailySpendPoint>): List<Pair<Int, Int>> {
+    if (points.isEmpty()) return emptyList()
+    if (points.size == 1) return listOf(0 to points[0].date.dayOfMonth)
+    val firstDay = points.first().date.dayOfMonth
+    val lastDay = points.last().date.dayOfMonth
+    if (firstDay == 1 && points.size >= 28) {
+        val matched = listOf(1, 10, 20, lastDay)
+            .distinct()
+            .mapNotNull { day ->
+                val idx = points.indexOfFirst { it.date.dayOfMonth == day }
+                if (idx >= 0) idx to day else null
+            }
+        if (matched.size >= 2) return matched
+    }
+    val tickCount = min(4, points.size)
+    return (0 until tickCount)
+        .map { step ->
+            ((step.toFloat() / (tickCount - 1).toFloat()) * points.lastIndex).roundToInt()
+        }
+        .distinct()
+        .map { idx -> idx to points[idx].date.dayOfMonth }
+}
+
 /**
  * Interactive day-by-day spending bar chart for a calendar month with tap/drag scrubbing,
  * gliding vertical indicator guide, and TalkBack day-stepping actions.
@@ -1256,11 +1360,12 @@ fun DailySpendBarChart(
         }
     }
 
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (largeFont) {
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Column(
+            modifier = modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (largeFont) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1426,81 +1531,87 @@ fun DailySpendBarChart(
                     )
                 },
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val count = points.size
-                val slotWidth = size.width / count.toFloat()
-                val topPad = 4.dp.toPx()
-                val bottomPad = 2.dp.toPx()
-                val usableHeight = (size.height - topPad - bottomPad).coerceAtLeast(1f)
-                val baselineY = topPad + usableHeight
-                val revealProgress = revealAnim.value
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val avgDash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))
+                        onDrawBehind {
+                            val count = points.size
+                            val slotWidth = size.width / count.toFloat()
+                            val topPad = 4.dp.toPx()
+                            val bottomPad = 2.dp.toPx()
+                            val usableHeight = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+                            val baselineY = topPad + usableHeight
+                            val revealProgress = revealAnim.value
 
-                val guideX = animatedIdx * slotWidth + slotWidth * 0.5f
-                drawLine(
-                    color = primaryColor.copy(alpha = 0.48f),
-                    start = Offset(guideX, topPad),
-                    end = Offset(guideX, baselineY),
-                    strokeWidth = 1.5.dp.toPx(),
-                )
+                            val guideX = animatedIdx * slotWidth + slotWidth * 0.5f
+                            drawLine(
+                                color = primaryColor.copy(alpha = DAILY_SCRUB_GUIDE_ALPHA),
+                                start = Offset(guideX, topPad),
+                                end = Offset(guideX, baselineY),
+                                strokeWidth = 1.5.dp.toPx(),
+                            )
 
-                if (averageActiveExpense > 0L) {
-                    val avgRatio = (averageActiveExpense.toFloat() / maxExpense.toFloat()).coerceIn(0f, 1f)
-                    val avgY = baselineY - usableHeight * avgRatio
-                    drawLine(
-                        color = averageLineColor,
-                        start = Offset(0f, avgY),
-                        end = Offset(size.width, avgY),
-                        strokeWidth = 1.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())),
-                    )
-                }
+                            if (averageActiveExpense > 0L) {
+                                val avgRatio = (averageActiveExpense.toFloat() / maxExpense.toFloat()).coerceIn(0f, 1f)
+                                val avgY = baselineY - usableHeight * avgRatio
+                                drawLine(
+                                    color = averageLineColor,
+                                    start = Offset(0f, avgY),
+                                    end = Offset(size.width, avgY),
+                                    strokeWidth = 1.dp.toPx(),
+                                    pathEffect = avgDash,
+                                )
+                            }
 
-                drawLine(
-                    color = gridColor,
-                    start = Offset(0f, baselineY),
-                    end = Offset(size.width, baselineY),
-                    strokeWidth = 1.dp.toPx(),
-                )
+                            drawLine(
+                                color = gridColor,
+                                start = Offset(0f, baselineY),
+                                end = Offset(size.width, baselineY),
+                                strokeWidth = 1.dp.toPx(),
+                            )
 
-                val barWidth = (slotWidth * 0.62f).coerceIn(2.dp.toPx(), 10.dp.toPx())
-                val corner = CornerRadius(barWidth / 2f)
-                val minStub = 3.dp.toPx()
+                            val barWidth = (slotWidth * 0.62f).coerceIn(2.dp.toPx(), 10.dp.toPx())
+                            val corner = CornerRadius(barWidth / 2f)
+                            val minStub = 3.dp.toPx()
 
-                points.forEachIndexed { idx, point ->
-                    val isSelected = idx == safeIndex
-                    val ratio = (point.expenseCentavos.toFloat() / maxExpense.toFloat()).coerceIn(0f, 1f)
-                    val barHeight = if (point.expenseCentavos > 0L) {
-                        (usableHeight * ratio * revealProgress).coerceAtLeast(minStub)
-                    } else {
-                        minStub
-                    }
-                    val color = when {
-                        isSelected -> primaryColor
-                        point.expenseCentavos > 0L -> inactiveBarColor
-                        else -> emptyTickColor
-                    }
-                    val left = idx * slotWidth + (slotWidth - barWidth) / 2f
-                    drawRoundRect(
-                        color = color,
-                        topLeft = Offset(left, baselineY - barHeight),
-                        size = Size(barWidth, barHeight),
-                        cornerRadius = corner,
-                    )
-                }
-            }
+                            points.forEachIndexed { idx, point ->
+                                val isSelected = idx == safeIndex
+                                val ratio = (point.expenseCentavos.toFloat() / maxExpense.toFloat()).coerceIn(0f, 1f)
+                                val barHeight = if (point.expenseCentavos > 0L) {
+                                    (usableHeight * ratio * revealProgress).coerceAtLeast(minStub)
+                                } else {
+                                    minStub
+                                }
+                                val color = when {
+                                    isSelected -> primaryColor
+                                    point.expenseCentavos > 0L -> inactiveBarColor
+                                    else -> emptyTickColor
+                                }
+                                val left = idx * slotWidth + (slotWidth - barWidth) / 2f
+                                drawRoundRect(
+                                    color = color,
+                                    topLeft = Offset(left, baselineY - barHeight),
+                                    size = Size(barWidth, barHeight),
+                                    cornerRadius = corner,
+                                )
+                            }
+                        }
+                    },
+            )
         }
 
-        val lastDay = points.last().date.dayOfMonth
-        val axisTicks = remember(lastDay) { listOf(1, 10, 20, lastDay).distinct() }
+        val axisTicks = remember(points) { buildDailyAxisTicks(points) }
         val pointCount = points.size
         // Position each tick directly beneath its exact bar center rather than uniform SpaceBetween.
         Layout(
             content = {
-                axisTicks.forEach { day ->
+                axisTicks.forEach { (dayIdx, day) ->
                     Text(
                         text = day.toString(),
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (activePoint.date.dayOfMonth == day) {
+                        color = if (safeIndex == dayIdx) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -1515,8 +1626,7 @@ fun DailySpendBarChart(
             val totalW = constraints.maxWidth
             layout(totalW, height) {
                 placeables.forEachIndexed { idx, placeable ->
-                    val day = axisTicks[idx]
-                    val dayIdx = points.indexOfFirst { it.date.dayOfMonth == day }.coerceAtLeast(0)
+                    val (dayIdx, _) = axisTicks[idx]
                     val centerX = if (pointCount > 0) {
                         ((dayIdx + 0.5f) / pointCount.toFloat()) * totalW
                     } else {
@@ -1529,7 +1639,48 @@ fun DailySpendBarChart(
                 }
             }
         }
+        }
     }
+}
+
+internal data class ProportionRibbonLayout(
+    val segmentWidthsPx: List<Float>,
+    val gapPx: Float,
+)
+
+internal fun computeProportionRibbonLayout(
+    amounts: List<Long>,
+    totalWidthPx: Float,
+    gapPx: Float,
+    minSegmentPx: Float,
+): ProportionRibbonLayout {
+    if (amounts.isEmpty() || totalWidthPx <= 0f) {
+        return ProportionRibbonLayout(emptyList(), 0f)
+    }
+    val count = amounts.size
+    val gapCount = (count - 1).coerceAtLeast(0)
+    val effectiveGapPx = if (gapCount > 0 && gapPx * gapCount >= totalWidthPx) {
+        0f
+    } else {
+        gapPx
+    }
+    val usableWidth = (totalWidthPx - effectiveGapPx * gapCount).coerceAtLeast(0f)
+    val total = amounts.sum().coerceAtLeast(1L).toFloat()
+    val rawWidths = amounts.map { amount ->
+        val share = amount.toFloat() / total
+        (usableWidth * share).coerceAtLeast(minSegmentPx)
+    }
+    val sumRaw = rawWidths.sum()
+    val normalizedWidths = if (sumRaw > usableWidth && sumRaw > 0f) {
+        val scale = usableWidth / sumRaw
+        rawWidths.map { it * scale }
+    } else {
+        rawWidths
+    }
+    return ProportionRibbonLayout(
+        segmentWidthsPx = normalizedWidths,
+        gapPx = effectiveGapPx,
+    )
 }
 
 /** Compact horizontal proportion ribbon showing relative category share without duplicating a donut chart. */
@@ -1544,33 +1695,35 @@ fun CategoryProportionRibbon(
     if (active.isEmpty() || totalExpenseCentavos <= 0L) return
     val extended = PitakaThemeDefaults.colors
     val hasSelection = selectedCategoryId != null
-    val total = active.sumOf { it.totalCentavos }.coerceAtLeast(1L)
 
     Canvas(
         modifier = modifier
             .fillMaxWidth()
             .height(10.dp)
-            .clip(MaterialTheme.shapes.extraSmall),
+            .clip(MaterialTheme.shapes.extraSmall)
+            .clearAndSetSemantics {},
     ) {
-        val gapPx = 2.dp.toPx()
-        val usableWidth = (size.width - gapPx * (active.size - 1).coerceAtLeast(0)).coerceAtLeast(1f)
+        val layout = computeProportionRibbonLayout(
+            amounts = active.map { it.totalCentavos },
+            totalWidthPx = size.width,
+            gapPx = 2.dp.toPx(),
+            minSegmentPx = 2.dp.toPx(),
+        )
         var cursorX = 0f
+        val corner = CornerRadius(3.dp.toPx(), 3.dp.toPx())
         active.forEachIndexed { index, item ->
-            val share = item.totalCentavos.toFloat() / total.toFloat()
-            val segW = if (index == active.lastIndex) {
-                (size.width - cursorX).coerceAtLeast(1f)
-            } else {
-                (usableWidth * share).coerceAtLeast(2.dp.toPx())
+            val segW = layout.segmentWidthsPx.getOrElse(index) { 0f }
+            if (segW > 0f) {
+                val color = extended.categoryToneFor(item.categoryName).content
+                val alpha = if (hasSelection && item.categoryId != selectedCategoryId) 0.45f else 1f
+                drawRoundRect(
+                    color = color.copy(alpha = alpha),
+                    topLeft = Offset(cursorX, 0f),
+                    size = Size(segW.coerceAtMost((size.width - cursorX).coerceAtLeast(0f)), size.height),
+                    cornerRadius = corner,
+                )
             }
-            val color = extended.categoryToneFor(item.categoryName).content
-            val alpha = if (hasSelection && item.categoryId != selectedCategoryId) 0.45f else 1f
-            drawRoundRect(
-                color = color.copy(alpha = alpha),
-                topLeft = Offset(cursorX, 0f),
-                size = Size(segW.coerceAtMost((size.width - cursorX).coerceAtLeast(0f)), size.height),
-                cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
-            )
-            cursorX += segW + gapPx
+            cursorX += segW + layout.gapPx
         }
     }
 }
@@ -1773,7 +1926,8 @@ internal fun formatCompactPesoAxis(centavos: Long): String {
     val absPesos = kotlin.math.abs(pesos)
     val sign = if (centavos < 0L) "-" else ""
     return when {
-        absPesos >= 1_000_000.0 -> "${sign}₱${String.format(Locale.US, "%.1fM", absPesos / 1_000_000.0)}"
+        absPesos >= 999_500_000.0 -> "${sign}₱${String.format(Locale.US, "%.1fB", absPesos / 1_000_000_000.0)}"
+        absPesos >= 999_500.0 -> "${sign}₱${String.format(Locale.US, "%.1fM", absPesos / 1_000_000.0)}"
         absPesos >= 10_000.0 -> "${sign}₱${(absPesos / 1_000.0).roundToInt()}k"
         absPesos >= 1_000.0 -> {
             val formatted = String.format(Locale.US, "%.1fk", absPesos / 1_000.0)

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -30,8 +31,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,6 +90,9 @@ internal fun HomePendingRoutinesSection(
         pendingRoutines.count { it.isMissedFromPreviousDay(todayEpochDay) }
     }
     val showAllActions = pendingRoutines.size >= 2 || missedCount > 0
+    var confirmSkipItem by remember { mutableStateOf<PendingRoutineItem?>(null) }
+    var showConfirmSkipMissed by remember { mutableStateOf(false) }
+    var showConfirmAllDialog by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxWidth()) {
         SectionHeader(
@@ -165,7 +172,9 @@ internal fun HomePendingRoutinesSection(
                                             onEditAndConfirm(item)
                                         }
                                     },
-                                    onSkip = { onSkip(item.occurrence.id) },
+                                    onSkip = {
+                                        if (actionsEnabled) confirmSkipItem = item
+                                    },
                                 )
                                 if (index < pendingRoutines.lastIndex) {
                                     PitakaDivider(startIndent = 54.dp)
@@ -190,10 +199,7 @@ internal fun HomePendingRoutinesSection(
                         ) {
                             if (pendingRoutines.size >= 2) {
                                 FilledTonalButton(
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onConfirmAll()
-                                    },
+                                    onClick = { showConfirmAllDialog = true },
                                     enabled = actionsEnabled,
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -208,10 +214,7 @@ internal fun HomePendingRoutinesSection(
                             }
                             if (missedCount > 0) {
                                 TextButton(
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSkipOld()
-                                    },
+                                    onClick = { showConfirmSkipMissed = true },
                                     enabled = actionsEnabled,
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -234,10 +237,7 @@ internal fun HomePendingRoutinesSection(
                         ) {
                             if (missedCount > 0) {
                                 TextButton(
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSkipOld()
-                                    },
+                                    onClick = { showConfirmSkipMissed = true },
                                     enabled = actionsEnabled,
                                     modifier = Modifier.heightIn(min = 48.dp),
                                 ) {
@@ -252,10 +252,7 @@ internal fun HomePendingRoutinesSection(
 
                             if (pendingRoutines.size >= 2) {
                                 FilledTonalButton(
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onConfirmAll()
-                                    },
+                                    onClick = { showConfirmAllDialog = true },
                                     enabled = actionsEnabled,
                                     modifier = Modifier.heightIn(min = 48.dp),
                                     colors = ButtonDefaults.filledTonalButtonColors(
@@ -271,6 +268,121 @@ internal fun HomePendingRoutinesSection(
                 }
             }
         }
+    }
+
+    confirmSkipItem?.let { item ->
+        AlertDialog(
+            onDismissRequest = { confirmSkipItem = null },
+            shape = MaterialTheme.shapes.large,
+            title = { Text("Skip ${item.rule.title}?", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    text = "Skips this routine check-in without logging a transaction.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { confirmSkipItem = null },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Cancel")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = actionsEnabled,
+                    onClick = {
+                        confirmSkipItem = null
+                        onSkip(item.occurrence.id)
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Skip", color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
+    }
+
+    if (showConfirmSkipMissed && missedCount > 0) {
+        AlertDialog(
+            onDismissRequest = { showConfirmSkipMissed = false },
+            shape = MaterialTheme.shapes.large,
+            title = {
+                Text(
+                    text = if (missedCount == 1) "Skip 1 missed routine?" else "Skip $missedCount missed routines?",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            },
+            text = {
+                Text(
+                    text = "Skips all missed check-ins from earlier days without logging transactions.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showConfirmSkipMissed = false },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Cancel")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = actionsEnabled,
+                    onClick = {
+                        showConfirmSkipMissed = false
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSkipOld()
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Skip", color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
+    }
+
+    if (showConfirmAllDialog && pendingRoutines.size >= 2) {
+        val pendingCount = pendingRoutines.size
+        AlertDialog(
+            onDismissRequest = { showConfirmAllDialog = false },
+            shape = MaterialTheme.shapes.large,
+            title = {
+                Text(
+                    text = "Confirm all $pendingCount routines?",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            },
+            text = {
+                Text(
+                    text = "Logs all $pendingCount due routines using their default amounts and wallets.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showConfirmAllDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Cancel")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = actionsEnabled,
+                    onClick = {
+                        showConfirmAllDialog = false
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onConfirmAll()
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Confirm")
+                }
+            },
+        )
     }
 }
 

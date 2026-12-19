@@ -205,6 +205,7 @@ data class PitakaExtendedColors(
         WalletKind.EWALLET -> categoryTones[ToneBlue]
         WalletKind.BANK -> categoryTones[ToneViolet]
         WalletKind.SAVINGS -> CategoryTone(alkansyaClay, alkansyaClayContainer)
+        WalletKind.CREDIT_CARD -> categoryTone(3)
     }
 
     /** Material colors anchored to Philippine peso & physical wallet craft (verified >= 6:1 contrast). */
@@ -212,6 +213,33 @@ data class PitakaExtendedColors(
         WalletKind.EWALLET -> ewalletHero
         WalletKind.BANK -> vaultHero
         WalletKind.SAVINGS -> alkansyaHero
+        WalletKind.CREDIT_CARD -> if (isDark) {
+            BrandHeroCardColors(
+                surface = Color(0xFF282032),
+                footerSurface = Color(0xFF1E1726),
+                border = Color(0xFF423452),
+                track = Color(0x3DFFFFFF),
+                onSurface = Color.White,
+                onSurfaceMuted = Color(0xFFE3D8F0),
+                chipSurface = Color(0x26FFFFFF),
+                positiveAccent = Color(0xFFC4FCE0),
+                negativeAccent = Color(0xFFFFC8C2),
+                warningAccent = Color(0xFFFFE09E),
+            )
+        } else {
+            BrandHeroCardColors(
+                surface = Color(0xFF2D223B),
+                footerSurface = Color(0xFF231A2E),
+                border = Color(0xFF3E3050),
+                track = Color(0x3DFFFFFF),
+                onSurface = Color.White,
+                onSurfaceMuted = Color(0xFFE5DAF2),
+                chipSurface = Color(0x26FFFFFF),
+                positiveAccent = Color(0xFFC8FDE0),
+                negativeAccent = Color(0xFFFFD0CA),
+                warningAccent = Color(0xFFFFE09E),
+            )
+        }
         WalletKind.CASH -> if (isDark) {
             BrandHeroCardColors(
                 surface = Color(0xFF0E5433),
@@ -362,7 +390,7 @@ val LightPitakaExtendedColors = PitakaExtendedColors(
     divider = LightDivider,
     fill = LightFill,
     control = LightControl,
-    chartMutedInk = Color(0xFF6B7280),
+    chartMutedInk = Color(0xFF5D6472),
     positive = LightGreen,
     positiveContainer = LightGreenContainer,
     warning = LightAmber,
@@ -387,7 +415,7 @@ val DarkPitakaExtendedColors = PitakaExtendedColors(
     divider = DarkDivider,
     fill = DarkSheet,
     control = DarkRaised,
-    chartMutedInk = Color(0xFF8A94A6),
+    chartMutedInk = Color(0xFF949FB3),
     positive = DarkGreen,
     positiveContainer = DarkGreenContainer,
     warning = DarkAmber,

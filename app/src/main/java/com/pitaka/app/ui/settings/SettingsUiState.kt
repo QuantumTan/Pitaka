@@ -5,6 +5,7 @@ import com.pitaka.app.domain.model.AppUpdateState
 import com.pitaka.app.domain.model.AuthSessionState
 import com.pitaka.app.domain.model.Category
 import com.pitaka.app.domain.model.ReminderPreferences
+import com.pitaka.app.domain.model.SyncStatus
 import com.pitaka.app.domain.model.ThemeMode
 import com.pitaka.app.domain.model.ThemePalette
 
@@ -29,6 +30,10 @@ data class SettingsUiState(
     val updateState: AppUpdateState = AppUpdateState.Idle,
     val authSessionState: AuthSessionState = AuthSessionState.SignedOut,
     val isAuthAvailable: Boolean = true,
+    val syncStatus: SyncStatus = SyncStatus.SignedOut,
+    val isBackupBusy: Boolean = false,
+    val backupStatusError: String? = null,
+    val pendingRestoreJson: String? = null,
 ) {
     val billRemindersEnabled: Boolean get() = reminders.billRemindersEnabled
     val billReminderHour: Int get() = reminders.billReminderHour

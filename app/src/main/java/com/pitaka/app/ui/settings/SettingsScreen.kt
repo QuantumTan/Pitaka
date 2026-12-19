@@ -1,10 +1,13 @@
 package com.pitaka.app.ui.settings
 
 import android.Manifest
+import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import java.io.FileNotFoundException
+import java.io.OutputStream
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,7 +24,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +41,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -53,18 +56,21 @@ import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EventAvailable
-import androidx.compose.material.icons.outlined.EventRepeat
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.SaveAlt
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.SyncProblem
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Check
@@ -87,6 +93,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -122,6 +129,7 @@ import com.pitaka.app.domain.model.Category
 import com.pitaka.app.domain.model.CategoryDirection
 import com.pitaka.app.domain.model.ReminderKind
 import com.pitaka.app.domain.model.ReminderPreferences
+import com.pitaka.app.domain.model.SyncStatus
 import com.pitaka.app.domain.model.ThemeMode
 import com.pitaka.app.domain.model.ThemePalette
 import com.pitaka.app.domain.model.TransactionType
@@ -142,13 +150,10 @@ import com.pitaka.app.ui.components.ToneIcon
 import com.pitaka.app.ui.components.passbookSpineCraft
 import com.pitaka.app.ui.components.pitakaScreenContentPadding
 import com.pitaka.app.ui.components.rememberReducedMotionEnabled
-import com.pitaka.app.ui.components.tactilePress
 import com.pitaka.app.ui.theme.CategoryTone
 import com.pitaka.app.ui.theme.PitakaThemeDefaults
 import com.pitaka.app.ui.theme.displayName
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -157,6 +162,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 private val BackupDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
+private val SyncDateTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.US)
 private val MemberSinceFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.US)
 private val AVATAR_COLOR_NAMES = listOf(
     "Cobalt",
@@ -188,10 +194,18 @@ fun SettingsScreen(
     onSelectThemeMode: (ThemeMode) -> Unit,
     onToggleAppLock: (Boolean) -> Unit,
     onToggleHideInRecents: (Boolean) -> Unit,
-    onBuildBackupJson: suspend () -> Result<String>,
-    onRestoreBackupJson: suspend (String) -> Result<Unit>,
-    onBuildCsvExport: suspend () -> Result<String>,
-    onNotify: (String) -> Unit,
+    onBuildBackupJson: suspend () -> Result<String> = { Result.failure(IllegalStateException("Backup unavailable")) },
+    onRestoreBackupJson: suspend (String) -> Result<Unit> = { Result.failure(IllegalStateException("Restore unavailable")) },
+    onBuildCsvExport: suspend () -> Result<String> = { Result.failure(IllegalStateException("CSV export unavailable")) },
+    onNotify: (String) -> Unit = {},
+    isBackupBusy: Boolean = false,
+    backupStatusError: String? = null,
+    pendingRestoreJson: String? = null,
+    onSaveBackupJsonToUri: (ContentResolver, Uri) -> Unit = { _, _ -> },
+    onLoadBackupForRestoreFromUri: (ContentResolver, Uri) -> Unit = { _, _ -> },
+    onExportTransactionsCsvToUri: (ContentResolver, Uri) -> Unit = { _, _ -> },
+    onConfirmPendingRestore: () -> Unit = {},
+    onDismissPendingRestore: () -> Unit = {},
     themePalette: ThemePalette = ThemePalette.COBALT,
     onSelectThemePalette: (ThemePalette) -> Unit = {},
     billRemindersEnabled: Boolean = true,
@@ -237,11 +251,14 @@ fun SettingsScreen(
     isAuthAvailable: Boolean = true,
     onOpenAuth: (() -> Unit)? = null,
     onSignOut: (() -> Unit)? = null,
+    syncStatus: SyncStatus = SyncStatus.SignedOut,
+    onSyncNow: (() -> Unit)? = null,
+    onResolveSyncConflict: (() -> Unit)? = null,
+    onRefreshToday: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val suppressNextAppLock = LocalSuppressNextAppLock.current
-    val scope = rememberCoroutineScope()
     val extended = PitakaThemeDefaults.colors
     val reducedMotion = rememberReducedMotionEnabled()
     val saveableStateHolder = rememberSaveableStateHolder()
@@ -264,15 +281,12 @@ fun SettingsScreen(
         }
     }
 
-    var statusError by remember { mutableStateOf<String?>(null) }
-    var lockError by remember { mutableStateOf<String?>(null) }
+    val currentOnRefreshToday by rememberUpdatedState(onRefreshToday)
     var hasNotificationPermission by remember {
         mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU)
     }
     var notificationPermissionDenied by remember { mutableStateOf(false) }
-    var pendingPermissionAction by remember { mutableStateOf<PendingNotificationAction?>(null) }
-    var pendingRestoreJson by remember { mutableStateOf<String?>(null) }
-    var isBusy by remember { mutableStateOf(false) }
+    var pendingPermissionActionKey by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Only intercept Back when on a nested sub-page; root PitakaApp handles exiting Profile.
     BackHandler(enabled = activeSubPage != SettingsSubPage.MAIN) {
@@ -280,6 +294,7 @@ fun SettingsScreen(
     }
 
     LifecycleResumeEffect(Unit) {
+        currentOnRefreshToday()
         val granted = PitakaNotificationHelper.canPostNotifications(context)
         hasNotificationPermission = granted
         if (granted) {
@@ -292,8 +307,8 @@ fun SettingsScreen(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         hasNotificationPermission = granted
-        val action = pendingPermissionAction
-        pendingPermissionAction = null
+        val action = PendingNotificationAction.fromSaveableKey(pendingPermissionActionKey)
+        pendingPermissionActionKey = null
         if (granted) {
             notificationPermissionDenied = false
             when (action) {
@@ -317,7 +332,7 @@ fun SettingsScreen(
             notificationPermissionDenied = false
             onReady()
         } else {
-            pendingPermissionAction = action
+            pendingPermissionActionKey = action.toSaveableKey()
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
@@ -326,80 +341,21 @@ fun SettingsScreen(
         contract = ActivityResultContracts.CreateDocument("application/json"),
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            isBusy = true
-            statusError = null
-            val jsonResult = onBuildBackupJson()
-            if (jsonResult.isFailure) {
-                statusError = jsonResult.exceptionOrNull()?.message ?: "Backup failed"
-            } else {
-                val writeResult = withContext(Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.openOutputStream(uri)?.use { stream ->
-                            stream.write(jsonResult.getOrThrow().toByteArray(Charsets.UTF_8))
-                        } ?: error("Could not open file for writing")
-                    }
-                }
-                if (writeResult.isSuccess) {
-                    onMarkBackupSaved()
-                    onNotify("JSON backup saved")
-                } else {
-                    statusError = writeResult.exceptionOrNull()?.message ?: "Could not save file"
-                }
-            }
-            isBusy = false
-        }
+        onSaveBackupJsonToUri(context.contentResolver, uri)
     }
 
     val openJsonLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            isBusy = true
-            statusError = null
-            val readResult = withContext(Dispatchers.IO) {
-                runCatching {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
-                        it.readText()
-                    } ?: error("Could not read selected file")
-                }
-            }
-            isBusy = false
-            if (readResult.isSuccess) {
-                pendingRestoreJson = readResult.getOrThrow()
-            } else {
-                statusError = readResult.exceptionOrNull()?.message ?: "Could not read file"
-            }
-        }
+        onLoadBackupForRestoreFromUri(context.contentResolver, uri)
     }
 
     val exportCsvLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv"),
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            isBusy = true
-            statusError = null
-            val csvResult = onBuildCsvExport()
-            if (csvResult.isFailure) {
-                statusError = csvResult.exceptionOrNull()?.message ?: "CSV export failed"
-            } else {
-                val writeResult = withContext(Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.openOutputStream(uri)?.use { stream ->
-                            stream.write(csvResult.getOrThrow().toByteArray(Charsets.UTF_8))
-                        } ?: error("Could not open file for writing")
-                    }
-                }
-                if (writeResult.isSuccess) {
-                    onNotify("CSV exported")
-                } else {
-                    statusError = writeResult.exceptionOrNull()?.message ?: "Could not write CSV"
-                }
-            }
-            isBusy = false
-        }
+        onExportTransactionsCsvToUri(context.contentResolver, uri)
     }
 
     val switchColors = SwitchDefaults.colors(
@@ -466,9 +422,8 @@ fun SettingsScreen(
                     goalsCount = goalsCount,
                     loggingStreakDays = loggingStreakDays,
                     showPermissionBanner = showPermissionBanner,
-                    isBusy = isBusy,
-                    lockError = lockError,
-                    statusError = statusError,
+                    isBusy = isBackupBusy,
+                    statusError = backupStatusError,
                     switchColors = switchColors,
                     contentPadding = listContentPadding,
                     onBack = onBack,
@@ -485,10 +440,7 @@ fun SettingsScreen(
                     } else null,
                     onToggleShowLoggingStreak = onToggleShowLoggingStreak,
                     onToggleAppLock = { enable ->
-                        if (enable && !canUseAppLock) {
-                            lockError = "Set a phone PIN or fingerprint first"
-                        } else {
-                            lockError = null
+                        if (!enable || canUseAppLock) {
                             onToggleAppLock(enable)
                         }
                     },
@@ -516,6 +468,9 @@ fun SettingsScreen(
                     onRequestSignOut = if (onSignOut != null) {
                         { showSignOutConfirmDialog = true }
                     } else null,
+                    syncStatus = syncStatus,
+                    onSyncNow = onSyncNow,
+                    onResolveSyncConflict = onResolveSyncConflict,
                 )
             }
 
@@ -601,6 +556,7 @@ fun SettingsScreen(
             currentName = profileDisplayName,
             currentTagline = profileTagline,
             currentToneIndex = profileAvatarToneIndex,
+            authSessionState = authSessionState,
             onSave = { name, tagline, toneIndex ->
                 onUpdateProfile(name, tagline, toneIndex)
                 showEditProfileDialog = false
@@ -615,10 +571,17 @@ fun SettingsScreen(
             shape = MaterialTheme.shapes.large,
             title = { Text("Sign out?", style = MaterialTheme.typography.titleLarge) },
             text = {
-                Text(
-                    "Your wallets, transactions, bills, and savings goals stay saved on this phone.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                val pendingOfflineNote = if (syncStatus is SyncStatus.Pending && !syncStatus.isOnline) {
+                    " You have offline changes that haven't synced yet — they will stay saved on this phone."
+                } else {
+                    ""
+                }
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        "Your wallets, transactions, bills, and savings goals stay saved on this phone.$pendingOfflineNote",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
             },
             dismissButton = {
                 TextButton(
@@ -657,13 +620,13 @@ fun SettingsScreen(
         )
     }
 
-    pendingRestoreJson?.let { rawJson ->
+    if (pendingRestoreJson != null) {
         AlertDialog(
-            onDismissRequest = { if (!isBusy) pendingRestoreJson = null },
+            onDismissRequest = { if (!isBackupBusy) onDismissPendingRestore() },
             shape = MaterialTheme.shapes.large,
             properties = DialogProperties(
-                dismissOnBackPress = !isBusy,
-                dismissOnClickOutside = !isBusy,
+                dismissOnBackPress = !isBackupBusy,
+                dismissOnClickOutside = !isBackupBusy,
             ),
             title = { Text("Restore backup?", style = MaterialTheme.typography.titleLarge) },
             text = {
@@ -676,8 +639,8 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(
-                    enabled = !isBusy,
-                    onClick = { pendingRestoreJson = null },
+                    enabled = !isBackupBusy,
+                    onClick = onDismissPendingRestore,
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text("Cancel")
@@ -685,24 +648,11 @@ fun SettingsScreen(
             },
             confirmButton = {
                 TextButton(
-                    enabled = !isBusy,
-                    onClick = {
-                        scope.launch {
-                            isBusy = true
-                            val res = onRestoreBackupJson(rawJson)
-                            isBusy = false
-                            pendingRestoreJson = null
-                            if (res.isSuccess) {
-                                statusError = null
-                                onNotify("Backup restored")
-                            } else {
-                                statusError = res.exceptionOrNull()?.message ?: "Restore failed"
-                            }
-                        }
-                    },
+                    enabled = !isBackupBusy,
+                    onClick = onConfirmPendingRestore,
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Text(if (isBusy) "Restoring…" else "Restore", color = MaterialTheme.colorScheme.error)
+                    Text(if (isBackupBusy) "Restoring…" else "Restore", color = MaterialTheme.colorScheme.error)
                 }
             },
         )
@@ -730,7 +680,6 @@ private fun MainSettingsPage(
     loggingStreakDays: Int,
     showPermissionBanner: Boolean,
     isBusy: Boolean,
-    lockError: String?,
     statusError: String?,
     switchColors: SwitchColors,
     contentPadding: PaddingValues,
@@ -757,6 +706,9 @@ private fun MainSettingsPage(
     isAuthAvailable: Boolean = true,
     onOpenAuth: (() -> Unit)? = null,
     onRequestSignOut: (() -> Unit)? = null,
+    syncStatus: SyncStatus = SyncStatus.SignedOut,
+    onSyncNow: (() -> Unit)? = null,
+    onResolveSyncConflict: (() -> Unit)? = null,
 ) {
     val largeFont = LocalDensity.current.fontScale >= 1.35f
     val activeReminderCount = countActiveReminders(reminders)
@@ -1001,60 +953,82 @@ private fun MainSettingsPage(
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.height(12.dp))
-            if (largeFont) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ProfileShortcutCard(
-                        icon = Icons.Outlined.PieChart,
-                        title = "Budgets",
-                        subtitle = "Monthly limits",
-                        onClick = onOpenBudgets,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    ProfileShortcutCard(
-                        icon = Icons.Outlined.EventRepeat,
-                        title = "Routines",
-                        subtitle = "Daily check-ins",
-                        onClick = onOpenRoutines,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    ProfileShortcutCard(
-                        icon = Icons.Outlined.PieChart,
-                        title = "Budgets",
-                        subtitle = "Monthly limits",
-                        onClick = onOpenBudgets,
-                        modifier = Modifier.weight(1f),
-                    )
-                    ProfileShortcutCard(
-                        icon = Icons.Outlined.EventRepeat,
-                        title = "Routines",
-                        subtitle = "Daily check-ins",
-                        onClick = onOpenRoutines,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
         }
 
         if (onOpenAuth != null || authSessionState is AuthSessionState.SignedIn) {
             item(key = "account_section", contentType = "account") {
                 Spacer(modifier = Modifier.height(20.dp))
-                SectionHeader(title = "Account")
+                SectionHeader(title = "Account & Cloud Sync")
                 SettingsSectionCard {
                     when (authSessionState) {
                         is AuthSessionState.SignedIn -> {
+                            val syncSubtitle = remember(syncStatus) {
+                                formatSyncStatusSubtitle(syncStatus)
+                            }
+                            val syncLeadingIcon = when (syncStatus) {
+                                is SyncStatus.Synced -> Icons.Outlined.CloudDone
+                                SyncStatus.Syncing -> Icons.Outlined.CloudSync
+                                is SyncStatus.Pending -> if (syncStatus.isOnline) Icons.Outlined.CloudSync else Icons.Outlined.CloudOff
+                                is SyncStatus.Idle -> if (syncStatus.isOnline) Icons.Outlined.CloudDone else Icons.Outlined.CloudOff
+                                is SyncStatus.NeedsConflictResolution,
+                                is SyncStatus.Error -> Icons.Outlined.SyncProblem
+                                SyncStatus.Unavailable,
+                                SyncStatus.SignedOut -> Icons.Outlined.AccountCircle
+                            }
                             PitakaListRow(
                                 title = authSessionState.user.email.ifBlank { "Signed in" },
-                                subtitle = "Signed in, ledger stored locally on this phone",
-                                leading = { SettingsLeadingIcon(Icons.Outlined.AccountCircle) },
+                                subtitle = syncSubtitle,
+                                leading = { SettingsLeadingIcon(syncLeadingIcon) },
+                                onClick = if (syncStatus is SyncStatus.NeedsConflictResolution && onResolveSyncConflict != null) {
+                                    onResolveSyncConflict
+                                } else null,
                             )
+                            if (syncStatus is SyncStatus.NeedsConflictResolution && onResolveSyncConflict != null) {
+                                PitakaDivider(startIndent = 48.dp)
+                                PitakaListRow(
+                                    title = "Resolve sync conflict",
+                                    subtitle = "Choose how to combine local and cloud data",
+                                    leading = { SettingsLeadingIcon(Icons.Outlined.SyncProblem) },
+                                    trailing = { SettingsChevron() },
+                                    onClick = onResolveSyncConflict,
+                                )
+                            } else if (onSyncNow != null && syncStatus !is SyncStatus.Unavailable) {
+                                PitakaDivider(startIndent = 48.dp)
+                                val syncNowSubtitle = when (syncStatus) {
+                                    SyncStatus.Syncing -> "Syncing your ledger…"
+                                    is SyncStatus.Pending -> if (syncStatus.isOnline) {
+                                        "Pending changes · Auto-syncing shortly"
+                                    } else {
+                                        "Offline · Will sync automatically when connected"
+                                    }
+                                    is SyncStatus.Error -> "Tap to retry sync now"
+                                    is SyncStatus.Idle -> if (syncStatus.isOnline) {
+                                        "Auto-syncs whenever you're online"
+                                    } else {
+                                        "Offline · Auto-syncs when connected"
+                                    }
+                                    else -> "Auto-syncs whenever you're online"
+                                }
+                                PitakaListRow(
+                                    title = "Sync now",
+                                    subtitle = syncNowSubtitle,
+                                    leading = { SettingsLeadingIcon(Icons.Outlined.Sync) },
+                                    trailing = if (syncStatus is SyncStatus.Syncing) {
+                                        {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier
+                                                    .size(18.dp)
+                                                    .clearAndSetSemantics {},
+                                                strokeWidth = 2.dp,
+                                            )
+                                        }
+                                    } else {
+                                        { SettingsChevron() }
+                                    },
+                                    enabled = syncStatus !is SyncStatus.Syncing,
+                                    onClick = onSyncNow,
+                                )
+                            }
                             if (onRequestSignOut != null) {
                                 PitakaDivider(startIndent = 48.dp)
                                 PitakaListRow(
@@ -1074,15 +1048,18 @@ private fun MainSettingsPage(
 
                         AuthSessionState.SignedOut -> {
                             PitakaListRow(
-                                title = "Sign in or create account",
+                                title = if (isAuthAvailable) "Sign in or create account" else "Cloud sync unavailable",
                                 subtitle = if (isAuthAvailable) {
-                                    "Optional. Keep using Pitaka offline or connect an email."
+                                    "Sign in to automatically sync your ledger whenever you're online."
                                 } else {
                                     "Offline mode active on this build"
                                 },
                                 leading = { SettingsLeadingIcon(Icons.Outlined.AccountCircle) },
-                                trailing = { SettingsChevron() },
-                                onClick = onOpenAuth,
+                                trailing = if (isAuthAvailable) {
+                                    { SettingsChevron() }
+                                } else null,
+                                enabled = isAuthAvailable,
+                                onClick = if (isAuthAvailable) onOpenAuth else null,
                             )
                         }
                     }
@@ -1176,17 +1153,6 @@ private fun MainSettingsPage(
                     switchColors = switchColors,
                     onCheckedChange = onToggleAppLock,
                 )
-
-                lockError?.let { err ->
-                    Text(
-                        text = err,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier
-                            .padding(bottom = 8.dp)
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                    )
-                }
 
                 PitakaDivider(startIndent = 48.dp)
 
@@ -1334,7 +1300,11 @@ private fun MainSettingsPage(
             PitakaDivider()
             Spacer(modifier = Modifier.height(12.dp))
             Text(
-                text = "Stored locally on this phone",
+                text = if (authSessionState is AuthSessionState.SignedIn) {
+                    "Stored on this phone & synced to your account"
+                } else {
+                    "Stored locally on this phone"
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1550,19 +1520,23 @@ private fun ReminderRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 68.dp)
-            .clickable(
-                role = Role.Button,
-                onClickLabel = if (enabled) "Change $title time" else "Turn on $title",
-                onClick = {
-                    if (enabled) onClickTime() else onToggle(true)
-                },
-            )
-            .padding(vertical = 10.dp),
+            .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .clip(MaterialTheme.shapes.small)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = if (enabled) "Change $title time" else "Turn on $title",
+                    onClick = {
+                        if (enabled) onClickTime() else onToggle(true)
+                    },
+                )
+                .padding(vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
@@ -1793,11 +1767,34 @@ private data class ReminderTimePickerSpec(
     val presets: List<Pair<Int, String>>,
 )
 
-private sealed interface PendingNotificationAction {
+internal sealed interface PendingNotificationAction {
     data class EnableReminder(val kind: ReminderKind) : PendingNotificationAction
     data object SendTest : PendingNotificationAction
     data object CheckDue : PendingNotificationAction
     data object RequestOnly : PendingNotificationAction
+
+    fun toSaveableKey(): String = when (this) {
+        is EnableReminder -> "ENABLE_REMINDER:${kind.name}"
+        SendTest -> "SEND_TEST"
+        CheckDue -> "CHECK_DUE"
+        RequestOnly -> "REQUEST_ONLY"
+    }
+
+    companion object {
+        fun fromSaveableKey(key: String?): PendingNotificationAction? {
+            if (key == null) return null
+            return when {
+                key == "SEND_TEST" -> SendTest
+                key == "CHECK_DUE" -> CheckDue
+                key == "REQUEST_ONLY" -> RequestOnly
+                key.startsWith("ENABLE_REMINDER:") -> {
+                    val kindName = key.removePrefix("ENABLE_REMINDER:")
+                    runCatching { ReminderKind.valueOf(kindName) }.getOrNull()?.let { EnableReminder(it) }
+                }
+                else -> null
+            }
+        }
+    }
 }
 
 private val DAILY_MORNING_PRESETS = listOf(
@@ -1956,66 +1953,13 @@ private fun PassbookSummaryPill(
     }
 }
 
-@Composable
-private fun ProfileShortcutCard(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val extended = PitakaThemeDefaults.colors
-    val reducedMotion = rememberReducedMotionEnabled()
-    val interactionSource = remember { MutableInteractionSource() }
-    Surface(
-        onClick = onClick,
-        interactionSource = interactionSource,
-        shape = MaterialTheme.shapes.medium,
-        color = extended.fill,
-        border = BorderStroke(1.dp, extended.divider),
-        modifier = modifier.tactilePress(
-            interactionSource = interactionSource,
-            pressedScale = 0.97f,
-            reducedMotion = reducedMotion,
-        ),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SettingsLeadingIcon(
-                icon = icon,
-                size = 36.dp,
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EditProfileSheet(
     currentName: String,
     currentTagline: String,
     currentToneIndex: Int,
+    authSessionState: AuthSessionState = AuthSessionState.SignedOut,
     onSave: (displayName: String, tagline: String, avatarToneIndex: Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -2176,7 +2120,11 @@ private fun EditProfileSheet(
             }
 
             Text(
-                text = "Saved locally on this phone. No account required.",
+                text = if (authSessionState is AuthSessionState.SignedIn) {
+                    "Stored on this phone & synced to your account"
+                } else {
+                    "Stored locally on this phone"
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -2273,39 +2221,69 @@ private fun CategoriesSettingsPage(
                 )
             }
         } else {
-            item(key = "categories_list", contentType = "category_list") {
-                SettingsSectionCard {
-                    items.forEachIndexed { index, category ->
+            itemsIndexed(
+                items = items,
+                key = { _, category -> category.id },
+                contentType = { _, _ -> "category_row" },
+            ) { index, category ->
+                val extended = PitakaThemeDefaults.colors
+                val isFirst = index == 0
+                val isLast = index == items.lastIndex
+                val rowShape = when {
+                    isFirst && isLast -> MaterialTheme.shapes.medium
+                    isFirst -> RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+                    isLast -> RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)
+                    else -> RoundedCornerShape(0.dp)
+                }
+                Surface(
+                    shape = rowShape,
+                    color = extended.fill,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp),
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(MaterialTheme.shapes.small)
-                                .clickable(
-                                    role = Role.Button,
-                                    onClickLabel = "Edit ${category.name}",
-                                ) {
-                                    pageError = null
-                                    editingCategoryId = category.id
-                                }
                                 .heightIn(min = 60.dp)
-                                .padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            CategoryIcon(
-                                categoryName = category.name,
-                                transactionType = txType,
-                                iconHint = category.iconKey,
-                                size = 40.dp,
-                            )
-                            Text(
-                                text = category.name,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(MaterialTheme.shapes.small)
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = "Edit ${category.name}",
+                                    ) {
+                                        pageError = null
+                                        editingCategoryId = category.id
+                                    }
+                                    .padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CategoryIcon(
+                                    categoryName = category.name,
+                                    transactionType = txType,
+                                    iconHint = category.iconKey,
+                                    size = 40.dp,
+                                )
+                                Text(
+                                    text = category.name,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                             Box(
                                 modifier = Modifier
                                     .size(48.dp)
@@ -2325,7 +2303,7 @@ private fun CategoriesSettingsPage(
                                 )
                             }
                         }
-                        if (index < items.lastIndex) {
+                        if (!isLast) {
                             PitakaDivider(startIndent = 52.dp)
                         }
                     }
@@ -2532,4 +2510,44 @@ private fun CategoryEditorSheet(
             )
         }
     }
+}
+
+private fun formatSyncStatusSubtitle(syncStatus: SyncStatus): String = when (syncStatus) {
+    is SyncStatus.Synced -> {
+        val whenStr = Instant.ofEpochMilli(syncStatus.lastSyncedAtMillis)
+            .atZone(ZoneId.systemDefault())
+            .format(SyncDateTimeFormatter)
+        "Auto-sync on · Synced $whenStr"
+    }
+    SyncStatus.Syncing -> "Auto-sync on · Syncing your ledger…"
+    is SyncStatus.Pending -> if (syncStatus.isOnline) {
+        "Auto-sync on · Syncing changes shortly…"
+    } else {
+        "Offline · Changes will sync automatically when connected"
+    }
+    is SyncStatus.Idle -> if (syncStatus.isOnline) {
+        syncStatus.lastSyncedAtMillis?.let {
+            val whenStr = Instant.ofEpochMilli(it)
+                .atZone(ZoneId.systemDefault())
+                .format(SyncDateTimeFormatter)
+            "Auto-sync on · Last synced $whenStr"
+        } ?: "Auto-sync on · Ready when online"
+    } else {
+        "Offline · Auto-sync resumes when connected"
+    }
+    is SyncStatus.NeedsConflictResolution -> "Action needed · Tap to resolve sync conflict"
+    is SyncStatus.Error -> syncStatus.message
+    SyncStatus.Unavailable -> "Signed in · Cloud sync unavailable in this build"
+    SyncStatus.SignedOut -> "Signed out"
+}
+
+internal fun openTruncatedOutputStream(
+    contentResolver: ContentResolver,
+    uri: Uri,
+): OutputStream? = try {
+    contentResolver.openOutputStream(uri, "wt")
+} catch (_: IllegalArgumentException) {
+    contentResolver.openOutputStream(uri)
+} catch (_: FileNotFoundException) {
+    contentResolver.openOutputStream(uri)
 }

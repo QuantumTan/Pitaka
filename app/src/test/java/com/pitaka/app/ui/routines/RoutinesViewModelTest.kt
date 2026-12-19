@@ -13,12 +13,17 @@ import com.pitaka.app.data.repository.WalletRepository
 import com.pitaka.app.domain.calculator.RoutineScheduleCalculator
 import com.pitaka.app.domain.model.PlannedFlowDirection
 import com.pitaka.app.domain.usecase.ObserveRoutineSuggestionsUseCase
+import com.pitaka.app.ui.app.FeedbackEvent
 import com.pitaka.app.ui.app.UiFeedbackBus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -169,5 +174,78 @@ class RoutinesViewModelTest {
         val cashBalance = clearedState.wallets.first { it.wallet.id == StarterDataSeeder.WALLET_CASH_ID }.balanceCentavos
         assertEquals(28_000L, cashBalance)
         collectJob.cancel()
+    }
+
+    @Test
+    fun failingRoutineActions_returnFailureWithoutEmittingDuplicateFeedbackToast() = runTest {
+        val events = mutableListOf<FeedbackEvent>()
+        val eventJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            feedbackBus.events.collect { events.add(it) }
+        }
+
+        val createErr = viewModel.createRoutine(
+            title = "   ",
+            direction = PlannedFlowDirection.EXPENSE,
+            amountCentavos = 15_00L,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FARE_ID,
+            defaultWalletId = StarterDataSeeder.WALLET_CASH_ID,
+            note = "",
+            daysOfWeekMask = RoutineScheduleCalculator.DAYS_WEEKDAYS,
+            triggerMinuteOfDay = 7 * 60,
+        )
+        assertTrue(createErr.isFailure)
+
+        val confirmErr = viewModel.confirmOccurrence(
+            occurrenceId = "missing_occurrence",
+            actualAmountCentavos = 15_00L,
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+        )
+        assertTrue(confirmErr.isFailure)
+
+        val updateErr = viewModel.updateRoutine(
+            ruleId = "missing_rule",
+            title = "Test",
+            direction = PlannedFlowDirection.EXPENSE,
+            amountCentavos = 15_00L,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FARE_ID,
+            defaultWalletId = StarterDataSeeder.WALLET_CASH_ID,
+            note = "",
+            daysOfWeekMask = RoutineScheduleCalculator.DAYS_WEEKDAYS,
+            triggerMinuteOfDay = 7 * 60,
+        )
+        assertTrue(updateErr.isFailure)
+
+        advanceUntilIdle()
+        assertTrue(
+            "Expected zero feedbackBus error toasts when Result.failure is returned to UI callers, got: $events",
+            events.isEmpty(),
+        )
+        eventJob.cancel()
+    }
+
+    @Test
+    fun createRoutine_rethrowsCancellationExceptionInsteadOfSwallowing() = runTest {
+        var caughtCancellation = false
+        var returnedResult: Result<String>? = null
+        val job = launch {
+            currentCoroutineContext().cancel()
+            try {
+                returnedResult = viewModel.createRoutine(
+                    title = "Commute",
+                    direction = PlannedFlowDirection.EXPENSE,
+                    amountCentavos = 15_00L,
+                    categoryId = StarterDataSeeder.CAT_EXPENSE_FARE_ID,
+                    defaultWalletId = StarterDataSeeder.WALLET_CASH_ID,
+                    note = "",
+                    daysOfWeekMask = RoutineScheduleCalculator.DAYS_WEEKDAYS,
+                    triggerMinuteOfDay = 7 * 60,
+                )
+            } catch (_: CancellationException) {
+                caughtCancellation = true
+            }
+        }
+        job.join()
+        assertTrue("Expected CancellationException to be rethrown", caughtCancellation)
+        assertEquals(null, returnedResult)
     }
 }

@@ -3,7 +3,6 @@ package com.pitaka.app.domain.calculator
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.util.Locale
-import kotlin.math.abs
 
 object Money {
     private const val PESO_SYMBOL = "₱"
@@ -12,9 +11,9 @@ object Money {
 
     fun formatPhp(centavos: Long, showSign: Boolean = false): String {
         val negative = centavos < 0L
-        val absCentavos = abs(centavos)
-        val pesos = absCentavos / 100L
-        val cents = absCentavos % 100L
+        val absCentavos: ULong = if (negative) 0UL - centavos.toULong() else centavos.toULong()
+        val pesos = (absCentavos / 100UL).toLong()
+        val cents = (absCentavos % 100UL).toLong()
         val pesosFormatted = DecimalFormat("#,##0", commaFormatSymbols).format(pesos)
         val centsFormatted = cents.toString().padStart(2, '0')
         val prefix = when {

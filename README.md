@@ -15,28 +15,29 @@ Pitaka keeps your cash, e-wallets (GCash, Maya), bank accounts, savings (*Alkans
 
 Instead of generic budgeting dashboards, Pitaka is modeled on familiar Filipino money rituals:
 
-- **Pitaka Passbook & Wallets**: See Everyday money vs. Savings at a glance across Cash, E-wallets, Banks, and Savings accounts.
+- **Pitaka Passbook & Wallets**: See Everyday liquid money, *Alkansya* savings, and Credit Card liabilities at a glance across Cash, E-wallets, Banks, Credit Cards, and Savings accounts—with per-wallet `Exclude from total` controls and a dedicated Wallet Detail ledger.
 - **Printed *Resibo* Slip**: Every logged transaction surfaces a tactile confirmation slip with one-tap Undo.
 - ***Kwaderno* Utang Ledger**: Track money owed to you or by you, grouped by person, with partial repayments and stamped **BAYAD** settlements.
 - ***Alkansya* Savings Goals**: Allocate real Savings wallet funds toward concrete goals with guardrails so you never over-allocate your balance.
 
 ## Features
 
-### Fast Everyday Logging
+### Fast Everyday Logging & Focus Home
+- **Focus Home**: Uncluttered overview with customizable Home sections (`Upcoming`, `Budgets`, `Alkansya`, `Routine suggestions`) and 4-tab + center `+` navigation (`Home · Ledger · [+] · Plan · Stats`).
 - **Quick Add keypad**: Built-in arithmetic expression evaluator (`35+15`, `250-40`) so you can compute totals inline.
-- **Offline Taglish/English shorthand parser**: Type natural entries like `kape 120 gcash`, `pamasahe 35+15`, `sweldo 15k bpi`, or `lunch 180 kahapon cash` to auto-fill amount, direction, category, wallet, and date with zero internet connection.
+- **Offline Taglish/English shorthand parser & `#Labels`**: Type natural entries like `kape 120 gcash #work`, `pamasahe 35+15 #commute`, `sweldo 15k bpi`, or `lunch 180 kahapon cash #boracay` to auto-fill amount, direction, category, wallet, date, and `#labels` with zero internet connection.
 - **Templates & Receipt Photos**: Save frequent entries as one-tap templates and attach receipt images stored locally on device.
 - **Home Screen Widget**: View your Everyday balance, today's spend, and jump straight into Quick Add in one tap (automatically masks amounts when App Lock is enabled).
 
-### Bills, Utang, Savings & Routines
-- **Recurring Bills**: Schedule repeating bills, mark occurrences paid, and keep due dates visible.
+### Unified Planning (`Plan`)
+- **Planned (Timeline · Bills · Routines)**: Unified schedule combining recurring bills, planned income, daily/weekly routines with quick check-ins, missed-day catch-up, and pattern-based routine suggestions.
+- **Flexible Budgets**: Per-category Monthly, Weekly, or *Kinsenas* (1–15 / 16–end) budgets with optional unused-budget Rollover and 1-tap drilldown into filtered Ledger entries.
 - **Person-Grouped *Utang***: Record loans and borrowings per person, log partial payments, and stamp settled debts **BAYAD**.
 - ***Alkansya* Goals**: Track savings targets backed by actual Savings wallet balances.
-- **Routines & Check-ins**: Set up recurring daily/weekly income or expenses with quick check-ins, missed-day catch-up, and pattern-based routine suggestions.
 
-### Insights, History & Budgets
-- **History**: Search and filter transactions by month, wallet, category, or day, with inline editing and deletion.
-- **Insights & Monthly Budgets**: Cashflow summaries, daily spending trends, category breakdowns, payday forecasts, and per-category monthly budgets.
+### Ledger & Stats
+- **Ledger**: Compact monthly flow strip (`In · Out · Net`), *Kinsenas* (`1–15`, `16–end`) period filters, `#Label` filtering, search, wallet/category filters, and inline editing.
+- **Stats (`Cashflow · Spending · Balance · Outlook`)**: Multi-month cashflow comparisons, category spending breakdown, Net Worth Balance Trend line chart, wallet balance shares, Credit Card utilization health, and payday outlook forecasts.
 
 ### Privacy, Backups & Reminders
 - **100% Local Ledger**: All data lives in an on-device SQLite/Room database (`pitaka.db`) using integer centavos (`Long`) for exact peso math.
@@ -68,7 +69,7 @@ Instead of generic budgeting dashboards, Pitaka is modeled on familiar Filipino 
 |---|---|
 | Language & Build | Kotlin 2.2.10, Android Gradle Plugin 9.1.0, Gradle 9.3.1, JVM 17 |
 | UI | Jetpack Compose, Material 3, Custom Canvas components |
-| Persistence | Room 2.7.0 (`pitaka.db`, schema v7, explicit migrations, exported JSON schemas) |
+| Persistence | Room 2.7.0 (`pitaka.db`, schema v8, explicit migrations, exported JSON schemas) |
 | Async & Serialization | Kotlin Coroutines & Flow, `kotlinx.serialization` JSON |
 | Platform | AndroidX Biometric, WorkManager, Android AppWidget |
 | DI | Manual dependency injection via `AppContainer` |
@@ -98,15 +99,17 @@ app/src/main/java/com/pitaka/app/
     ├── app/           # Root navigation shell, bottom dock, App Lock gate, update dialog
     ├── components/    # Shared tactile components (Resibo slip, Alkansya vessel, charts)
     ├── dues/          # Bills & Utang screen and sheets
-    ├── history/       # Transaction ledger, filters & editing
-    ├── home/          # Passbook overview, wallets deck, streaks & routine check-ins
-    ├── insights/      # Cashflow charts, category breakdown & monthly budgets
-    ├── quickadd/      # Fast entry sheet with expression keypad & shorthand parser
+    ├── history/       # Transaction ledger, Kinsenas & #Label filters & editing
+    ├── home/          # Focus Home overview, wallets deck, customization & routine check-ins
+    ├── insights/      # Insights state & ViewModel backing Stats and Budgets
+    ├── plan/          # Unified Plan hub (Planned Timeline/Bills/Routines, Budgets, Utang, Alkansya)
+    ├── quickadd/      # Fast entry sheet with expression keypad, shorthand parser & #tags
     ├── routines/      # Recurring routine rules, check-ins & suggestions
     ├── savings/       # Alkansya savings goals & allocations
     ├── settings/      # Themes, security, reminders, backups & updates
+    ├── stats/         # Dedicated Stats hub (Cashflow, Spending, Balance Trend, Outlook)
     ├── theme/         # Semantic colors, 5 WCAG AA palettes & typography
-    ├── wallets/       # Wallet management & opening balances
+    ├── wallets/       # Wallet management, Credit Card limits & Wallet Detail ledger
     └── widget/        # Android home-screen Quick Add widget
 ```
 

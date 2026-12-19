@@ -40,8 +40,27 @@ interface WalletDao {
     @Query("UPDATE wallets SET openingBalanceCentavos = :openingBalanceCentavos WHERE id = :walletId")
     suspend fun updateOpeningBalance(walletId: String, openingBalanceCentavos: Long)
 
-    @Query("UPDATE wallets SET name = :name, kind = :kind WHERE id = :walletId")
-    suspend fun updateDetails(walletId: String, name: String, kind: com.pitaka.app.domain.model.WalletKind)
+    @Query(
+        """
+        UPDATE wallets
+        SET name = :name,
+            kind = :kind,
+            excludeFromTotal = :excludeFromTotal,
+            creditLimitCentavos = :creditLimitCentavos,
+            statementDayOfMonth = :statementDayOfMonth,
+            dueDayOfMonth = :dueDayOfMonth
+        WHERE id = :walletId
+        """,
+    )
+    suspend fun updateDetails(
+        walletId: String,
+        name: String,
+        kind: com.pitaka.app.domain.model.WalletKind,
+        excludeFromTotal: Boolean = false,
+        creditLimitCentavos: Long? = null,
+        statementDayOfMonth: Int? = null,
+        dueDayOfMonth: Int? = null,
+    )
 
     @Query("UPDATE wallets SET isArchived = :isArchived WHERE id = :walletId")
     suspend fun setArchived(walletId: String, isArchived: Boolean)

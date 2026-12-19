@@ -1,7 +1,6 @@
 package com.pitaka.app.ui.home
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
@@ -10,12 +9,10 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -26,8 +23,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -64,8 +59,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Check
@@ -81,6 +76,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
@@ -116,7 +112,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pitaka.app.ui.components.AdaptiveMaxContentWidth
@@ -124,11 +122,9 @@ import com.pitaka.app.ui.components.PitakaLoadingState
 import com.pitaka.app.domain.calculator.LoggingStreakSummary
 import com.pitaka.app.domain.calculator.Money
 import com.pitaka.app.domain.model.BudgetOverview
-import com.pitaka.app.domain.model.CategorySpend
 import com.pitaka.app.domain.model.DailySpendPoint
-import com.pitaka.app.domain.model.MonthlyCashFlowPoint
+import com.pitaka.app.domain.model.HomeLayoutPreferences
 import com.pitaka.app.domain.model.PaydayForecast
-import com.pitaka.app.domain.model.PendingRoutineItem
 import com.pitaka.app.domain.model.RecentTransaction
 import com.pitaka.app.domain.model.RoutineSuggestion
 import com.pitaka.app.domain.model.TodaySummary
@@ -136,15 +132,11 @@ import com.pitaka.app.domain.model.TransactionType
 import com.pitaka.app.domain.model.UpcomingDueItem
 import com.pitaka.app.domain.model.WalletWithBalance
 import com.pitaka.app.ui.components.CategoryIcon
-import com.pitaka.app.ui.components.CategoryPieChart
 import com.pitaka.app.ui.components.EmptyState
-import com.pitaka.app.ui.components.IncomeExpenseBarChart
-import com.pitaka.app.ui.components.PIE_OTHER_CATEGORY_ID
 import com.pitaka.app.ui.components.PitakaDivider
 import com.pitaka.app.ui.components.PitakaListRow
 import com.pitaka.app.ui.components.PitakaModalSheet
 import com.pitaka.app.ui.components.PitakaMotion
-import com.pitaka.app.ui.components.PitakaSlidingSegmentBar
 import com.pitaka.app.ui.components.PrimaryButton
 import com.pitaka.app.ui.components.RollingPesoText
 import com.pitaka.app.ui.components.ScreenPadding
@@ -164,7 +156,6 @@ import com.pitaka.app.ui.theme.PitakaThemeDefaults
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
-import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
@@ -174,11 +165,6 @@ import kotlin.math.roundToInt
 
 private const val HOME_RECENT_LIMIT = 5
 private val ShortDateFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.US)
-
-private enum class HomeSnapshotTab {
-    CASHFLOW,
-    SPENDING,
-}
 
 @Composable
 fun HomeScreen(
@@ -192,11 +178,9 @@ fun HomeScreen(
     onOpenQuickAddExpense: () -> Unit,
     onDeleteTransaction: (String) -> Unit,
     onOpenSettings: () -> Unit = {},
-    onOpenInsights: () -> Unit = {},
-    onOpenBudgets: () -> Unit = onOpenInsights,
+    onOpenBudgets: () -> Unit = {},
     onOpenTodayInHistory: () -> Unit = onOpenHistoryTab,
     onOpenDayInHistory: ((Long) -> Unit)? = null,
-    onOpenCategoryInHistory: ((YearMonth, String) -> Unit)? = null,
     onOpenTimeline: () -> Unit = onOpenBillsUtangTab,
     onToggleNoSpendToday: () -> Unit = {},
     onDismissBackupReminder: () -> Unit = {},
@@ -207,8 +191,17 @@ fun HomeScreen(
     onConfirmAllRoutines: suspend () -> Result<*> = { Result.success(Unit) },
     onSkipRoutine: suspend (occurrenceId: String) -> Result<*> = { Result.success(Unit) },
     onSkipOldRoutines: suspend () -> Result<*> = { Result.success(Unit) },
+    isRoutineActionBusy: Boolean = false,
+    onQuickConfirmRoutine: ((occurrenceId: String, amountCentavos: Long, walletId: String) -> Unit)? = null,
+    onSubmitSkipRoutine: ((occurrenceId: String) -> Unit)? = null,
+    onSubmitConfirmAllRoutines: (() -> Unit)? = null,
+    onSubmitSkipOldRoutines: (() -> Unit)? = null,
     todayEpochDay: Long = LocalDate.now().toEpochDay(),
     listState: LazyListState = rememberLazyListState(),
+    syncNeedsAttention: Boolean = false,
+    onUpdateHomeLayout: (HomeLayoutPreferences) -> Unit = {},
+    onToggleShowLoggingStreak: (Boolean) -> Unit = {},
+    onOpenWalletDetail: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val extended = PitakaThemeDefaults.colors
@@ -218,35 +211,16 @@ fun HomeScreen(
     val monthLabel = remember(state.currentMonth) {
         state.currentMonth.month.getDisplayName(TextStyle.FULL, Locale.US)
     }
-    val monthShort = remember(state.currentMonth) {
-        state.currentMonth.month.getDisplayName(TextStyle.SHORT, Locale.US)
-    }
 
     var maskBalances by rememberSaveable { mutableStateOf(false) }
     var showStreakSheet by rememberSaveable { mutableStateOf(false) }
+    var showCustomizeSheet by rememberSaveable { mutableStateOf(false) }
     var inspectingRowId by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmingRoutineId by rememberSaveable { mutableStateOf<String?>(null) }
-    var routineActionBusy by remember { mutableStateOf(false) }
-    var routineActionError by remember { mutableStateOf<String?>(null) }
+    var localRoutineActionBusy by remember { mutableStateOf(false) }
     var clearedRoutineIds by remember { mutableStateOf(emptySet<String>()) }
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
-    var snapshotTab by rememberSaveable { mutableStateOf(HomeSnapshotTab.CASHFLOW) }
-    var previewMonthKey by rememberSaveable(state.currentMonth.toString()) {
-        mutableStateOf(state.currentMonth.toString())
-    }
-    val previewMonth = remember(previewMonthKey, state.currentMonth) {
-        runCatching { YearMonth.parse(previewMonthKey) }.getOrDefault(state.currentMonth)
-    }
-    var selectedPieCategoryId by rememberSaveable(state.currentMonth.toString()) {
-        mutableStateOf<String?>(null)
-    }
-    val hasCashFlowTrend = remember(state.monthlyTrend) {
-        state.monthlyTrend.any { it.incomeCentavos > 0L || it.expenseCentavos > 0L }
-    }
-    val hasSpendingCategories = remember(state.overview.monthlySummary) {
-        state.overview.monthlySummary.expenseCentavos > 0L &&
-            state.overview.monthlySummary.expensesByCategory.any { it.totalCentavos > 0L }
-    }
+    val routineActionsBusy = isRoutineActionBusy || localRoutineActionBusy
 
     LaunchedEffect(state.pendingRoutines) {
         val currentIds = state.pendingRoutines.mapTo(hashSetOf()) { it.occurrence.id }
@@ -294,6 +268,7 @@ fun HomeScreen(
                 HomeTopBar(
                     streak = state.loggingStreak,
                     showStreak = state.showLoggingStreak && !state.isFirstTimeEmpty && !state.isLoading,
+                    showCustomize = !state.isFirstTimeEmpty && !state.isLoading,
                     profileDisplayName = state.profileDisplayName,
                     profileAvatarToneIndex = state.profileAvatarToneIndex,
                     reducedMotion = reducedMotion,
@@ -301,7 +276,9 @@ fun HomeScreen(
                     extended = extended,
                     haptics = haptics,
                     onOpenStreakSheet = { showStreakSheet = true },
+                    onOpenCustomize = { showCustomizeSheet = true },
                     onOpenProfile = onOpenSettings,
+                    syncNeedsAttention = syncNeedsAttention,
                 )
             }
         }
@@ -362,15 +339,19 @@ fun HomeScreen(
                         pendingRoutines = state.pendingRoutines,
                         todayEpochDay = todayEpochDay,
                         defaultWalletId = state.defaultWalletId,
-                        actionsEnabled = !routineActionBusy,
+                        actionsEnabled = !routineActionsBusy,
                         clearedOccurrenceIds = clearedRoutineIds,
                         reducedMotion = reducedMotion,
-                        errorMessage = routineActionError,
-                        onDismissError = { routineActionError = null },
                         onQuickConfirm = { item, walletId ->
-                            if (!routineActionBusy) {
-                                routineActionBusy = true
-                                routineActionError = null
+                            if (routineActionsBusy) return@HomePendingRoutinesSection
+                            if (onQuickConfirmRoutine != null) {
+                                onQuickConfirmRoutine(
+                                    item.occurrence.id,
+                                    item.occurrence.expectedAmountCentavos,
+                                    walletId,
+                                )
+                            } else {
+                                localRoutineActionBusy = true
                                 coroutineScope.launch {
                                     try {
                                         val result = onConfirmRoutine(
@@ -381,66 +362,58 @@ fun HomeScreen(
                                         )
                                         if (result.isSuccess) {
                                             clearedRoutineIds = clearedRoutineIds + item.occurrence.id
-                                        } else {
-                                            routineActionError = result.exceptionOrNull()?.message
-                                                ?: "Could not confirm routine"
                                         }
                                     } finally {
-                                        routineActionBusy = false
+                                        localRoutineActionBusy = false
                                     }
                                 }
                             }
                         },
                         onEditAndConfirm = { item -> confirmingRoutineId = item.occurrence.id },
                         onSkip = { occurrenceId ->
-                            if (!routineActionBusy) {
-                                routineActionBusy = true
-                                routineActionError = null
+                            if (routineActionsBusy) return@HomePendingRoutinesSection
+                            if (onSubmitSkipRoutine != null) {
+                                onSubmitSkipRoutine(occurrenceId)
+                            } else {
+                                localRoutineActionBusy = true
                                 coroutineScope.launch {
                                     try {
                                         val result = onSkipRoutine(occurrenceId)
                                         if (result.isSuccess) {
                                             clearedRoutineIds = clearedRoutineIds + occurrenceId
-                                        } else {
-                                            routineActionError = result.exceptionOrNull()?.message
-                                                ?: "Could not skip routine"
                                         }
                                     } finally {
-                                        routineActionBusy = false
+                                        localRoutineActionBusy = false
                                     }
                                 }
                             }
                         },
                         onConfirmAll = {
-                            if (!routineActionBusy) {
-                                routineActionBusy = true
-                                routineActionError = null
+                            if (routineActionsBusy) return@HomePendingRoutinesSection
+                            if (onSubmitConfirmAllRoutines != null) {
+                                onSubmitConfirmAllRoutines()
+                            } else {
+                                localRoutineActionBusy = true
                                 coroutineScope.launch {
                                     try {
-                                        val result = onConfirmAllRoutines()
-                                        if (result.isFailure) {
-                                            routineActionError = result.exceptionOrNull()?.message
-                                                ?: "Could not confirm routines"
-                                        }
+                                        onConfirmAllRoutines()
                                     } finally {
-                                        routineActionBusy = false
+                                        localRoutineActionBusy = false
                                     }
                                 }
                             }
                         },
                         onSkipOld = {
-                            if (!routineActionBusy) {
-                                routineActionBusy = true
-                                routineActionError = null
+                            if (routineActionsBusy) return@HomePendingRoutinesSection
+                            if (onSubmitSkipOldRoutines != null) {
+                                onSubmitSkipOldRoutines()
+                            } else {
+                                localRoutineActionBusy = true
                                 coroutineScope.launch {
                                     try {
-                                        val result = onSkipOldRoutines()
-                                        if (result.isFailure) {
-                                            routineActionError = result.exceptionOrNull()?.message
-                                                ?: "Could not skip missed check-ins"
-                                        }
+                                        onSkipOldRoutines()
                                     } finally {
-                                        routineActionBusy = false
+                                        localRoutineActionBusy = false
                                     }
                                 }
                             }
@@ -452,7 +425,7 @@ fun HomeScreen(
         }
 
         val topSuggestion = state.topRoutineSuggestion
-        if (topSuggestion != null) {
+        if (topSuggestion != null && state.homeLayout.showRoutineSuggestions) {
             item(key = "home_routine_suggestion", contentType = "routine_suggestion") {
                 Column(modifier = Modifier.padding(sectionPadding)) {
                     Spacer(modifier = Modifier.height(14.dp))
@@ -461,6 +434,58 @@ fun HomeScreen(
                         onSetUp = onSetUpRoutineSuggestion,
                         onDismiss = onDismissRoutineSuggestion,
                     )
+                }
+            }
+        }
+
+        if (state.isFirstTimeEmpty) {
+            item(key = "first_time_setup", contentType = "setup") {
+                Column(modifier = Modifier.padding(sectionPadding)) {
+                    Spacer(modifier = Modifier.height(20.dp))
+                    FirstTimeSetupCard(
+                        extended = extended,
+                        onOpenSetupBalances = onOpenSetupBalances,
+                    )
+                }
+            }
+        } else if (stripWallets.isNotEmpty()) {
+            item(key = "home_wallets_strip", contentType = "wallet_deck") {
+                Spacer(modifier = Modifier.height(22.dp))
+                SectionHeader(
+                    title = "Wallets",
+                    actionLabel = "Manage",
+                    onActionClick = onOpenWallets,
+                    modifier = Modifier.padding(sectionPadding),
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                LazyRow(
+                    state = walletDeckState,
+                    flingBehavior = rememberSnapFlingBehavior(walletDeckState),
+                    contentPadding = sectionPadding,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    itemsIndexed(
+                        items = stripWallets,
+                        key = { _, it -> it.wallet.id },
+                        contentType = { _, it -> it.wallet.kind },
+                    ) { index, walletItem ->
+                        HomeWalletSlip(
+                            item = walletItem,
+                            index = index,
+                            deckState = walletDeckState,
+                            maskBalances = maskBalances,
+                            reducedMotion = reducedMotion,
+                            largeFont = largeFont,
+                            extended = extended,
+                            onClick = {
+                                if (onOpenWalletDetail != null) {
+                                    onOpenWalletDetail(walletItem.wallet.id)
+                                } else {
+                                    onOpenWallets()
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -488,7 +513,7 @@ fun HomeScreen(
                 }
             }
 
-            if (state.budgetOverview.budgetedCategories.isNotEmpty()) {
+            if (state.homeLayout.showBudgetsCard && state.budgetOverview.budgetedCategories.isNotEmpty()) {
                 item(key = "home_budgets_glance", contentType = "budgets_glance") {
                     Column(modifier = Modifier.padding(sectionPadding)) {
                         Spacer(modifier = Modifier.height(20.dp))
@@ -505,107 +530,85 @@ fun HomeScreen(
                     }
                 }
             }
-        }
 
-        if (state.isFirstTimeEmpty) {
-            item(key = "first_time_setup", contentType = "setup") {
-                Column(modifier = Modifier.padding(sectionPadding)) {
-                    Spacer(modifier = Modifier.height(20.dp))
-                    FirstTimeSetupCard(
-                        extended = extended,
-                        onOpenSetupBalances = onOpenSetupBalances,
-                    )
-                }
-            }
-        } else if (stripWallets.isNotEmpty()) {
-            item(key = "home_wallets_strip", contentType = "wallet_deck") {
-                Spacer(modifier = Modifier.height(24.dp))
-                SectionHeader(
-                    title = "Wallets",
-                    actionLabel = "Manage",
-                    onActionClick = onOpenWallets,
-                    modifier = Modifier.padding(sectionPadding),
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                LazyRow(
-                    state = walletDeckState,
-                    flingBehavior = rememberSnapFlingBehavior(walletDeckState),
-                    contentPadding = sectionPadding,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    itemsIndexed(
-                        items = stripWallets,
-                        key = { _, it -> it.wallet.id },
-                        contentType = { _, it -> it.wallet.kind },
-                    ) { index, walletItem ->
-                        HomeWalletSlip(
-                            item = walletItem,
-                            index = index,
-                            deckState = walletDeckState,
-                            maskBalances = maskBalances,
-                            reducedMotion = reducedMotion,
-                            largeFont = largeFont,
-                            extended = extended,
-                            onClick = onOpenWallets,
-                        )
+            if (state.homeLayout.showAlkansyaCard && state.overview.totalSavingsCentavos > 0L) {
+                item(key = "home_alkansya_glance", contentType = "alkansya_glance") {
+                    Column(modifier = Modifier.padding(sectionPadding)) {
+                        Spacer(modifier = Modifier.height(20.dp))
+                        PitakaDivider()
+                        Spacer(modifier = Modifier.height(14.dp))
+                        val alkansyaAmount: @Composable () -> Unit = {
+                            Text(
+                                text = if (maskBalances) "₱ ••••" else Money.formatPhp(state.overview.totalSavingsCentavos),
+                                style = PitakaAmountStyles.row,
+                                color = extended.alkansyaClay,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.semantics {
+                                    if (maskBalances) contentDescription = "Amount hidden"
+                                },
+                            )
+                        }
+                        if (largeFont) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(MaterialTheme.shapes.small)
+                                    .clickable(role = Role.Button, onClick = onOpenSavingsTab)
+                                    .padding(vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = "Alkansya savings",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "Tap to view savings goals",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                alkansyaAmount()
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(MaterialTheme.shapes.small)
+                                    .clickable(role = Role.Button, onClick = onOpenSavingsTab)
+                                    .padding(vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Alkansya savings",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = "Tap to view savings goals",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                alkansyaAmount()
+                            }
+                        }
                     }
                 }
             }
         }
 
-        if ((hasCashFlowTrend || hasSpendingCategories) && !state.isFirstTimeEmpty) {
-            val activeTab = when {
-                hasCashFlowTrend && hasSpendingCategories -> snapshotTab
-                hasCashFlowTrend -> HomeSnapshotTab.CASHFLOW
-                else -> HomeSnapshotTab.SPENDING
-            }
-            item(key = "home_month_snapshot", contentType = "month_snapshot") {
-                Column(modifier = Modifier.padding(sectionPadding)) {
-                    Spacer(modifier = Modifier.height(26.dp))
-                    HomeMonthSnapshotSection(
-                        activeTab = activeTab,
-                        showToggle = hasCashFlowTrend && hasSpendingCategories,
-                        onSelectTab = { snapshotTab = it },
-                        points = state.monthlyTrend,
-                        selectedMonth = previewMonth,
-                        onSelectMonth = { previewMonthKey = it.toString() },
-                        monthShort = monthShort,
-                        categories = state.overview.monthlySummary.expensesByCategory,
-                        totalExpenseCentavos = state.overview.monthlySummary.expenseCentavos,
-                        selectedCategoryId = selectedPieCategoryId,
-                        onToggleCategory = { catId ->
-                            selectedPieCategoryId = if (selectedPieCategoryId == catId) null else catId
-                        },
-                        onOpenCategoryInHistory = onOpenCategoryInHistory?.let { callback ->
-                            { categoryId -> callback(state.currentMonth, categoryId) }
-                        },
-                        maskBalances = maskBalances,
-                        reducedMotion = reducedMotion,
-                        largeFont = largeFont,
-                        extended = extended,
-                        onOpenInsights = onOpenInsights,
-                    )
-                }
-            }
-        }
-
-        if (topUpcoming.isEmpty()) {
-            item(key = "upcoming_clear_strip", contentType = "upcoming_clear") {
-                Column(modifier = Modifier.padding(sectionPadding)) {
-                    Spacer(modifier = Modifier.height(22.dp))
-                    UpcomingClearStrip(
-                        largeFont = largeFont,
-                        onOpenBillsUtangTab = onOpenBillsUtangTab,
-                    )
-                }
-            }
-        } else {
+        if (state.homeLayout.showUpcomingCard && topUpcoming.isNotEmpty()) {
             item(key = "upcoming_list", contentType = "upcoming_list") {
                 Column(modifier = Modifier.padding(sectionPadding)) {
                     Spacer(modifier = Modifier.height(24.dp))
                     SectionHeader(
                         title = "Upcoming (${state.upcomingItems.size})",
-                        actionLabel = "Bills & Utang",
+                        actionLabel = "Plan",
                         onActionClick = onOpenBillsUtangTab,
                     )
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -631,7 +634,7 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.height(24.dp))
                 SectionHeader(
                     title = "Recent",
-                    actionLabel = if (state.recentTransactions.isNotEmpty()) "History" else null,
+                    actionLabel = if (state.recentTransactions.isNotEmpty()) "Ledger" else null,
                     onActionClick = onOpenHistoryTab,
                 )
             }
@@ -733,6 +736,16 @@ fun HomeScreen(
             onOpenSettings = onOpenSettings,
         )
     }
+
+    if (showCustomizeSheet) {
+        HomeCustomizeSheet(
+            layout = state.homeLayout,
+            showLoggingStreak = state.showLoggingStreak,
+            onUpdateLayout = onUpdateHomeLayout,
+            onToggleShowLoggingStreak = onToggleShowLoggingStreak,
+            onDismiss = { showCustomizeSheet = false },
+        )
+    }
 }
 
 @Composable
@@ -775,7 +788,7 @@ private fun HomeEditorialPulseBand(
         else -> "₱0"
     }
     val subtitle = when {
-        activePastPoint != null -> "Tap to view in History"
+        activePastPoint != null -> "Tap to view in Ledger"
         todaySummary.entryCount > 0 -> {
             val word = if (todaySummary.entryCount == 1) "entry" else "entries"
             "${todaySummary.entryCount} $word today"
@@ -811,9 +824,9 @@ private fun HomeEditorialPulseBand(
                     .clickable(
                         role = Role.Button,
                         onClickLabel = if (activePastPoint != null) {
-                            "Open $headerLabel in History"
+                            "Open $headerLabel in Ledger"
                         } else {
-                            "Open today in History"
+                            "Open today in Ledger"
                         },
                         onClick = {
                             if (activePastPoint != null && onOpenDayInHistory != null) {
@@ -874,7 +887,7 @@ private fun HomeEditorialPulseBand(
                     modifier = Modifier
                         .fillMaxWidth()
                         .drawBehind {
-                            val baselineY = size.height - 18.dp.toPx()
+                            val baselineY = 34.dp.toPx()
                             drawLine(
                                 color = baselineColor,
                                 start = Offset(0f, baselineY),
@@ -883,7 +896,7 @@ private fun HomeEditorialPulseBand(
                             )
                         },
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.Bottom,
+                    verticalAlignment = Alignment.Top,
                 ) {
                     last7DaysSpend.forEachIndexed { idx, pt ->
                         val epochDay = pt.date.toEpochDay()
@@ -926,10 +939,14 @@ private fun HomeEditorialPulseBand(
                                 .clip(RoundedCornerShape(6.dp))
                                 .clickable(
                                     role = Role.Button,
-                                    onClickLabel = "Inspect $dayShort ${pt.date.dayOfMonth}",
+                                    onClickLabel = if (isSelected) {
+                                        "Open $dayShort ${pt.date.dayOfMonth} in Ledger"
+                                    } else {
+                                        "Inspect $dayShort ${pt.date.dayOfMonth}"
+                                    },
                                     onClick = {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        if (inspectedEpochDay == epochDay) {
+                                        if (isSelected) {
                                             if (onOpenDayInHistory != null) {
                                                 onOpenDayInHistory(epochDay)
                                             } else {
@@ -942,9 +959,11 @@ private fun HomeEditorialPulseBand(
                                 )
                                 .clearAndSetSemantics {
                                     contentDescription = barDesc
+                                    selected = isSelected
+                                    stateDescription = if (isSelected) "Selected" else "Not selected"
                                 },
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Bottom,
+                            verticalArrangement = Arrangement.Top,
                         ) {
                             Box(
                                 modifier = Modifier
@@ -986,26 +1005,13 @@ private fun HomeEditorialPulseBand(
             }
         }
 
-        if (largeFont) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                todayTextBlock(Modifier.fillMaxWidth())
-                if (last7DaysSpend.size == 7) {
-                    sparklineBlock(Modifier.fillMaxWidth())
-                }
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                todayTextBlock(Modifier.weight(1f))
-                if (last7DaysSpend.size == 7) {
-                    sparklineBlock(Modifier.width(142.dp))
-                }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            todayTextBlock(Modifier.fillMaxWidth())
+            if (last7DaysSpend.size == 7) {
+                sparklineBlock(Modifier.fillMaxWidth())
             }
         }
 
@@ -1370,202 +1376,110 @@ private fun BudgetOverTag(extended: PitakaExtendedColors) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HomeMonthSnapshotSection(
-    activeTab: HomeSnapshotTab,
-    showToggle: Boolean,
-    onSelectTab: (HomeSnapshotTab) -> Unit,
-    points: List<MonthlyCashFlowPoint>,
-    selectedMonth: YearMonth,
-    onSelectMonth: (YearMonth) -> Unit,
-    monthShort: String,
-    categories: List<CategorySpend>,
-    totalExpenseCentavos: Long,
-    selectedCategoryId: String?,
-    onToggleCategory: (String) -> Unit,
-    onOpenCategoryInHistory: ((String) -> Unit)?,
-    maskBalances: Boolean,
-    reducedMotion: Boolean,
-    largeFont: Boolean,
-    extended: PitakaExtendedColors,
-    onOpenInsights: () -> Unit,
+private fun HomeCustomizeSheet(
+    layout: HomeLayoutPreferences,
+    showLoggingStreak: Boolean,
+    onUpdateLayout: (HomeLayoutPreferences) -> Unit,
+    onToggleShowLoggingStreak: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
 ) {
-    val activePoint = points.firstOrNull { it.yearMonth == selectedMonth } ?: points.lastOrNull()
-    val inspectedCategory = remember(categories, selectedCategoryId) {
-        categories.firstOrNull { it.categoryId == selectedCategoryId }
+    PitakaModalSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = ScreenPadding, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Customize Home",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = "Keep Home calm. Show only the glanceable modules you want below your wallets.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            HomeCustomizeToggleRow(
+                title = "Upcoming bills & utang",
+                subtitle = "Preview next 3 due items when scheduled",
+                checked = layout.showUpcomingCard,
+                onCheckedChange = { onUpdateLayout(layout.copy(showUpcomingCard = it)) },
+            )
+            PitakaDivider()
+            HomeCustomizeToggleRow(
+                title = "Monthly budgets glance",
+                subtitle = "Show your category limit summary on Home",
+                checked = layout.showBudgetsCard,
+                onCheckedChange = { onUpdateLayout(layout.copy(showBudgetsCard = it)) },
+            )
+            PitakaDivider()
+            HomeCustomizeToggleRow(
+                title = "Alkansya savings strip",
+                subtitle = "Quick shortcut to your savings goals",
+                checked = layout.showAlkansyaCard,
+                onCheckedChange = { onUpdateLayout(layout.copy(showAlkansyaCard = it)) },
+            )
+            PitakaDivider()
+            HomeCustomizeToggleRow(
+                title = "Routine suggestions",
+                subtitle = "Offer 1-tap routines for repeated entries",
+                checked = layout.showRoutineSuggestions,
+                onCheckedChange = { onUpdateLayout(layout.copy(showRoutineSuggestions = it)) },
+            )
+            PitakaDivider()
+            HomeCustomizeToggleRow(
+                title = "Logging check-in streak",
+                subtitle = "Show daily check-in pill in Home header",
+                checked = showLoggingStreak,
+                onCheckedChange = onToggleShowLoggingStreak,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+        }
     }
-    val isOtherSelected = selectedCategoryId == PIE_OTHER_CATEGORY_ID
-    val showDrillDown = (inspectedCategory != null && onOpenCategoryInHistory != null) || isOtherSelected
+}
 
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+@Composable
+private fun HomeCustomizeToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            )
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        SectionHeader(
-            title = "Month snapshot",
-            actionLabel = "Insights",
-            onActionClick = onOpenInsights,
-        )
-
-        if (showToggle) {
-            PitakaSlidingSegmentBar(
-                options = listOf(HomeSnapshotTab.CASHFLOW, HomeSnapshotTab.SPENDING),
-                selectedOption = activeTab,
-                labelFor = { if (it == HomeSnapshotTab.CASHFLOW) "Cashflow" else "Spending" },
-                onSelect = onSelectTab,
-                reducedMotion = reducedMotion,
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-
-        AnimatedContent(
-            targetState = activeTab,
-            transitionSpec = {
-                if (reducedMotion) {
-                    EnterTransition.None togetherWith ExitTransition.None
-                } else {
-                    fadeIn(tween(180)) togetherWith fadeOut(tween(120))
-                }
-            },
-            label = "homeMonthSnapshotContent",
-        ) { tab ->
-            when (tab) {
-                HomeSnapshotTab.CASHFLOW -> {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (activePoint != null) {
-                            val activeMonthLabel = "${activePoint.yearMonth.month.getDisplayName(TextStyle.SHORT, Locale.US)} ${activePoint.yearMonth.year}"
-                            val inText = if (maskBalances) "••••" else Money.formatPhp(activePoint.incomeCentavos, showSign = true)
-                            val outText = if (maskBalances) {
-                                "••••"
-                            } else if (activePoint.expenseCentavos > 0L) {
-                                Money.formatPhp(-activePoint.expenseCentavos)
-                            } else {
-                                Money.formatPhp(0L)
-                            }
-                            val inMod = if (maskBalances) Modifier.semantics { contentDescription = "Income hidden" } else Modifier
-                            val outMod = if (maskBalances) Modifier.semantics { contentDescription = "Expense hidden" } else Modifier
-                            if (largeFont) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Text(
-                                        text = activeMonthLabel,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                                    ) {
-                                        Text(
-                                            text = inText,
-                                            style = PitakaAmountStyles.compact,
-                                            color = extended.positive,
-                                            maxLines = 1,
-                                            modifier = inMod,
-                                        )
-                                        Text(
-                                            text = outText,
-                                            style = PitakaAmountStyles.compact,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            modifier = outMod,
-                                        )
-                                    }
-                                }
-                            } else {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = activeMonthLabel,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.weight(1f, fill = false),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = inText,
-                                            style = PitakaAmountStyles.compact,
-                                            color = extended.positive,
-                                            maxLines = 1,
-                                            modifier = inMod,
-                                        )
-                                        Text(
-                                            text = outText,
-                                            style = PitakaAmountStyles.compact,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            modifier = outMod,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        IncomeExpenseBarChart(
-                            points = points,
-                            selectedMonth = selectedMonth,
-                            onSelectMonth = onSelectMonth,
-                            compact = true,
-                            reducedMotion = reducedMotion,
-                        )
-                    }
-                }
-
-                HomeSnapshotTab.SPENDING -> {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        CategoryPieChart(
-                            categories = categories,
-                            totalExpenseCentavos = totalExpenseCentavos,
-                            selectedCategoryId = selectedCategoryId,
-                            onToggleCategory = onToggleCategory,
-                            maskBalances = maskBalances,
-                            reducedMotion = reducedMotion,
-                        )
-                        AnimatedVisibility(
-                            visible = showDrillDown,
-                            enter = if (reducedMotion) EnterTransition.None else expandVertically(tween(200, easing = PitakaMotion.EaseOutExpo)) + fadeIn(tween(150)),
-                            exit = if (reducedMotion) ExitTransition.None else shrinkVertically(tween(140)) + fadeOut(tween(100)),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
-                            ) {
-                                if (inspectedCategory != null && onOpenCategoryInHistory != null) {
-                                    TextButton(
-                                        onClick = { onOpenCategoryInHistory(inspectedCategory.categoryId) },
-                                        modifier = Modifier.heightIn(min = 48.dp),
-                                    ) {
-                                        Text("View ${inspectedCategory.categoryName} in $monthShort History")
-                                    }
-                                } else if (isOtherSelected) {
-                                    TextButton(
-                                        onClick = onOpenInsights,
-                                        modifier = Modifier.heightIn(min = 48.dp),
-                                    ) {
-                                        Text("See all in Insights")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+        )
     }
 }
 
@@ -1573,6 +1487,7 @@ private fun HomeMonthSnapshotSection(
 private fun HomeTopBar(
     streak: LoggingStreakSummary,
     showStreak: Boolean,
+    showCustomize: Boolean = false,
     profileDisplayName: String,
     profileAvatarToneIndex: Int,
     reducedMotion: Boolean,
@@ -1580,7 +1495,9 @@ private fun HomeTopBar(
     extended: PitakaExtendedColors,
     haptics: HapticFeedback,
     onOpenStreakSheet: () -> Unit,
+    onOpenCustomize: () -> Unit = {},
     onOpenProfile: () -> Unit,
+    syncNeedsAttention: Boolean = false,
 ) {
     val avatarTone = extended.categoryTone(profileAvatarToneIndex)
     val initials = remember(profileDisplayName) {
@@ -1603,7 +1520,11 @@ private fun HomeTopBar(
                     onClick = onOpenProfile,
                 )
                 .clearAndSetSemantics {
-                    contentDescription = "Profile"
+                    contentDescription = if (syncNeedsAttention) {
+                        "Profile, sync needs attention"
+                    } else {
+                        "Profile"
+                    }
                 },
             contentAlignment = Alignment.Center,
         ) {
@@ -1630,6 +1551,19 @@ private fun HomeTopBar(
                     }
                 }
             }
+            if (syncNeedsAttention) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 3.dp, end = 3.dp)
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.background)
+                        .padding(1.5.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.error),
+                )
+            }
         }
     }
 
@@ -1655,6 +1589,15 @@ private fun HomeTopBar(
                         .weight(1f)
                         .semantics { heading() },
                 )
+                if (showCustomize) {
+                    IconButton(onClick = onOpenCustomize) {
+                        Icon(
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = "Customize Home",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 profileButton()
             }
             if (profileDisplayName.isNotBlank() || showStreak) {
@@ -1729,6 +1672,15 @@ private fun HomeTopBar(
                     )
                 }
 
+                if (showCustomize) {
+                    IconButton(onClick = onOpenCustomize) {
+                        Icon(
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = "Customize Home",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 profileButton()
             }
         }
@@ -1979,14 +1931,15 @@ private fun PitakaPassbookHero(
                     .background(subtleRule),
             )
 
-            if (largeFont) {
+            val stackFooter = largeFont || LocalDensity.current.fontScale >= 1.25f
+            if (stackFooter) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(hero.footerSurface)
                         .clickable(
                             role = Role.Button,
-                            onClickLabel = "Open monthly history",
+                            onClickLabel = "Open monthly ledger",
                             onClick = onOpenHistoryTab,
                         )
                         .padding(start = 24.dp, end = 20.dp, top = 14.dp, bottom = 14.dp),
@@ -2003,12 +1956,12 @@ private fun PitakaPassbookHero(
                         .background(hero.footerSurface)
                         .clickable(
                             role = Role.Button,
-                            onClickLabel = "Open monthly history",
+                            onClickLabel = "Open monthly ledger",
                             onClick = onOpenHistoryTab,
                         )
                         .heightIn(min = 58.dp)
                         .padding(start = 24.dp, end = 20.dp, top = 12.dp, bottom = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     HeroFlowColumn(
@@ -2168,7 +2121,7 @@ private fun HeroFlowColumn(
     masked: Boolean = false,
 ) {
     Column(
-        modifier = modifier.semantics(mergeDescendants = true) {},
+        modifier = modifier,
         horizontalAlignment = alignment,
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -2193,10 +2146,8 @@ private fun HeroFlowRow(
     masked: Boolean = false,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .semantics(mergeDescendants = true) {},
-        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text = label, style = MaterialTheme.typography.bodyMedium, color = labelColor, modifier = Modifier.weight(1f))
@@ -2326,79 +2277,6 @@ private fun HomeWalletSlip(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun UpcomingClearStrip(
-    largeFont: Boolean,
-    onOpenBillsUtangTab: () -> Unit,
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        PitakaDivider()
-        val contentModifier = Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.small)
-            .clickable(role = Role.Button, onClick = onOpenBillsUtangTab)
-            .heightIn(min = 48.dp)
-            .padding(vertical = 12.dp)
-
-        if (largeFont) {
-            Column(
-                modifier = contentModifier.semantics(mergeDescendants = true) {},
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.EventAvailable,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = "No bills or utang due soon",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-                Text(
-                    text = "Open Bills & Utang",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-        } else {
-            Row(
-                modifier = contentModifier.semantics(mergeDescendants = true) {},
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.EventAvailable,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = "No bills or utang due soon",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = "Bills & Utang",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                )
-            }
-        }
-        PitakaDivider()
     }
 }
 
@@ -2540,7 +2418,9 @@ private fun SwipeableRecentActivityRow(
     val dismissState = remember(row.id, density) {
         SwipeToDismissBoxState(
             initialValue = SwipeToDismissBoxValue.Settled,
-            positionalThreshold = { with(density) { 56.dp.toPx() } },
+            positionalThreshold = { totalDistance ->
+                maxOf(totalDistance * 0.35f, with(density) { 112.dp.toPx() })
+            },
         )
     }
     val currentOnDelete by rememberUpdatedState(onDelete)
@@ -2635,6 +2515,20 @@ private fun RecentActivityRow(
         }
     }
 
+    val largeFont = LocalDensity.current.fontScale >= 1.35f
+    val amountText: @Composable () -> Unit = {
+        Text(
+            text = if (maskBalances) "••••" else Money.formatPhp(signedAmount, showSign = row.type == TransactionType.INCOME),
+            style = PitakaAmountStyles.row,
+            color = amountColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics {
+                if (maskBalances) contentDescription = "Amount hidden"
+            },
+        )
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -2656,6 +2550,7 @@ private fun RecentActivityRow(
         CategoryIcon(
             categoryName = row.categoryName ?: title,
             transactionType = row.type,
+            iconHint = row.categoryIconKey,
             size = 40.dp,
         )
 
@@ -2677,18 +2572,15 @@ private fun RecentActivityRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (largeFont) {
+                Spacer(modifier = Modifier.height(2.dp))
+                amountText()
+            }
         }
 
-        Text(
-            text = if (maskBalances) "••••" else Money.formatPhp(signedAmount, showSign = row.type == TransactionType.INCOME),
-            style = PitakaAmountStyles.row,
-            color = amountColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.semantics {
-                if (maskBalances) contentDescription = "Amount hidden"
-            },
-        )
+        if (!largeFont) {
+            amountText()
+        }
     }
 }
 
@@ -2747,6 +2639,7 @@ private fun RecentEntryActionSheet(
                         CategoryIcon(
                             categoryName = row.categoryName ?: title,
                             transactionType = row.type,
+                            iconHint = row.categoryIconKey,
                             size = 44.dp,
                         )
                         Column(
@@ -2786,6 +2679,7 @@ private fun RecentEntryActionSheet(
                     CategoryIcon(
                         categoryName = row.categoryName ?: title,
                         transactionType = row.type,
+                        iconHint = row.categoryIconKey,
                         size = 44.dp,
                     )
                     Column(
@@ -2826,7 +2720,7 @@ private fun RecentEntryActionSheet(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                PrimaryButton(text = "View in History", onClick = onOpenHistory)
+                PrimaryButton(text = "View in Ledger", onClick = onOpenHistory)
                 OutlinedButton(
                     onClick = onDelete,
                     shape = MaterialTheme.shapes.medium,

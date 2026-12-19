@@ -6,7 +6,9 @@ import com.pitaka.app.data.repository.RoutineRepository
 import com.pitaka.app.data.repository.SettingsRepository
 import com.pitaka.app.data.repository.TransactionRepository
 import com.pitaka.app.domain.calculator.Money
+import com.pitaka.app.domain.calculator.suspendRunCatching
 import com.pitaka.app.domain.model.BudgetOverview
+import com.pitaka.app.domain.model.HomeLayoutPreferences
 import com.pitaka.app.domain.model.PendingRoutineItem
 import com.pitaka.app.domain.model.PlannedFlowDirection
 import com.pitaka.app.domain.model.RoutineSuggestion
@@ -22,6 +24,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -52,6 +55,8 @@ class HomeViewModel(
 
     private val receiptIdSeq = AtomicLong(10_000L)
     private val dateAnchor = MutableStateFlow(currentMonth to todayEpochDay)
+    private val _isRoutineActionBusy = MutableStateFlow(false)
+    val isRoutineActionBusy: StateFlow<Boolean> = _isRoutineActionBusy.asStateFlow()
 
     init {
         materializeRoutinesIfAvailable()
@@ -62,6 +67,13 @@ class HomeViewModel(
         val topSuggestion: RoutineSuggestion? = null,
         val activeRuleCount: Int = 0,
         val lastUsedWalletId: String? = null,
+    )
+
+    private data class ProfileHomeSnapshot(
+        val displayName: String,
+        val avatarTone: Int,
+        val routineSnap: RoutineHomeSnapshot,
+        val homeLayout: HomeLayoutPreferences,
     )
 
     val uiState: StateFlow<HomeUiState> = dateAnchor
@@ -85,8 +97,9 @@ class HomeViewModel(
                 settingsRepository.profileDisplayName,
                 settingsRepository.profileAvatarToneIndex,
                 routineHomeFlow,
-            ) { name, tone, routineSnap ->
-                Triple(name, tone, routineSnap)
+                settingsRepository.homeLayoutPreferences,
+            ) { name, tone, routineSnap, homeLayout ->
+                ProfileHomeSnapshot(name, tone, routineSnap, homeLayout)
             }
 
             combine(
@@ -99,7 +112,10 @@ class HomeViewModel(
                 settingsRepository.showLoggingStreak,
                 observeBudgetOverview?.invoke(yearMonth = month, zoneId = zoneId) ?: flowOf(BudgetOverview()),
                 profileAndRoutineFlow,
-            ) { overviewData, themeMode, showStreak, budgetOverview, (displayName, avatarTone, routineSnap) ->
+            ) { overviewData, themeMode, showStreak, budgetOverview, profileSnap ->
+                val displayName = profileSnap.displayName
+                val avatarTone = profileSnap.avatarTone
+                val routineSnap = profileSnap.routineSnap
                 val activeWallets = overviewData.wallets.filter { !it.wallet.isArchived }
                 val defaultWalletId = routineSnap.lastUsedWalletId
                     ?.takeIf { id -> activeWallets.any { it.wallet.id == id } }
@@ -128,6 +144,7 @@ class HomeViewModel(
                     topRoutineSuggestion = routineSnap.topSuggestion,
                     activeRoutineCount = routineSnap.activeRuleCount,
                     defaultWalletId = defaultWalletId,
+                    homeLayout = profileSnap.homeLayout,
                     isLoading = false,
                 )
             }
@@ -184,8 +201,73 @@ class HomeViewModel(
     private fun materializeRoutinesIfAvailable(now: ZonedDateTime = ZonedDateTime.now(zoneId)) {
         val repo = routineRepository ?: return
         viewModelScope.launch {
-            runCatching {
+            suspendRunCatching {
                 repo.materializeDueOccurrences(now = now)
+            }
+        }
+    }
+
+    fun submitQuickConfirmRoutine(
+        occurrenceId: String,
+        actualAmountCentavos: Long,
+        walletId: String,
+    ) {
+        if (_isRoutineActionBusy.value) return
+        viewModelScope.launch {
+            _isRoutineActionBusy.value = true
+            try {
+                confirmRoutine(
+                    occurrenceId = occurrenceId,
+                    actualAmountCentavos = actualAmountCentavos,
+                    walletId = walletId,
+                    noteOverride = null,
+                ).onFailure { error ->
+                    feedbackBus.emit(error.message ?: "Could not confirm routine")
+                }
+            } finally {
+                _isRoutineActionBusy.value = false
+            }
+        }
+    }
+
+    fun submitSkipRoutine(occurrenceId: String) {
+        if (_isRoutineActionBusy.value) return
+        viewModelScope.launch {
+            _isRoutineActionBusy.value = true
+            try {
+                skipRoutine(occurrenceId).onFailure { error ->
+                    feedbackBus.emit(error.message ?: "Could not skip routine")
+                }
+            } finally {
+                _isRoutineActionBusy.value = false
+            }
+        }
+    }
+
+    fun submitConfirmAllPendingRoutines() {
+        if (_isRoutineActionBusy.value) return
+        viewModelScope.launch {
+            _isRoutineActionBusy.value = true
+            try {
+                confirmAllPendingRoutines().onFailure { error ->
+                    feedbackBus.emit(error.message ?: "Could not confirm routines")
+                }
+            } finally {
+                _isRoutineActionBusy.value = false
+            }
+        }
+    }
+
+    fun submitSkipOldPendingRoutines() {
+        if (_isRoutineActionBusy.value) return
+        viewModelScope.launch {
+            _isRoutineActionBusy.value = true
+            try {
+                skipOldPendingRoutines().onFailure { error ->
+                    feedbackBus.emit(error.message ?: "Could not skip old check-ins")
+                }
+            } finally {
+                _isRoutineActionBusy.value = false
             }
         }
     }
@@ -195,7 +277,7 @@ class HomeViewModel(
         actualAmountCentavos: Long,
         walletId: String,
         noteOverride: String? = null,
-    ): Result<String> = runCatching {
+    ): Result<String> = suspendRunCatching {
         val repo = requireNotNull(routineRepository) { "Routines are unavailable" }
         val currentState = uiState.value
         val item = currentState.pendingRoutines.firstOrNull { it.occurrence.id == occurrenceId }
@@ -223,11 +305,9 @@ class HomeViewModel(
             ),
         )
         txnId
-    }.onFailure { error ->
-        feedbackBus.emit(error.message ?: "Could not confirm routine")
     }
 
-    suspend fun confirmAllPendingRoutines(): Result<Unit> = runCatching {
+    suspend fun confirmAllPendingRoutines(): Result<Unit> = suspendRunCatching {
         val repo = requireNotNull(routineRepository) { "Routines are unavailable" }
         val result = repo.confirmAllPending(
             fallbackWalletId = uiState.value.defaultWalletId,
@@ -244,26 +324,20 @@ class HomeViewModel(
                 "Confirmed ${result.confirmedCount} ${if (result.confirmedCount == 1) "routine" else "routines"}"
         }
         feedbackBus.emit(message)
-    }.onFailure { error ->
-        feedbackBus.emit(error.message ?: "Could not confirm routines")
     }
 
-    suspend fun skipRoutine(occurrenceId: String): Result<Unit> = runCatching {
+    suspend fun skipRoutine(occurrenceId: String): Result<Unit> = suspendRunCatching {
         val repo = requireNotNull(routineRepository) { "Routines are unavailable" }
         repo.skipOccurrence(occurrenceId)
         feedbackBus.emit("Routine skipped")
-    }.onFailure { error ->
-        feedbackBus.emit(error.message ?: "Could not skip routine")
     }
 
-    suspend fun skipOldPendingRoutines(): Result<Unit> = runCatching {
+    suspend fun skipOldPendingRoutines(): Result<Unit> = suspendRunCatching {
         val repo = requireNotNull(routineRepository) { "Routines are unavailable" }
         val skipped = repo.skipOlderPending(dateAnchor.value.second)
         if (skipped > 0) {
             feedbackBus.emit("Skipped $skipped missed ${if (skipped == 1) "check-in" else "check-ins"}")
         }
-    }.onFailure { error ->
-        feedbackBus.emit(error.message ?: "Could not skip old check-ins")
     }
 
     fun dismissRoutineSuggestion(signature: String) {
@@ -278,7 +352,15 @@ class HomeViewModel(
         settingsRepository.toggleNoSpendDay(dateAnchor.value.second)
     }
 
-    suspend fun deleteTransaction(transactionId: String): Result<Unit> = runCatching {
+    fun updateHomeLayout(layout: HomeLayoutPreferences) {
+        settingsRepository.setHomeLayoutPreferences(layout)
+    }
+
+    fun setShowLoggingStreak(enabled: Boolean) {
+        settingsRepository.setShowLoggingStreak(enabled)
+    }
+
+    suspend fun deleteTransaction(transactionId: String): Result<Unit> = suspendRunCatching {
         val result = transactionRepository.deleteTransactionWithUndo(transactionId)
         val message = if (result.keptNextBillCycle) {
             "Entry deleted. Next bill cycle was kept because it was already edited or paid."

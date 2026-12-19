@@ -5,8 +5,11 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.pitaka.app.data.local.PitakaDatabase
 import com.pitaka.app.data.local.StarterDataSeeder
+import com.pitaka.app.data.local.entity.LabelEntity
 import com.pitaka.app.data.local.entity.SavingsGoalEntity
+import com.pitaka.app.data.local.entity.TransactionLabelCrossRef
 import com.pitaka.app.data.preferences.PitakaPreferences
+import com.pitaka.app.domain.model.DebtDirection
 import com.pitaka.app.domain.model.GoalAllocationDirection
 import com.pitaka.app.domain.model.SavingsGoalOverAllocatedException
 import com.pitaka.app.domain.usecase.ObserveHomeOverviewUseCase
@@ -695,6 +698,435 @@ class TransactionRepositoryTest {
         val expenseCats = walletRepository.observeCategories(com.pitaka.app.domain.model.CategoryDirection.EXPENSE).first()
         assertTrue(expenseCats.none { it.id == StarterDataSeeder.CAT_EXPENSE_SCHOOL_ID })
         assertTrue(expenseCats.any { it.id == StarterDataSeeder.CAT_EXPENSE_TRANSFER_FEES_ID })
+    }
+
+    @Test
+    fun updateTransaction_andUpdateAmount_rejectDebtOriginTransactions() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_CASH_ID, 100_000L)
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_GCASH_ID, 50_000L)
+        val debtRepository = DebtRepository(database)
+
+        val lentDebtId = debtRepository.recordDebt(
+            personName = "Marco Cruz",
+            direction = DebtDirection.OWED_TO_ME,
+            principalCentavos = 30_000L,
+            dueEpochDay = null,
+            note = "Lent cash",
+            updateWalletBalance = true,
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            occurredAtMillis = dec14Millis,
+        )
+        val borrowedDebtId = debtRepository.recordDebt(
+            personName = "Ana Santos",
+            direction = DebtDirection.I_OWE,
+            principalCentavos = 25_000L,
+            dueEpochDay = null,
+            note = "Borrowed GCash",
+            updateWalletBalance = true,
+            walletId = StarterDataSeeder.WALLET_GCASH_ID,
+            occurredAtMillis = dec14Millis,
+        )
+
+        val lentTxId = requireNotNull(database.debtDao().getDebtById(lentDebtId)?.originTransactionId)
+        val borrowedTxId = requireNotNull(database.debtDao().getDebtById(borrowedDebtId)?.originTransactionId)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                transactionRepository.updateTransactionAmount(lentTxId, 10_000L)
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                transactionRepository.updateTransaction(
+                    transactionId = lentTxId,
+                    amountCentavos = 10_000L,
+                    walletId = StarterDataSeeder.WALLET_CASH_ID,
+                    categoryId = null,
+                    note = "Edited",
+                    occurredAtMillis = dec14Millis,
+                )
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                transactionRepository.updateTransactionAmount(borrowedTxId, 10_000L)
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                transactionRepository.updateTransaction(
+                    transactionId = borrowedTxId,
+                    amountCentavos = 10_000L,
+                    walletId = StarterDataSeeder.WALLET_GCASH_ID,
+                    categoryId = null,
+                    note = "Edited",
+                    occurredAtMillis = dec14Millis,
+                )
+            }
+        }
+
+        assertEquals(30_000L, database.transactionDao().getById(lentTxId)?.amountCentavos)
+        assertEquals(25_000L, database.transactionDao().getById(borrowedTxId)?.amountCentavos)
+        val wallets = walletRepository.observeWalletBalances().first().associateBy { it.wallet.id }
+        assertEquals(70_000L, wallets.getValue(StarterDataSeeder.WALLET_CASH_ID).balanceCentavos)
+        assertEquals(75_000L, wallets.getValue(StarterDataSeeder.WALLET_GCASH_ID).balanceCentavos)
+    }
+
+    @Test
+    fun deleteWithUndo_andRestore_preservesTransactionLabelsAndSkipsDeletedLabels() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_GCASH_ID, 200_000L)
+
+        val tripLabel = LabelEntity(id = "lbl_trip", name = "Trip", toneIndex = 1, createdAtMillis = dec14Millis)
+        val workLabel = LabelEntity(id = "lbl_work", name = "Work", toneIndex = 2, createdAtMillis = dec14Millis)
+        database.labelDao().insertAllLabels(listOf(tripLabel, workLabel))
+
+        // 1) Single expense with two labels; one label gets deleted before Undo.
+        val expenseId = transactionRepository.recordExpense(
+            walletId = StarterDataSeeder.WALLET_GCASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 15_000L,
+            note = "Airport meal",
+            occurredAtMillis = dec14Millis,
+        )
+        database.labelDao().insertCrossRefs(
+            listOf(
+                TransactionLabelCrossRef(transactionId = expenseId, labelId = tripLabel.id),
+                TransactionLabelCrossRef(transactionId = expenseId, labelId = workLabel.id),
+            ),
+        )
+
+        val expenseUndoId = requireNotNull(transactionRepository.deleteTransactionWithUndo(expenseId).undoSnapshotId)
+        assertTrue(database.labelDao().getLabelsForTransaction(expenseId).isEmpty())
+
+        // Delete "Work" label before restoring the transaction; restore must succeed for surviving labels.
+        database.labelDao().deleteById(workLabel.id)
+        transactionRepository.restoreDeletedEntry(expenseUndoId)
+
+        val restoredExpenseLabels = database.labelDao().getLabelsForTransaction(expenseId)
+        assertEquals(listOf(tripLabel.id), restoredExpenseLabels.map { it.id })
+
+        // 2) Transfer group with label on a transfer leg.
+        val transferGroupId = transactionRepository.recordTransfer(
+            fromWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+            toWalletId = StarterDataSeeder.WALLET_CASH_ID,
+            amountCentavos = 50_000L,
+            feeCentavos = 1_500L,
+            note = "Trip cashout",
+            occurredAtMillis = dec14Millis,
+        )
+        val transferTxns = database.transactionDao().getByTransferGroup(transferGroupId)
+        val taggedLegId = transferTxns.first().id
+        database.labelDao().insertCrossRefs(
+            listOf(TransactionLabelCrossRef(transactionId = taggedLegId, labelId = tripLabel.id)),
+        )
+
+        val transferUndoId = requireNotNull(transactionRepository.deleteTransactionWithUndo(taggedLegId).undoSnapshotId)
+        assertTrue(database.labelDao().getLabelsForTransaction(taggedLegId).isEmpty())
+
+        transactionRepository.restoreDeletedEntry(transferUndoId)
+        assertEquals(listOf(tripLabel.id), database.labelDao().getLabelsForTransaction(taggedLegId).map { it.id })
+
+        // 3) Debt payment transaction with label.
+        val debtRepository = DebtRepository(database)
+        val debtId = debtRepository.recordDebt(
+            personName = "Ana",
+            direction = DebtDirection.I_OWE,
+            principalCentavos = 20_000L,
+            dueEpochDay = null,
+            note = "Split",
+            updateWalletBalance = false,
+            walletId = null,
+            occurredAtMillis = dec14Millis,
+        )
+        val paymentId = debtRepository.recordDebtPayment(
+            debtId = debtId,
+            amountCentavos = 10_000L,
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            note = "Partial",
+            paidAtMillis = dec14Millis,
+        )
+        val paymentTxnId = database.transactionDao().getByDebtPaymentId(paymentId).single().id
+        database.labelDao().insertCrossRefs(
+            listOf(TransactionLabelCrossRef(transactionId = paymentTxnId, labelId = tripLabel.id)),
+        )
+
+        val paymentUndoId = requireNotNull(transactionRepository.deleteTransactionWithUndo(paymentTxnId).undoSnapshotId)
+        assertTrue(database.labelDao().getLabelsForTransaction(paymentTxnId).isEmpty())
+
+        transactionRepository.restoreDeletedEntry(paymentUndoId)
+        assertEquals(listOf(tripLabel.id), database.labelDao().getLabelsForTransaction(paymentTxnId).map { it.id })
+    }
+
+    @Test
+    fun restoreDeletedEntry_doubleTapIsIdempotent_andRetriesAfterSavingsGoalOverAllocation() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_SAVINGS_ID, 100_000L)
+        val goalId = savingsRepository.createSavingsGoal(
+            walletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+            name = "Emergency",
+            targetCentavos = 200_000L,
+            deadlineEpochDay = null,
+        )
+
+        // 1) Double-tap restore on a normal expense does not crash with SQLiteConstraintException
+        val expenseId = transactionRepository.recordExpense(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 5_000L,
+            note = "Snack",
+            occurredAtMillis = dec14Millis,
+        )
+        val snapshotId = requireNotNull(transactionRepository.deleteTransactionWithUndo(expenseId).undoSnapshotId)
+        transactionRepository.restoreDeletedEntry(snapshotId)
+        transactionRepository.restoreDeletedEntry(snapshotId)
+        assertEquals(5_000L, database.transactionDao().getById(expenseId)?.amountCentavos)
+
+        // 2) Retryable SavingsGoalOverAllocatedException keeps the snapshot available for retry
+        val savingsExpenseId = transactionRepository.recordExpense(
+            walletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 40_000L,
+            note = "Savings spend",
+            occurredAtMillis = dec14Millis,
+        )
+        val savingsSnapshotId = requireNotNull(transactionRepository.deleteTransactionWithUndo(savingsExpenseId).undoSnapshotId)
+        // Allocate full 100k while the expense is deleted
+        savingsRepository.allocateWithinSavings(
+            goalId = goalId,
+            amountCentavos = 100_000L,
+            direction = GoalAllocationDirection.ALLOCATE,
+            note = "Full earmark",
+            occurredAtMillis = dec14Millis,
+        )
+        assertThrows(SavingsGoalOverAllocatedException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                transactionRepository.restoreDeletedEntry(savingsSnapshotId)
+            }
+        }
+        // Release 40k and retry Undo -> must succeed!
+        savingsRepository.allocateWithinSavings(
+            goalId = goalId,
+            amountCentavos = 40_000L,
+            direction = GoalAllocationDirection.RELEASE,
+            note = "Free space",
+            occurredAtMillis = dec14Millis,
+        )
+        transactionRepository.restoreDeletedEntry(savingsSnapshotId)
+        assertEquals(40_000L, database.transactionDao().getById(savingsExpenseId)?.amountCentavos)
+    }
+
+    @Test
+    fun restoreDeletedEntry_validatesDebtPaymentStatusAndPreventsOverpayOrMissingParent() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        val debtRepository = DebtRepository(database)
+        val debtId = debtRepository.recordDebt(
+            personName = "Carlo",
+            direction = DebtDirection.I_OWE,
+            principalCentavos = 50_000L,
+            dueEpochDay = null,
+            note = "Tools",
+            updateWalletBalance = false,
+            walletId = null,
+            occurredAtMillis = dec14Millis,
+        )
+        val p1Id = debtRepository.recordDebtPayment(
+            debtId = debtId,
+            amountCentavos = 20_000L,
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            note = "First",
+            paidAtMillis = dec14Millis,
+        )
+        val p1TxnId = database.transactionDao().getByDebtPaymentId(p1Id).single().id
+        val p1UndoId = requireNotNull(transactionRepository.deleteTransactionWithUndo(p1TxnId).undoSnapshotId)
+
+        // While p1 is deleted, record a 30k payment -> debt is still OPEN (30k/50k paid)
+        debtRepository.recordDebtPayment(
+            debtId = debtId,
+            amountCentavos = 30_000L,
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            note = "Second",
+            paidAtMillis = dec14Millis + 1_000L,
+        )
+        // Restoring p1 (20k) brings total to 50k -> must compute DebtStatus.SETTLED dynamically!
+        transactionRepository.restoreDeletedEntry(p1UndoId)
+        assertEquals(com.pitaka.app.domain.model.DebtStatus.SETTLED, database.debtDao().getDebtById(debtId)?.status)
+
+        // Now delete p1 again, pay 25k (Wait: debt was settled with 50k; deleting p1 leaves 30k paid, remaining 20k)
+        val p1UndoAgain = requireNotNull(transactionRepository.deleteTransactionWithUndo(p1TxnId).undoSnapshotId)
+        debtRepository.recordDebtPayment(
+            debtId = debtId,
+            amountCentavos = 20_000L,
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            note = "Replacement final",
+            paidAtMillis = dec14Millis + 2_000L,
+        )
+        // Now debt is already fully paid (50k/50k); undoing p1 must fail with IllegalStateException instead of overpaying
+        assertThrows(IllegalStateException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                transactionRepository.restoreDeletedEntry(p1UndoAgain)
+            }
+        }
+        assertEquals(50_000L, database.debtDao().getTotalPaidCentavos(debtId))
+
+        // Deleting parent debt before Undo must also fail cleanly with IllegalStateException
+        val debt2Id = debtRepository.recordDebt(
+            personName = "Dina",
+            direction = DebtDirection.I_OWE,
+            principalCentavos = 10_000L,
+            dueEpochDay = null,
+            note = "Coffee",
+            updateWalletBalance = false,
+            walletId = null,
+            occurredAtMillis = dec14Millis,
+        )
+        val p2Id = debtRepository.recordDebtPayment(
+            debtId = debt2Id,
+            amountCentavos = 10_000L,
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            note = "Paid",
+            paidAtMillis = dec14Millis,
+        )
+        val p2TxnId = database.transactionDao().getByDebtPaymentId(p2Id).single().id
+        val p2UndoId = requireNotNull(transactionRepository.deleteTransactionWithUndo(p2TxnId).undoSnapshotId)
+        debtRepository.deleteDebt(debt2Id)
+        assertThrows(IllegalStateException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                transactionRepository.restoreDeletedEntry(p2UndoId)
+            }
+        }
+    }
+
+    @Test
+    fun restoreDeletedEntry_rejectsDoublePayingAlreadyRepaidBillOrRoutineOccurrence() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_GCASH_ID, 500_000L)
+
+        // 1) Bill occurrence re-paid before Undo
+        val billRepository = BillRepository(database)
+        billRepository.createBill(
+            title = "Water",
+            amountCentavos = 50_000L,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_BILLS_ID,
+            defaultWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+            recurrence = com.pitaka.app.domain.model.BillRecurrence.ONE_TIME,
+            dueEpochDay = LocalDate.of(2026, 12, 14).toEpochDay(),
+        )
+        val occId = billRepository.observeBillOccurrences().first().single().occurrence.id
+        val firstBillTxn = billRepository.payBillOccurrence(
+            occurrenceId = occId,
+            actualAmountCentavos = 50_000L,
+            walletId = StarterDataSeeder.WALLET_GCASH_ID,
+            paidAtMillis = dec14Millis,
+        )
+        val billUndoId = requireNotNull(transactionRepository.deleteTransactionWithUndo(firstBillTxn).undoSnapshotId)
+        // User pays the bill occurrence again
+        billRepository.payBillOccurrence(
+            occurrenceId = occId,
+            actualAmountCentavos = 50_000L,
+            walletId = StarterDataSeeder.WALLET_GCASH_ID,
+            paidAtMillis = dec14Millis + 1_000L,
+        )
+        assertThrows(IllegalStateException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                transactionRepository.restoreDeletedEntry(billUndoId)
+            }
+        }
+        assertEquals(1, database.transactionDao().countByBillOccurrenceId(occId))
+
+        // 2) Routine occurrence re-confirmed before Undo
+        val routineRepository = RoutineRepository(database)
+        val monday = java.time.ZonedDateTime.of(2026, 12, 14, 8, 0, 0, 0, ZoneOffset.UTC)
+        routineRepository.createRoutine(
+            title = "Commute",
+            direction = com.pitaka.app.domain.model.PlannedFlowDirection.EXPENSE,
+            amountCentavos = 2_000L,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FARE_ID,
+            defaultWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+            note = "",
+            daysOfWeekMask = com.pitaka.app.domain.calculator.RoutineScheduleCalculator.DAYS_EVERY_DAY,
+            triggerMinuteOfDay = 7 * 60,
+            includeTodayIfPassed = true,
+            now = monday,
+        )
+        val routineOccId = routineRepository.observePendingOccurrences().first().single().occurrence.id
+        val firstRoutineTxn = routineRepository.confirmOccurrence(
+            occurrenceId = routineOccId,
+            actualAmountCentavos = 2_000L,
+            walletId = StarterDataSeeder.WALLET_GCASH_ID,
+            nowMillis = monday.toInstant().toEpochMilli(),
+            zoneId = ZoneOffset.UTC,
+        )
+        val routineUndoId = requireNotNull(transactionRepository.deleteTransactionWithUndo(firstRoutineTxn).undoSnapshotId)
+        // Re-confirm the routine occurrence
+        val secondRoutineTxn = routineRepository.confirmOccurrence(
+            occurrenceId = routineOccId,
+            actualAmountCentavos = 2_000L,
+            walletId = StarterDataSeeder.WALLET_GCASH_ID,
+            nowMillis = monday.toInstant().toEpochMilli() + 1_000L,
+            zoneId = ZoneOffset.UTC,
+        )
+        assertThrows(IllegalStateException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                transactionRepository.restoreDeletedEntry(routineUndoId)
+            }
+        }
+        assertEquals(secondRoutineTxn, database.routineDao().getOccurrenceById(routineOccId)?.transactionId)
+    }
+
+    @Test
+    fun savingsAllocationGuard_allowsSpendingFromSavingsWalletWithZeroAllocatedGoals() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        // Savings wallet starts at ₱0 with 0 allocated goals
+        transactionRepository.recordExpense(
+            walletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 10_000L,
+            note = "Emergency snack",
+            occurredAtMillis = dec14Millis,
+        )
+
+        val savingsWallet = walletRepository.observeWalletBalances().first()
+            .first { it.wallet.id == StarterDataSeeder.WALLET_SAVINGS_ID }
+        assertEquals(-10_000L, savingsWallet.balanceCentavos)
+    }
+
+    @Test
+    fun observeLoggedEpochDaysThrough_includesHistoricalDaysAndExcludesFutureDays() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        val today = LocalDate.of(2026, 12, 14)
+        val oldDay = today.minusDays(250)
+        val futureDay = today.plusDays(1)
+
+        transactionRepository.recordExpense(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 1_000L,
+            note = "Old",
+            occurredAtMillis = oldDay.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        )
+        transactionRepository.recordExpense(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 1_000L,
+            note = "Today",
+            occurredAtMillis = today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        )
+        transactionRepository.recordExpense(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 1_000L,
+            note = "Future",
+            occurredAtMillis = futureDay.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        )
+
+        val loggedDays = transactionRepository.observeLoggedEpochDaysThrough(
+            todayEpochDay = today.toEpochDay(),
+            zoneId = ZoneOffset.UTC,
+        ).first()
+
+        assertEquals(setOf(oldDay.toEpochDay(), today.toEpochDay()), loggedDays)
     }
 
     private suspend fun seedSavingsWithAllocatedGoal(

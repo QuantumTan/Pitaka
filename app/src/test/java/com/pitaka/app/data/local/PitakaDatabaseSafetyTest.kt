@@ -42,6 +42,16 @@ class PitakaDatabaseSafetyTest {
         assertTrue("Expected routine_occurrences table in 7.json", jsonV7.contains("\"tableName\": \"routine_occurrences\""))
         assertFalse("sync_outbox must be removed in offline-only v7", jsonV7.contains("\"tableName\": \"sync_outbox\""))
         assertFalse("sync_state must be removed in offline-only v7", jsonV7.contains("\"tableName\": \"sync_state\""))
+
+        val schemaV8 = findSchemaFile(8)
+        val jsonV8 = schemaV8.readText()
+        assertTrue("Expected schema version 8 in 8.json", jsonV8.contains("\"version\": 8"))
+        assertTrue("Expected excludeFromTotal column in 8.json", jsonV8.contains("\"columnName\": \"excludeFromTotal\""))
+        assertTrue("Expected creditLimitCentavos column in 8.json", jsonV8.contains("\"columnName\": \"creditLimitCentavos\""))
+        assertTrue("Expected labels table in 8.json", jsonV8.contains("\"tableName\": \"labels\""))
+        assertTrue("Expected transaction_labels table in 8.json", jsonV8.contains("\"tableName\": \"transaction_labels\""))
+        assertTrue("Expected periodType column in 8.json", jsonV8.contains("\"columnName\": \"periodType\""))
+        assertTrue("Expected rolloverEnabled column in 8.json", jsonV8.contains("\"columnName\": \"rolloverEnabled\""))
     }
 
     @Test
@@ -51,9 +61,11 @@ class PitakaDatabaseSafetyTest {
             PitakaDatabase.ALLOW_DESTRUCTIVE_MIGRATION,
         )
         assertEquals("pitaka.db", PitakaDatabase.DATABASE_NAME)
-        assertEquals(6, PitakaMigrations.ALL.size)
+        assertEquals(7, PitakaMigrations.ALL.size)
         assertEquals(6, PitakaMigrations.MIGRATION_6_7.startVersion)
         assertEquals(7, PitakaMigrations.MIGRATION_6_7.endVersion)
+        assertEquals(7, PitakaMigrations.MIGRATION_7_8.startVersion)
+        assertEquals(8, PitakaMigrations.MIGRATION_7_8.endVersion)
     }
 
     private fun findSchemaFile(version: Int): File {

@@ -11,12 +11,21 @@ import com.pitaka.app.data.local.PitakaDatabase
 import com.pitaka.app.data.local.StarterDataSeeder
 import com.pitaka.app.data.repository.TransactionRepository
 import com.pitaka.app.data.repository.WalletRepository
+import com.pitaka.app.domain.model.HistoryEntry
 import com.pitaka.app.domain.model.HistoryTypeFilter
+import com.pitaka.app.domain.model.LedgerPeriodMode
+import com.pitaka.app.domain.model.TransactionType
 import com.pitaka.app.domain.usecase.ObserveHistoryUseCase
+import com.pitaka.app.domain.usecase.PerformUndoUseCase
+import com.pitaka.app.domain.usecase.UndoAction
+import com.pitaka.app.ui.app.FeedbackEvent
 import com.pitaka.app.ui.app.UiFeedbackBus
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -24,6 +33,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,6 +42,7 @@ import org.robolectric.annotation.Config
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneOffset
+import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -40,6 +51,7 @@ class HistoryViewModelTest {
 
     private lateinit var database: PitakaDatabase
     private lateinit var transactionRepository: TransactionRepository
+    private lateinit var feedbackBus: UiFeedbackBus
     private lateinit var viewModelStore: ViewModelStore
     private lateinit var viewModel: HistoryViewModel
 
@@ -54,6 +66,7 @@ class HistoryViewModelTest {
             .build()
         StarterDataSeeder.seedIfNeeded(database)
         transactionRepository = TransactionRepository(database)
+        feedbackBus = UiFeedbackBus()
         viewModelStore = ViewModelStore()
         viewModel = ViewModelProvider(
             viewModelStore,
@@ -63,7 +76,7 @@ class HistoryViewModelTest {
                     observeHistory = ObserveHistoryUseCase(transactionRepository),
                     transactionRepository = transactionRepository,
                     walletRepository = WalletRepository(database),
-                    feedbackBus = UiFeedbackBus(),
+                    feedbackBus = feedbackBus,
                     initialMonth = dec2026,
                     zoneId = ZoneOffset.UTC,
                 ) as T
@@ -150,5 +163,220 @@ class HistoryViewModelTest {
         assertEquals(nov2026, state.selectedMonth)
         assertEquals(StarterDataSeeder.CAT_EXPENSE_FARE_ID, state.filter.categoryId)
         assertEquals(false, state.filter.searchAllMonths)
+    }
+
+    @Test
+    fun inMemoryFilterAndSearchChanges_doNotResubscribeRoomQueriesAndSkipDailySpend() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val txQueryCount = AtomicInteger(0)
+        val countedDb = Room.inMemoryDatabaseBuilder(context, PitakaDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryCallback(
+                { sqlQuery, _ ->
+                    if (sqlQuery.contains("FROM transactions", ignoreCase = true)) {
+                        txQueryCount.incrementAndGet()
+                    }
+                },
+                Runnable::run,
+            )
+            .build()
+        val store = ViewModelStore()
+        try {
+            StarterDataSeeder.seedIfNeeded(countedDb)
+            val txRepo = TransactionRepository(countedDb)
+            val decMillis = LocalDate.of(2026, 12, 12).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+            txRepo.recordExpense(
+                walletId = StarterDataSeeder.WALLET_CASH_ID,
+                categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+                amountCentavos = 15_000L,
+                note = "Jollibee lunch",
+                occurredAtMillis = decMillis,
+            )
+            val vm = ViewModelProvider(
+                store,
+                object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T = HistoryViewModel(
+                        observeHistory = ObserveHistoryUseCase(txRepo),
+                        transactionRepository = txRepo,
+                        walletRepository = WalletRepository(countedDb),
+                        feedbackBus = UiFeedbackBus(),
+                        initialMonth = dec2026,
+                        zoneId = ZoneOffset.UTC,
+                    ) as T
+                },
+            )[HistoryViewModel::class.java]
+
+            val collector = launch { vm.uiState.collect {} }
+            try {
+                val initial = vm.uiState.first { !it.isLoading && it.entries.size == 1 }
+                assertTrue(
+                    "Unused dailySpend computation should be skipped in HistoryViewModel",
+                    initial.dailySpend.isEmpty(),
+                )
+
+                val baselineQueries = txQueryCount.get()
+
+                vm.setQuery("J")
+                vm.setQuery("Jo")
+                vm.setQuery("Jollibee")
+                vm.setTypeFilter(HistoryTypeFilter.EXPENSES)
+                vm.setWalletFilter(StarterDataSeeder.WALLET_CASH_ID)
+                vm.toggleCategoryFilter(StarterDataSeeder.CAT_EXPENSE_FOOD_ID)
+                vm.setPeriodMode(LedgerPeriodMode.KINSENAS_FIRST)
+
+                val filtered = vm.uiState.first {
+                    it.filter.query == "Jollibee" &&
+                        it.filter.type == HistoryTypeFilter.EXPENSES &&
+                        it.filter.walletId == StarterDataSeeder.WALLET_CASH_ID &&
+                        it.filter.categoryId == StarterDataSeeder.CAT_EXPENSE_FOOD_ID &&
+                        it.filter.periodMode == LedgerPeriodMode.KINSENAS_FIRST &&
+                        it.entries.size == 1
+                }
+                assertEquals(1, filtered.entries.size)
+                assertEquals(
+                    "In-memory query/filter changes must not re-subscribe Room DB transaction queries",
+                    baselineQueries,
+                    txQueryCount.get(),
+                )
+            } finally {
+                collector.cancel()
+            }
+        } finally {
+            store.clear()
+            countedDb.close()
+        }
+    }
+
+    @Test
+    fun selectMonthAndWallet_setsMonthAndWalletAndResetsStaleFilters() = runBlocking {
+        val nov2026 = YearMonth.of(2026, 11)
+        viewModel.setQuery("stale")
+        viewModel.setTypeFilter(HistoryTypeFilter.EXPENSES)
+        viewModel.toggleCategoryFilter(StarterDataSeeder.CAT_EXPENSE_FOOD_ID)
+        viewModel.setLabelFilter("lbl_1")
+        viewModel.toggleDayFilter(LocalDate.of(2026, 12, 10).toEpochDay())
+        viewModel.setPeriodMode(LedgerPeriodMode.KINSENAS_FIRST)
+        viewModel.setSearchAllMonths(true)
+
+        viewModel.selectMonthAndWallet(nov2026, StarterDataSeeder.WALLET_GCASH_ID)
+
+        val state = viewModel.uiState.first {
+            it.selectedMonth == nov2026 &&
+                it.filter.walletId == StarterDataSeeder.WALLET_GCASH_ID &&
+                it.filter.query.isEmpty()
+        }
+        assertEquals(nov2026, state.selectedMonth)
+        assertEquals(StarterDataSeeder.WALLET_GCASH_ID, state.filter.walletId)
+        assertEquals("", state.filter.query)
+        assertEquals(HistoryTypeFilter.ALL, state.filter.type)
+        assertNull(state.filter.categoryId)
+        assertNull(state.filter.labelId)
+        assertNull(state.filter.selectedEpochDay)
+        assertEquals(LedgerPeriodMode.FULL_MONTH, state.filter.periodMode)
+        assertEquals(false, state.filter.searchAllMonths)
+    }
+
+    @Test
+    fun buildHistoryDateGroups_includesTransferFeesInDailyNet() = runBlocking {
+        val dec12Millis = LocalDate.of(2026, 12, 12).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val entries = listOf(
+            HistoryEntry.Single(
+                id = "inc_1",
+                type = TransactionType.INCOME,
+                amountCentavos = 100_000L,
+                walletId = StarterDataSeeder.WALLET_CASH_ID,
+                walletName = "Cash",
+                categoryId = StarterDataSeeder.CAT_INCOME_SALARY_ID,
+                categoryName = "Salary",
+                note = "",
+                occurredAtMillis = dec12Millis,
+                billOccurrenceId = null,
+                debtPaymentId = null,
+                transferGroupId = null,
+            ),
+            HistoryEntry.Single(
+                id = "exp_1",
+                type = TransactionType.EXPENSE,
+                amountCentavos = 25_000L,
+                walletId = StarterDataSeeder.WALLET_CASH_ID,
+                walletName = "Cash",
+                categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+                categoryName = "Food",
+                note = "",
+                occurredAtMillis = dec12Millis,
+                billOccurrenceId = null,
+                debtPaymentId = null,
+                transferGroupId = null,
+            ),
+            HistoryEntry.Transfer(
+                transferGroupId = "tg_fee",
+                fromWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+                fromWalletName = "GCash",
+                toWalletId = StarterDataSeeder.WALLET_CASH_ID,
+                toWalletName = "Cash",
+                amountCentavos = 50_000L,
+                feeCentavos = 1_500L,
+                note = "Cash out",
+                occurredAtMillis = dec12Millis,
+            ),
+        )
+
+        val groups = buildHistoryDateGroups(entries, ZoneOffset.UTC)
+        assertEquals(1, groups.size)
+        // +100_000 (income) - 25_000 (expense) - 1_500 (transfer fee) = 73_500
+        assertEquals(73_500L, groups.single().dayNetCentavos)
+
+        // End-to-end through HistoryViewModel matches monthlySummary.netCentavos
+        transactionRepository.recordTransfer(
+            fromWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+            toWalletId = StarterDataSeeder.WALLET_CASH_ID,
+            amountCentavos = 50_000L,
+            feeCentavos = 1_500L,
+            note = "Cash out",
+            occurredAtMillis = dec12Millis,
+        )
+        val state = viewModel.uiState.first { it.dateGroups.isNotEmpty() }
+        assertEquals(-1_500L, state.dateGroups.single().dayNetCentavos)
+        assertEquals(state.monthlySummary.netCentavos, state.dateGroups.single().dayNetCentavos)
+    }
+
+    @Test
+    fun deleteTransferGroup_emitsRestoreUndoActionAndRestoresBothLegsAndFee() = runBlocking {
+        val dec12Millis = LocalDate.of(2026, 12, 12).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val groupId = transactionRepository.recordTransfer(
+            fromWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+            toWalletId = StarterDataSeeder.WALLET_CASH_ID,
+            amountCentavos = 50_000L,
+            feeCentavos = 1_500L,
+            note = "Instapay",
+            occurredAtMillis = dec12Millis,
+        )
+
+        val before = viewModel.uiState.first { state ->
+            state.entries.any { it is HistoryEntry.Transfer && it.transferGroupId == groupId }
+        }
+        assertEquals(1, before.entries.size)
+
+        val eventDeferred = async(start = CoroutineStart.UNDISPATCHED) {
+            feedbackBus.events.first()
+        }
+
+        assertTrue(viewModel.deleteTransferGroup(groupId).isSuccess)
+        val afterDelete = viewModel.uiState.first { it.entries.isEmpty() }
+        assertTrue(afterDelete.entries.isEmpty())
+
+        val event = eventDeferred.await() as FeedbackEvent.ShowMessage
+        assertEquals("Transfer deleted", event.message)
+        val undoAction = event.undoAction as UndoAction.RestoreDeletedEntry
+
+        PerformUndoUseCase(transactionRepository).invoke(undoAction)
+
+        val restored = viewModel.uiState.first { state ->
+            state.entries.any { it is HistoryEntry.Transfer && it.transferGroupId == groupId }
+        }
+        val transfer = restored.entries.single() as HistoryEntry.Transfer
+        assertEquals(50_000L, transfer.amountCentavos)
+        assertEquals(1_500L, transfer.feeCentavos)
     }
 }

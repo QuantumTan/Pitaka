@@ -19,12 +19,13 @@ class WeeklyRecapWorker(
 
     override suspend fun doWork(): Result {
         val app = applicationContext as? PitakaApplication ?: return Result.success()
-        checkAndNotify(
-            context = applicationContext,
-            transactionRepository = app.container.transactionRepository,
-            settingsRepository = app.container.settingsRepository,
-        )
-        return Result.success()
+        return PitakaReminderScheduler.runReminderWork(runAttemptCount) {
+            checkAndNotify(
+                context = applicationContext,
+                transactionRepository = app.container.transactionRepository,
+                settingsRepository = app.container.settingsRepository,
+            )
+        }
     }
 
     companion object {

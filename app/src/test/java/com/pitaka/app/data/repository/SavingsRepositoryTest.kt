@@ -321,4 +321,39 @@ class SavingsRepositoryTest {
         assertEquals(0L, monthly.incomeCentavos)
         assertEquals(1_500L, monthly.expenseCentavos)
     }
+
+    @Test
+    fun activeGoalQueries_excludeGoalsBelongingToNonSavingsWallets() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        val deadline = LocalDate.of(2026, 12, 20).toEpochDay()
+        // Simulate a legacy active goal left attached to a non-savings wallet
+        database.savingsGoalDao().insert(
+            SavingsGoalEntity(
+                id = "ghost_goal",
+                walletId = StarterDataSeeder.WALLET_CASH_ID,
+                name = "Ghost Goal",
+                targetCentavos = 100_000L,
+                deadlineEpochDay = deadline,
+                isArchived = false,
+                sortOrder = 0,
+            ),
+        )
+        database.savingsGoalDao().insert(
+            SavingsGoalEntity(
+                id = "real_goal",
+                walletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+                name = "Real Goal",
+                targetCentavos = 100_000L,
+                deadlineEpochDay = deadline,
+                isArchived = false,
+                sortOrder = 0,
+            ),
+        )
+
+        val activeGoals = database.savingsGoalDao().observeActiveGoalsWithBalance().first()
+        assertEquals(listOf("real_goal"), activeGoals.map { it.goal.id })
+
+        val reminders = savingsRepository.getDeadlinesDueForReminder(LocalDate.of(2026, 12, 18).toEpochDay())
+        assertEquals(listOf("real_goal"), reminders.map { it.goal.id })
+    }
 }

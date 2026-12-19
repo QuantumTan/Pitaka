@@ -3,6 +3,7 @@ package com.pitaka.app.ui.home
 import com.pitaka.app.domain.calculator.LoggingStreakSummary
 import com.pitaka.app.domain.model.BudgetOverview
 import com.pitaka.app.domain.model.DailySpendPoint
+import com.pitaka.app.domain.model.HomeLayoutPreferences
 import com.pitaka.app.domain.model.LedgerOverview
 import com.pitaka.app.domain.model.MonthlyCashFlowPoint
 import com.pitaka.app.domain.model.MonthlySummary
@@ -45,10 +46,15 @@ data class HomeUiState(
     val topRoutineSuggestion: RoutineSuggestion? = null,
     val activeRoutineCount: Int = 0,
     val defaultWalletId: String? = null,
+    val homeLayout: HomeLayoutPreferences = HomeLayoutPreferences(),
     val isLoading: Boolean = false,
 ) {
     val everydayWallets: List<WalletWithBalance>
-        get() = wallets.filter { it.wallet.kind != WalletKind.SAVINGS }
+        get() = wallets.filter {
+            !it.wallet.excludeFromTotal &&
+                it.wallet.kind != WalletKind.SAVINGS &&
+                it.wallet.kind != WalletKind.CREDIT_CARD
+        }
 
     val isFirstTimeEmpty: Boolean
         get() = !isLoading && overview.totalMoneyCentavos == 0L && recentTransactions.isEmpty()

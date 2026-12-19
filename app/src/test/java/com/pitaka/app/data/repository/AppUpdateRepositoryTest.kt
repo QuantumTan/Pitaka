@@ -13,10 +13,13 @@ import com.pitaka.app.data.update.UpdateReleaseSource
 import com.pitaka.app.domain.model.AppUpdateState
 import com.pitaka.app.domain.model.AvailableUpdate
 import com.pitaka.app.domain.model.UpdateErrorKind
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -371,5 +374,121 @@ class AppUpdateRepositoryTest {
         advanceUntilIdle()
         val downloadErr = errRepo.state.value as AppUpdateState.Error
         assertTrue(downloadErr.isDownloadError)
+    }
+
+    @Test
+    fun cancelInstallingDuringInFlightSession_ignoresAndAbandonsLateSessionId() = runTest {
+        val apkFile = tempFolder.newFile("pitaka-race.apk")
+        val prefs = FakePrefs()
+        val source = FakeReleaseSource(Result.success(update("0.2.0")))
+        val downloader = FakeDownloader(apkFile)
+        val installDeferred = CompletableDeferred<Result<Int>>()
+        val abandoned = mutableListOf<Int>()
+        val installer = object : ApkPackageInstaller {
+            override fun canRequestPackageInstalls(): Boolean = true
+            override fun createUnknownSourcesSettingsIntent(): Intent = Intent()
+            override suspend fun installApk(apkFile: File): Result<Int> =
+                withContext(NonCancellable) { installDeferred.await() }
+            override fun abandonSession(sessionId: Int) {
+                abandoned += sessionId
+            }
+        }
+        val testDispatcher = StandardTestDispatcher(testScheduler)
+        val repo = AppUpdateRepository(
+            currentVersionName = "0.1.0",
+            releaseSource = source,
+            apkDownloader = downloader,
+            preferenceStore = prefs,
+            ioDispatcher = testDispatcher,
+        )
+
+        repo.checkForUpdates(manual = true)
+        repo.startDownload(scope = this, canInstallPackages = { true })
+        advanceUntilIdle()
+        assertTrue(repo.state.value is AppUpdateState.ReadyToInstall)
+
+        repo.startInstall(scope = this, apkInstaller = installer)
+        testScheduler.runCurrent()
+        assertTrue(repo.state.value is AppUpdateState.Installing)
+
+        // Cancel while installApk() is still suspended
+        repo.cancelInstalling(apkInstaller = installer)
+        assertTrue(repo.state.value is AppUpdateState.ReadyToInstall)
+
+        // Late sessionId returns after cancellation
+        installDeferred.complete(Result.success(99))
+        advanceUntilIdle()
+
+        assertTrue(repo.state.value is AppUpdateState.ReadyToInstall)
+        // Late session must be abandoned rather than leaked/recorded
+        assertEquals(listOf(99), abandoned)
+        // Subsequent install event for a new session is NOT filtered out by stale session 99
+        repo.onInstallEvent(ApkInstallEvent.Succeeded(sessionId = 100))
+        assertEquals(AppUpdateState.Idle, repo.state.value)
+    }
+
+    @Test
+    fun diskCleanupAndApkExistsChecks_dispatchOntoIoDispatcherInsteadOfCallerThread() = runTest {
+        val apkFile = tempFolder.newFile("pitaka-io.apk")
+        val prefs = FakePrefs()
+        val source = FakeReleaseSource(Result.success(update("0.2.0")))
+        val downloader = FakeDownloader(apkFile)
+        val installer = FakePackageInstaller(canInstall = true, nextInstallResult = Result.success(55))
+        val testDispatcher = StandardTestDispatcher(testScheduler)
+        val repo = AppUpdateRepository(
+            currentVersionName = "0.1.0",
+            releaseSource = source,
+            apkDownloader = downloader,
+            preferenceStore = prefs,
+            ioDispatcher = testDispatcher,
+        )
+
+        repo.checkForUpdates(manual = true)
+        repo.startDownload(scope = this, canInstallPackages = { true })
+        advanceUntilIdle()
+        repo.startInstall(scope = this, apkInstaller = installer)
+        advanceUntilIdle()
+
+        // 1) Failed conflict purges APK asynchronously on ioDispatcher
+        repo.onInstallEvent(
+            ApkInstallEvent.Failed(
+                sessionId = 55,
+                status = PackageInstaller.STATUS_FAILURE_CONFLICT,
+                statusMessage = "CONFLICT",
+            ),
+        )
+        assertTrue("APK deletion must be dispatched on ioDispatcher, not caller thread", apkFile.exists())
+        advanceUntilIdle()
+        assertFalse(apkFile.exists())
+
+        // 2) Succeeded cleans up old downloads asynchronously on ioDispatcher
+        downloader.cleanedUp = false
+        repo.onInstallEvent(ApkInstallEvent.Succeeded(sessionId = 55))
+        assertFalse("cleanupOldDownloads must be dispatched on ioDispatcher, not caller thread", downloader.cleanedUp)
+        advanceUntilIdle()
+        assertTrue(downloader.cleanedUp)
+
+        // 3) cancelInstalling checks missing APK off caller thread and downgrades ReadyToInstall -> Available
+        val missingApk = tempFolder.newFile("pitaka-missing.apk")
+        val downloader2 = FakeDownloader(missingApk)
+        val repo2 = AppUpdateRepository(
+            currentVersionName = "0.1.0",
+            releaseSource = source,
+            apkDownloader = downloader2,
+            preferenceStore = FakePrefs(),
+            ioDispatcher = testDispatcher,
+        )
+        repo2.checkForUpdates(manual = true)
+        repo2.startDownload(scope = this, canInstallPackages = { true })
+        advanceUntilIdle()
+        repo2.startInstall(scope = this, apkInstaller = installer)
+        advanceUntilIdle()
+        assertTrue(missingApk.delete())
+
+        repo2.cancelInstalling(apkInstaller = installer)
+        // Optimistically ReadyToInstall until ioDispatcher verifies file absence
+        assertTrue(repo2.state.value is AppUpdateState.ReadyToInstall)
+        advanceUntilIdle()
+        assertTrue(repo2.state.value is AppUpdateState.Available)
     }
 }

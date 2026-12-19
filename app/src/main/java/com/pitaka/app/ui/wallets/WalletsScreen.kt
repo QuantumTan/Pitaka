@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -45,6 +46,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -68,6 +70,7 @@ import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -107,6 +110,7 @@ import com.pitaka.app.ui.components.walletMaterialCraft
 import com.pitaka.app.ui.theme.PitakaAmountStyles
 import com.pitaka.app.ui.theme.PitakaThemeDefaults
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
@@ -116,11 +120,14 @@ fun WalletsScreen(
     onOpenTransfer: () -> Unit,
     onOpenBatchOpeningBalances: () -> Unit,
     onCreateWallet: suspend (String, WalletKind, Long) -> Result<Unit>,
+    onCreateWalletExtended: (suspend (String, WalletKind, Long, Boolean, Long?, Int?, Int?) -> Result<Unit>)? = null,
     onUpdateWalletDetails: (suspend (String, String, WalletKind) -> Result<Unit>)? = null,
+    onUpdateWalletDetailsExtended: (suspend (String, String, WalletKind, Boolean, Long?, Int?, Int?) -> Result<Unit>)? = null,
     onSetWalletArchived: (suspend (String, String, Boolean) -> Result<Unit>)? = null,
     onSetDefaultWallet: (suspend (String, String) -> Unit)? = null,
     onUpdateOpeningBalance: suspend (String, Long) -> Result<Unit>,
     onAdjustBalance: suspend (String, Long, String, Long) -> Result<Unit>,
+    onOpenWalletDetail: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val extended = PitakaThemeDefaults.colors
@@ -197,7 +204,13 @@ fun WalletsScreen(
             val mintOnBlue = hero.positiveAccent
             val subtleRule = hero.onSurface.copy(alpha = 0.16f)
             val activeCountLabel = "${state.wallets.size} active ${if (state.wallets.size == 1) "wallet" else "wallets"}"
-            val heroSummaryDesc = "Total balance ${Money.formatPhp(state.totalMoneyCentavos)}, $activeCountLabel. Everyday ${Money.formatPhp(state.everydayTotalCentavos)}, Savings ${Money.formatPhp(state.totalSavingsCentavos)}."
+            val hasCreditCards = state.creditCardWallets.isNotEmpty()
+            val heroSummaryDesc = buildString {
+                append("Total balance ${Money.formatPhp(state.totalMoneyCentavos)}, $activeCountLabel. Everyday ${Money.formatPhp(state.everydayTotalCentavos)}, Savings ${Money.formatPhp(state.totalSavingsCentavos)}.")
+                if (hasCreditCards) {
+                    append(" Credit owed ${Money.formatPhp(state.totalCreditOwedCentavos)}, Net worth ${Money.formatPhp(state.netWorthCentavos)}.")
+                }
+            }
             Spacer(modifier = Modifier.height(12.dp))
             Surface(
                 shape = MaterialTheme.shapes.large,
@@ -293,6 +306,20 @@ fun WalletsScreen(
                                 labelColor = hero.onSurfaceMuted,
                                 valueColor = mintOnBlue,
                             )
+                            if (hasCreditCards) {
+                                LabelValueRow(
+                                    label = "Credit owed",
+                                    value = Money.formatPhp(state.totalCreditOwedCentavos),
+                                    labelColor = hero.onSurfaceMuted,
+                                    valueColor = if (state.totalCreditOwedCentavos > 0L) hero.negativeAccent else hero.onSurface,
+                                )
+                                LabelValueRow(
+                                    label = "Net worth",
+                                    value = Money.formatPhp(state.netWorthCentavos),
+                                    labelColor = hero.onSurfaceMuted,
+                                    valueColor = hero.onSurface,
+                                )
+                            }
                         }
                     } else {
                         Row(
@@ -344,6 +371,65 @@ fun WalletsScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                            }
+                        }
+                        if (hasCreditCards) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.dp)
+                                    .background(subtleRule),
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min)
+                                    .background(hero.footerSurface),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(start = 24.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = "Credit owed",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = hero.onSurfaceMuted,
+                                    )
+                                    Text(
+                                        text = Money.formatPhp(state.totalCreditOwedCentavos),
+                                        style = PitakaAmountStyles.row,
+                                        color = if (state.totalCreditOwedCentavos > 0L) hero.negativeAccent else hero.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .fillMaxHeight()
+                                        .background(subtleRule),
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(start = 24.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = "Net worth",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = hero.onSurfaceMuted,
+                                    )
+                                    Text(
+                                        text = Money.formatPhp(state.netWorthCentavos),
+                                        style = PitakaAmountStyles.row,
+                                        color = hero.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }
@@ -452,6 +538,116 @@ fun WalletsScreen(
                 }
             }
 
+            if (state.creditCardWallets.isNotEmpty()) {
+                item(key = "credit_cards_header", contentType = "section_header") {
+                    Spacer(modifier = Modifier.height(18.dp))
+                    SectionHeader(title = "Credit cards (Liabilities)")
+                }
+                itemsIndexed(
+                    items = state.creditCardWallets,
+                    key = { _, wallet -> "credit_slip_${wallet.wallet.id}" },
+                    contentType = { _, _ -> "wallet_credit_slip" },
+                ) { index, walletItem ->
+                    val cardColors = extended.walletCardColors(WalletKind.CREDIT_CARD)
+                    val isDefault = walletItem.wallet.id == state.defaultWalletId
+                    val owedText = Money.formatPhp(walletItem.creditOwedCentavos)
+                    val owedColor = if (walletItem.creditOwedCentavos > 0L) cardColors.negativeAccent else cardColors.positiveAccent
+                    Surface(
+                        onClick = { actionWalletId = walletItem.wallet.id },
+                        shape = MaterialTheme.shapes.large,
+                        color = cardColors.surface,
+                        border = BorderStroke(1.dp, cardColors.border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics(mergeDescendants = true) {
+                                onClick(label = "Manage ${walletItem.wallet.name}", action = null)
+                            },
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .walletMaterialCraft(WalletKind.CREDIT_CARD, topOffset = 10.dp)
+                                .padding(horizontal = 18.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            val nameAndBadge: @Composable (Modifier) -> Unit = { nameModifier ->
+                                Row(
+                                    modifier = nameModifier,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = walletItem.wallet.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = cardColors.onSurface,
+                                        maxLines = if (largeFont) 2 else 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    if (isDefault) {
+                                        Text(
+                                            text = "Default",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cardColors.onSurface,
+                                            maxLines = 1,
+                                            modifier = Modifier
+                                                .clip(MaterialTheme.shapes.extraSmall)
+                                                .background(cardColors.badgeSurface)
+                                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            if (largeFont) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    nameAndBadge(Modifier.fillMaxWidth())
+                                    Text(
+                                        text = owedText,
+                                        style = PitakaAmountStyles.row,
+                                        color = owedColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    nameAndBadge(Modifier.weight(1f))
+                                    Text(
+                                        text = owedText,
+                                        style = PitakaAmountStyles.row,
+                                        color = owedColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            val subText = buildList {
+                                walletItem.availableCreditCentavos?.let { add("Avail ${Money.formatPhp(it)}") }
+                                walletItem.wallet.dueDayOfMonth?.let { add("Due day $it") }
+                                if (walletItem.wallet.excludeFromTotal) add("Excluded")
+                            }.joinToString(" · ").ifEmpty { "Credit card" }
+                            Text(
+                                text = subText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cardColors.onSurfaceMuted,
+                                maxLines = if (largeFont) 2 else 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (index < state.creditCardWallets.lastIndex) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+                }
+            }
+
             if (state.savingsWallets.isNotEmpty()) {
                 item(key = "savings_header", contentType = "section_header") {
                     Spacer(modifier = Modifier.height(18.dp))
@@ -544,10 +740,17 @@ fun WalletsScreen(
         WalletActionsSheet(
             item = actionWallet,
             isDefault = actionWallet.wallet.id == state.defaultWalletId,
-            canEditDetails = onUpdateWalletDetails != null,
+            canEditDetails = onUpdateWalletDetails != null || onUpdateWalletDetailsExtended != null,
             canSetDefault = onSetDefaultWallet != null && actionWallet.wallet.id != state.defaultWalletId,
             canArchive = onSetWalletArchived != null && state.wallets.size > 1,
             onDismiss = { actionWalletId = null },
+            onOpenDetail = onOpenWalletDetail?.let { cb ->
+                {
+                    val id = actionWallet.wallet.id
+                    actionWalletId = null
+                    cb(id)
+                }
+            },
             onEditDetails = {
                 val id = actionWallet.wallet.id
                 actionWalletId = null
@@ -579,12 +782,16 @@ fun WalletsScreen(
         )
     }
 
-    if (editingWallet != null && onUpdateWalletDetails != null) {
+    if (editingWallet != null && (onUpdateWalletDetails != null || onUpdateWalletDetailsExtended != null)) {
         EditWalletDetailsSheet(
             item = editingWallet,
             onDismiss = { editingWalletId = null },
-            onSave = { name, kind ->
-                onUpdateWalletDetails(editingWallet.wallet.id, name, kind)
+            onSave = { name, kind, exclude, limit, stmtDay, dueDay ->
+                if (onUpdateWalletDetailsExtended != null) {
+                    onUpdateWalletDetailsExtended(editingWallet.wallet.id, name, kind, exclude, limit, stmtDay, dueDay)
+                } else {
+                    onUpdateWalletDetails!!(editingWallet.wallet.id, name, kind)
+                }
             },
         )
     }
@@ -592,7 +799,13 @@ fun WalletsScreen(
     if (showAddWalletSheet) {
         AddWalletSheet(
             onDismiss = { showAddWalletSheet = false },
-            onSave = onCreateWallet,
+            onSave = { name, kind, opening, exclude, limit, stmtDay, dueDay ->
+                if (onCreateWalletExtended != null) {
+                    onCreateWalletExtended(name, kind, opening, exclude, limit, stmtDay, dueDay)
+                } else {
+                    onCreateWallet(name, kind, opening)
+                }
+            },
         )
     }
 
@@ -1135,6 +1348,7 @@ private fun WalletActionsSheet(
     canSetDefault: Boolean,
     canArchive: Boolean,
     onDismiss: () -> Unit,
+    onOpenDetail: (() -> Unit)? = null,
     onEditDetails: () -> Unit,
     onSetDefault: () -> Unit,
     onAdjustBalance: () -> Unit,
@@ -1143,7 +1357,7 @@ private fun WalletActionsSheet(
 ) {
     val scope = rememberCoroutineScope()
     var archiveError by remember { mutableStateOf<String?>(null) }
-    var showArchiveConfirm by remember { mutableStateOf(false) }
+    var showArchiveConfirm by rememberSaveable { mutableStateOf(false) }
     var isBusy by remember { mutableStateOf(false) }
 
     PitakaModalSheet(
@@ -1164,9 +1378,21 @@ private fun WalletActionsSheet(
             Spacer(modifier = Modifier.height(4.dp))
             LabelValueRow(
                 label = if (isDefault) "${item.wallet.kind.displayLabel()} (Default)" else item.wallet.kind.displayLabel(),
-                value = Money.formatPhp(item.balanceCentavos),
+                value = if (item.isCreditCard) {
+                    "${Money.formatPhp(item.creditOwedCentavos)} owed"
+                } else {
+                    Money.formatPhp(item.balanceCentavos)
+                },
             )
             Spacer(modifier = Modifier.height(12.dp))
+            if (onOpenDetail != null) {
+                PitakaDivider()
+                PitakaListRow(
+                    title = "View wallet ledger",
+                    subtitle = "See entries, balance details, and quick actions",
+                    onClick = onOpenDetail,
+                )
+            }
             if (canEditDetails) {
                 PitakaDivider()
                 PitakaListRow(
@@ -1192,14 +1418,18 @@ private fun WalletActionsSheet(
             PitakaDivider()
             PitakaListRow(
                 title = "Edit starting balance",
-                subtitle = "Current starting balance: ${Money.formatPhp(item.wallet.openingBalanceCentavos)}",
+                subtitle = if (item.isCreditCard) {
+                    "Current starting owed: ${Money.formatPhp((-item.wallet.openingBalanceCentavos).coerceAtLeast(0L))}"
+                } else {
+                    "Current starting balance: ${Money.formatPhp(item.wallet.openingBalanceCentavos)}"
+                },
                 onClick = onEditOpeningBalance,
             )
             if (canArchive) {
                 PitakaDivider()
                 PitakaListRow(
                     title = if (isBusy) "Archiving…" else "Archive wallet",
-                    subtitle = "Hide from active lists while keeping History intact",
+                    subtitle = "Hide from active lists while keeping Ledger intact",
                     titleColor = MaterialTheme.colorScheme.error,
                     enabled = !isBusy,
                     onClick = { showArchiveConfirm = true },
@@ -1237,7 +1467,7 @@ private fun WalletActionsSheet(
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text(
-                        text = "Hides ${item.wallet.name} from active wallet pickers while keeping past History intact. You can restore it anytime.",
+                        text = "Hides ${item.wallet.name} from active wallet pickers while keeping past Ledger intact. You can restore it anytime.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
@@ -1282,13 +1512,26 @@ private fun WalletActionsSheet(
 private fun EditWalletDetailsSheet(
     item: WalletWithBalance,
     onDismiss: () -> Unit,
-    onSave: suspend (String, WalletKind) -> Result<Unit>,
+    onSave: suspend (String, WalletKind, Boolean, Long?, Int?, Int?) -> Result<Unit>,
 ) {
     val scope = rememberCoroutineScope()
     val reducedMotion = rememberReducedMotionEnabled()
+    val largeFont = LocalDensity.current.fontScale >= 1.35f
     var name by rememberSaveable(item.wallet.id) { mutableStateOf(item.wallet.name) }
     var kind by rememberSaveable(item.wallet.id) { mutableStateOf(item.wallet.kind) }
+    var excludeFromTotal by rememberSaveable(item.wallet.id) { mutableStateOf(item.wallet.excludeFromTotal) }
+    var creditLimitInput by rememberSaveable(item.wallet.id) {
+        mutableStateOf(item.wallet.creditLimitCentavos?.let(::formatCentavosForInput).orEmpty())
+    }
+    var statementDayInput by rememberSaveable(item.wallet.id) {
+        mutableStateOf(item.wallet.statementDayOfMonth?.toString().orEmpty())
+    }
+    var dueDayInput by rememberSaveable(item.wallet.id) {
+        mutableStateOf(item.wallet.dueDayOfMonth?.toString().orEmpty())
+    }
     var nameError by remember { mutableStateOf<String?>(null) }
+    var statementDayError by remember { mutableStateOf<String?>(null) }
+    var dueDayError by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
 
@@ -1343,11 +1586,109 @@ private fun EditWalletDetailsSheet(
                         leadingIcon = walletKindIcon(option),
                         onClick = {
                             kind = option
+                            statementDayError = null
+                            dueDayError = null
                             errorMessage = null
                         },
                         reducedMotion = reducedMotion,
                     )
                 }
+            }
+            if (kind == WalletKind.CREDIT_CARD) {
+                OutlinedTextField(
+                    value = creditLimitInput,
+                    onValueChange = { creditLimitInput = it; errorMessage = null },
+                    label = { Text("Credit limit (optional)") },
+                    prefix = { Text("₱ ") },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.small,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                val statementField: @Composable (Modifier) -> Unit = { fieldModifier ->
+                    OutlinedTextField(
+                        value = statementDayInput,
+                        onValueChange = {
+                            statementDayInput = it.filter(Char::isDigit).take(2)
+                            statementDayError = null
+                            errorMessage = null
+                        },
+                        label = { Text("Statement day") },
+                        placeholder = { Text("1-31") },
+                        isError = statementDayError != null,
+                        supportingText = statementDayError?.let { err -> { Text(err) } },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                        modifier = fieldModifier,
+                    )
+                }
+                val dueField: @Composable (Modifier) -> Unit = { fieldModifier ->
+                    OutlinedTextField(
+                        value = dueDayInput,
+                        onValueChange = {
+                            dueDayInput = it.filter(Char::isDigit).take(2)
+                            dueDayError = null
+                            errorMessage = null
+                        },
+                        label = { Text("Due day") },
+                        placeholder = { Text("1-31") },
+                        isError = dueDayError != null,
+                        supportingText = dueDayError?.let { err -> { Text(err) } },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                        keyboardActions = clearFocusOnDone(),
+                        modifier = fieldModifier,
+                    )
+                }
+                if (largeFont) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        statementField(Modifier.fillMaxWidth())
+                        dueField(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        statementField(Modifier.weight(1f))
+                        dueField(Modifier.weight(1f))
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(MaterialTheme.shapes.small)
+                    .toggleable(
+                        value = excludeFromTotal,
+                        role = Role.Switch,
+                        onValueChange = { excludeFromTotal = it },
+                    ),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = "Exclude from total",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Hide this balance from Passbook totals",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = excludeFromTotal,
+                    onCheckedChange = null,
+                )
             }
             errorMessage?.let { err ->
                 Text(
@@ -1367,9 +1708,33 @@ private fun EditWalletDetailsSheet(
                         nameError = "Enter a wallet name."
                         return@PrimaryButton
                     }
+                    val parsedLimit = if (kind == WalletKind.CREDIT_CARD && creditLimitInput.isNotBlank()) {
+                        Money.parsePesosToCentavos(creditLimitInput).also {
+                            if (it == null || it <= 0L) {
+                                errorMessage = "Enter a valid credit limit above ₱0."
+                                return@PrimaryButton
+                            }
+                        }
+                    } else null
+                    val stmtDay = if (kind == WalletKind.CREDIT_CARD && statementDayInput.isNotBlank()) {
+                        val parsed = statementDayInput.toIntOrNull()
+                        if (parsed == null || parsed !in 1..31) {
+                            statementDayError = "Enter a day between 1 and 31."
+                            return@PrimaryButton
+                        }
+                        parsed
+                    } else null
+                    val dueDay = if (kind == WalletKind.CREDIT_CARD && dueDayInput.isNotBlank()) {
+                        val parsed = dueDayInput.toIntOrNull()
+                        if (parsed == null || parsed !in 1..31) {
+                            dueDayError = "Enter a day between 1 and 31."
+                            return@PrimaryButton
+                        }
+                        parsed
+                    } else null
                     isSaving = true
                     scope.launch {
-                        onSave(cleaned, kind)
+                        onSave(cleaned, kind, excludeFromTotal, parsedLimit, stmtDay, dueDay)
                             .onSuccess { onDismiss() }
                             .onFailure { err ->
                                 errorMessage = err.message ?: "Could not update wallet."
@@ -1389,6 +1754,7 @@ fun OpeningBalancesSheet(
     wallets: List<WalletWithBalance>,
     onDismiss: () -> Unit,
     onSaveAll: suspend (Map<String, Long>) -> Result<Unit>,
+    isLoading: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val mapSaver = remember {
@@ -1408,14 +1774,14 @@ fun OpeningBalancesSheet(
     val inputs = rememberSaveable(saver = mapSaver) {
         mutableStateMapOf<String, String>().apply {
             wallets.forEach { item ->
-                put(item.wallet.id, formatCentavosForInput(item.wallet.openingBalanceCentavos))
+                put(item.wallet.id, formatOpeningBalanceForInput(item))
             }
         }
     }
     LaunchedEffect(wallets) {
         wallets.forEach { item ->
             if (!inputs.containsKey(item.wallet.id)) {
-                inputs[item.wallet.id] = formatCentavosForInput(item.wallet.openingBalanceCentavos)
+                inputs[item.wallet.id] = formatOpeningBalanceForInput(item)
             }
         }
     }
@@ -1445,7 +1811,9 @@ fun OpeningBalancesSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            if (wallets.isEmpty()) {
+            if (isLoading) {
+                PitakaLoadingState("Loading wallets…")
+            } else if (wallets.isEmpty()) {
                 EmptyState(
                     title = "No wallets yet",
                     body = "Add a wallet first to set its starting balance.",
@@ -1460,7 +1828,15 @@ fun OpeningBalancesSheet(
                             fieldErrors.remove(item.wallet.id)
                             errorMessage = null
                         },
-                        label = { Text("${item.wallet.name} (${item.wallet.kind.displayLabel()})") },
+                        label = {
+                            Text(
+                                if (item.isCreditCard) {
+                                    "${item.wallet.name} (Starting balance owed)"
+                                } else {
+                                    "${item.wallet.name} (${item.wallet.kind.displayLabel()})"
+                                },
+                            )
+                        },
                         prefix = { Text("₱ ") },
                         isError = err != null,
                         supportingText = err?.let { msg -> { Text(msg) } },
@@ -1499,7 +1875,7 @@ fun OpeningBalancesSheet(
                                 fieldErrors[item.wallet.id] = "Enter a valid amount."
                                 hasInvalid = true
                             } else {
-                                parsed[item.wallet.id] = centavos
+                                parsed[item.wallet.id] = if (item.isCreditCard) -abs(centavos) else centavos
                             }
                         }
                         if (hasInvalid) return@PrimaryButton
@@ -1534,15 +1910,22 @@ fun OpeningBalancesSheet(
 @Composable
 private fun AddWalletSheet(
     onDismiss: () -> Unit,
-    onSave: suspend (String, WalletKind, Long) -> Result<Unit>,
+    onSave: suspend (String, WalletKind, Long, Boolean, Long?, Int?, Int?) -> Result<Unit>,
 ) {
     val scope = rememberCoroutineScope()
     val reducedMotion = rememberReducedMotionEnabled()
+    val largeFont = LocalDensity.current.fontScale >= 1.35f
     var name by rememberSaveable { mutableStateOf("") }
     var kind by rememberSaveable { mutableStateOf(WalletKind.EWALLET) }
     var openingInput by rememberSaveable { mutableStateOf("0") }
+    var excludeFromTotal by rememberSaveable { mutableStateOf(false) }
+    var creditLimitInput by rememberSaveable { mutableStateOf("") }
+    var statementDayInput by rememberSaveable { mutableStateOf("") }
+    var dueDayInput by rememberSaveable { mutableStateOf("") }
     var nameError by remember { mutableStateOf<String?>(null) }
     var openingError by remember { mutableStateOf<String?>(null) }
+    var statementDayError by remember { mutableStateOf<String?>(null) }
+    var dueDayError by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
 
@@ -1597,7 +1980,12 @@ private fun AddWalletSheet(
                         label = option.displayLabel(),
                         selected = kind == option,
                         leadingIcon = walletKindIcon(option),
-                        onClick = { kind = option },
+                        onClick = {
+                            kind = option
+                            statementDayError = null
+                            dueDayError = null
+                            errorMessage = null
+                        },
                         reducedMotion = reducedMotion,
                     )
                 }
@@ -1610,10 +1998,18 @@ private fun AddWalletSheet(
                     openingError = null
                     errorMessage = null
                 },
-                label = { Text("Starting balance") },
+                label = { Text(if (kind == WalletKind.CREDIT_CARD) "Current owed (optional)" else "Starting balance") },
                 prefix = { Text("₱ ") },
                 isError = openingError != null,
-                supportingText = { Text(openingError ?: "Not counted as income.") },
+                supportingText = {
+                    Text(
+                        openingError ?: if (kind == WalletKind.CREDIT_CARD) {
+                            "Leave 0 if paid in full."
+                        } else {
+                            "Not counted as income."
+                        },
+                    )
+                },
                 singleLine = true,
                 shape = MaterialTheme.shapes.small,
                 keyboardOptions = KeyboardOptions(
@@ -1623,6 +2019,104 @@ private fun AddWalletSheet(
                 keyboardActions = clearFocusOnDone(),
                 modifier = Modifier.fillMaxWidth(),
             )
+
+            if (kind == WalletKind.CREDIT_CARD) {
+                OutlinedTextField(
+                    value = creditLimitInput,
+                    onValueChange = { creditLimitInput = it; errorMessage = null },
+                    label = { Text("Credit limit (optional)") },
+                    prefix = { Text("₱ ") },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.small,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                val statementField: @Composable (Modifier) -> Unit = { fieldModifier ->
+                    OutlinedTextField(
+                        value = statementDayInput,
+                        onValueChange = {
+                            statementDayInput = it.filter(Char::isDigit).take(2)
+                            statementDayError = null
+                            errorMessage = null
+                        },
+                        label = { Text("Statement day") },
+                        placeholder = { Text("1-31") },
+                        isError = statementDayError != null,
+                        supportingText = statementDayError?.let { err -> { Text(err) } },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                        modifier = fieldModifier,
+                    )
+                }
+                val dueField: @Composable (Modifier) -> Unit = { fieldModifier ->
+                    OutlinedTextField(
+                        value = dueDayInput,
+                        onValueChange = {
+                            dueDayInput = it.filter(Char::isDigit).take(2)
+                            dueDayError = null
+                            errorMessage = null
+                        },
+                        label = { Text("Due day") },
+                        placeholder = { Text("1-31") },
+                        isError = dueDayError != null,
+                        supportingText = dueDayError?.let { err -> { Text(err) } },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                        keyboardActions = clearFocusOnDone(),
+                        modifier = fieldModifier,
+                    )
+                }
+                if (largeFont) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        statementField(Modifier.fillMaxWidth())
+                        dueField(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        statementField(Modifier.weight(1f))
+                        dueField(Modifier.weight(1f))
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(MaterialTheme.shapes.small)
+                    .toggleable(
+                        value = excludeFromTotal,
+                        role = Role.Switch,
+                        onValueChange = { excludeFromTotal = it },
+                    ),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = "Exclude from total",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Hide from Passbook liquid & net totals",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = excludeFromTotal,
+                    onCheckedChange = null,
+                )
+            }
 
             if (errorMessage != null) {
                 Text(
@@ -1643,18 +2137,43 @@ private fun AddWalletSheet(
                         nameError = "Enter a wallet name."
                         return@PrimaryButton
                     }
-                    val opening = if (openingInput.trim().isEmpty()) {
+                    val parsedOpening = if (openingInput.trim().isEmpty()) {
                         0L
                     } else {
                         Money.parsePesosToCentavos(openingInput)
                     }
-                    if (opening == null) {
+                    if (parsedOpening == null) {
                         openingError = "Enter a valid amount."
                         return@PrimaryButton
                     }
+                    val opening = if (kind == WalletKind.CREDIT_CARD) -kotlin.math.abs(parsedOpening) else parsedOpening
+                    val parsedLimit = if (kind == WalletKind.CREDIT_CARD && creditLimitInput.isNotBlank()) {
+                        Money.parsePesosToCentavos(creditLimitInput).also {
+                            if (it == null || it <= 0L) {
+                                errorMessage = "Enter a valid credit limit above ₱0."
+                                return@PrimaryButton
+                            }
+                        }
+                    } else null
+                    val stmtDay = if (kind == WalletKind.CREDIT_CARD && statementDayInput.isNotBlank()) {
+                        val parsed = statementDayInput.toIntOrNull()
+                        if (parsed == null || parsed !in 1..31) {
+                            statementDayError = "Enter a day between 1 and 31."
+                            return@PrimaryButton
+                        }
+                        parsed
+                    } else null
+                    val dueDay = if (kind == WalletKind.CREDIT_CARD && dueDayInput.isNotBlank()) {
+                        val parsed = dueDayInput.toIntOrNull()
+                        if (parsed == null || parsed !in 1..31) {
+                            dueDayError = "Enter a day between 1 and 31."
+                            return@PrimaryButton
+                        }
+                        parsed
+                    } else null
                     isSaving = true
                     scope.launch {
-                        onSave(trimmedName, kind, opening)
+                        onSave(trimmedName, kind, opening, excludeFromTotal, parsedLimit, stmtDay, dueDay)
                             .onSuccess { onDismiss() }
                             .onFailure { err ->
                                 errorMessage = err.message ?: "Could not add wallet."
@@ -1679,23 +2198,39 @@ private fun AddWalletSheet(
 }
 
 @Composable
-private fun SingleOpeningBalanceDialog(
+internal fun SingleOpeningBalanceDialog(
     item: WalletWithBalance,
     onDismiss: () -> Unit,
     onSave: suspend (String, Long) -> Result<Unit>,
+    dialogHost: @Composable (
+        onDismissRequest: () -> Unit,
+        title: @Composable () -> Unit,
+        text: @Composable () -> Unit,
+        dismissButton: @Composable () -> Unit,
+        confirmButton: @Composable () -> Unit,
+    ) -> Unit = { onDismissRequest, title, text, dismissButton, confirmButton ->
+        AlertDialog(
+            onDismissRequest = onDismissRequest,
+            shape = MaterialTheme.shapes.large,
+            title = title,
+            text = text,
+            dismissButton = dismissButton,
+            confirmButton = confirmButton,
+        )
+    },
 ) {
     val scope = rememberCoroutineScope()
+    val isCreditCard = item.isCreditCard
     var input by rememberSaveable(item.wallet.id) {
-        mutableStateOf(formatCentavosForInput(item.wallet.openingBalanceCentavos))
+        mutableStateOf(formatOpeningBalanceForInput(item))
     }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
 
-    AlertDialog(
-        onDismissRequest = { if (!isSaving) onDismiss() },
-        shape = MaterialTheme.shapes.large,
-        title = { Text(item.wallet.name, style = MaterialTheme.typography.titleLarge) },
-        text = {
+    dialogHost(
+        { if (!isSaving) onDismiss() },
+        { Text(item.wallet.name, style = MaterialTheme.typography.titleLarge) },
+        {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1703,7 +2238,7 @@ private fun SingleOpeningBalanceDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "Not counted as income.",
+                    text = if (isCreditCard) "Enter amount owed. Leave 0 if paid in full." else "Not counted as income.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1713,7 +2248,7 @@ private fun SingleOpeningBalanceDialog(
                         input = it
                         errorMessage = null
                     },
-                    label = { Text("Starting balance") },
+                    label = { Text(if (isCreditCard) "Starting balance owed" else "Starting balance") },
                     prefix = { Text("₱ ") },
                     isError = errorMessage != null,
                     supportingText = errorMessage?.let { err -> { Text(err) } },
@@ -1728,7 +2263,7 @@ private fun SingleOpeningBalanceDialog(
                 )
             }
         },
-        dismissButton = {
+        {
             TextButton(
                 enabled = !isSaving,
                 onClick = onDismiss,
@@ -1737,15 +2272,16 @@ private fun SingleOpeningBalanceDialog(
                 Text("Cancel")
             }
         },
-        confirmButton = {
+        {
             TextButton(
                 enabled = !isSaving,
                 onClick = {
-                    val centavos = if (input.trim().isEmpty()) 0L else Money.parsePesosToCentavos(input)
-                    if (centavos == null) {
+                    val parsed = if (input.trim().isEmpty()) 0L else Money.parsePesosToCentavos(input)
+                    if (parsed == null) {
                         errorMessage = "Enter a valid amount."
                         return@TextButton
                     }
+                    val centavos = if (isCreditCard) -abs(parsed) else parsed
                     isSaving = true
                     scope.launch {
                         onSave(item.wallet.id, centavos)
@@ -1765,28 +2301,50 @@ private fun SingleOpeningBalanceDialog(
 }
 
 @Composable
-private fun AdjustBalanceDialog(
+internal fun AdjustBalanceDialog(
     item: WalletWithBalance,
     onDismiss: () -> Unit,
     onSave: suspend (String, Long, String, Long) -> Result<Unit>,
+    dialogHost: @Composable (
+        onDismissRequest: () -> Unit,
+        title: @Composable () -> Unit,
+        text: @Composable () -> Unit,
+        dismissButton: @Composable () -> Unit,
+        confirmButton: @Composable () -> Unit,
+    ) -> Unit = { onDismissRequest, title, text, dismissButton, confirmButton ->
+        AlertDialog(
+            onDismissRequest = onDismissRequest,
+            shape = MaterialTheme.shapes.large,
+            title = title,
+            text = text,
+            dismissButton = dismissButton,
+            confirmButton = confirmButton,
+        )
+    },
 ) {
     val scope = rememberCoroutineScope()
     val extended = PitakaThemeDefaults.colors
+    val isCreditCard = item.isCreditCard
     var actualInput by rememberSaveable(item.wallet.id) {
-        mutableStateOf(formatCentavosForInput(item.balanceCentavos.coerceAtLeast(0L)))
+        mutableStateOf(
+            formatCentavosForInput(
+                if (isCreditCard) item.creditOwedCentavos else item.balanceCentavos.coerceAtLeast(0L),
+            ),
+        )
     }
     var note by rememberSaveable(item.wallet.id) { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
 
-    val parsedActual = if (actualInput.trim().isEmpty()) null else Money.parsePesosToCentavos(actualInput)
-    val diff = parsedActual?.let { it - item.balanceCentavos }
+    val parsedInput = if (actualInput.trim().isEmpty()) null else Money.parsePesosToCentavos(actualInput)
+    val targetBalance = parsedInput?.let { if (isCreditCard) -abs(it) else it }
+    val diff = targetBalance?.let { it - item.balanceCentavos }
+    val displayDiff = diff?.let { if (isCreditCard) -it else it }
 
-    AlertDialog(
-        onDismissRequest = { if (!isSaving) onDismiss() },
-        shape = MaterialTheme.shapes.large,
-        title = { Text("Adjust ${item.wallet.name}", style = MaterialTheme.typography.titleLarge) },
-        text = {
+    dialogHost(
+        { if (!isSaving) onDismiss() },
+        { Text("Adjust ${item.wallet.name}", style = MaterialTheme.typography.titleLarge) },
+        {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1794,13 +2352,13 @@ private fun AdjustBalanceDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 LabelValueRow(
-                    label = "Current balance",
-                    value = Money.formatPhp(item.balanceCentavos),
+                    label = if (isCreditCard) "Current balance owed" else "Current balance",
+                    value = Money.formatPhp(if (isCreditCard) item.creditOwedCentavos else item.balanceCentavos),
                 )
-                if (diff != null && diff != 0L) {
+                if (diff != null && diff != 0L && displayDiff != null) {
                     LabelValueRow(
                         label = "Adjustment",
-                        value = Money.formatPhp(diff, showSign = true),
+                        value = Money.formatPhp(displayDiff, showSign = true),
                         valueColor = if (diff > 0L) extended.positive else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
@@ -1816,7 +2374,7 @@ private fun AdjustBalanceDialog(
                         actualInput = it
                         errorMessage = null
                     },
-                    label = { Text("Actual balance") },
+                    label = { Text(if (isCreditCard) "Actual balance owed" else "Actual balance") },
                     prefix = { Text("₱ ") },
                     isError = errorMessage != null,
                     supportingText = errorMessage?.let { err -> { Text(err) } },
@@ -1843,7 +2401,7 @@ private fun AdjustBalanceDialog(
                 )
             }
         },
-        dismissButton = {
+        {
             TextButton(
                 enabled = !isSaving,
                 onClick = onDismiss,
@@ -1852,15 +2410,16 @@ private fun AdjustBalanceDialog(
                 Text("Cancel")
             }
         },
-        confirmButton = {
+        {
             TextButton(
                 enabled = !isSaving,
                 onClick = {
-                    val actual = Money.parsePesosToCentavos(actualInput)
-                    if (actual == null) {
+                    val parsed = Money.parsePesosToCentavos(actualInput)
+                    if (parsed == null) {
                         errorMessage = "Enter a valid amount."
                         return@TextButton
                     }
+                    val actual = if (isCreditCard) -abs(parsed) else parsed
                     isSaving = true
                     scope.launch {
                         onSave(item.wallet.id, actual, note, System.currentTimeMillis())
@@ -1877,6 +2436,15 @@ private fun AdjustBalanceDialog(
             }
         },
     )
+}
+
+private fun formatOpeningBalanceForInput(item: WalletWithBalance): String {
+    val centavos = if (item.isCreditCard) {
+        abs(item.wallet.openingBalanceCentavos)
+    } else {
+        item.wallet.openingBalanceCentavos
+    }
+    return formatCentavosForInput(centavos)
 }
 
 private fun formatCentavosForInput(centavos: Long): String {

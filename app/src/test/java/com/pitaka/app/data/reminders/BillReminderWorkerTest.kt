@@ -29,6 +29,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.LocalDate
+import java.time.ZoneId
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -167,5 +168,36 @@ class BillReminderWorkerTest {
         assertEquals(2, lines!!.size)
         assertTrue(lines.any { it.toString().contains("Meralco") })
         assertTrue(lines.any { it.toString().contains("PLDT Fiber") })
+    }
+
+    @Test
+    fun syncAllWithTimezone_replacesOnFirstRunAndZoneChange_andKeepsWhenSameZone() {
+        val prefs = PitakaPreferences(app)
+        val replaceFlags = mutableListOf<Boolean>()
+
+        // First run with no saved zone -> replaces and saves Asia/Manila
+        val firstChanged = PitakaReminderScheduler.syncAllWithTimezone(
+            preferences = prefs,
+            currentZoneId = ZoneId.of("Asia/Manila"),
+        ) { replaceFlags.add(it) }
+        assertTrue(firstChanged)
+        assertEquals("Asia/Manila", prefs.getLastScheduledReminderZoneId())
+
+        // Second run in same zone -> keeps existing schedule
+        val sameChanged = PitakaReminderScheduler.syncAllWithTimezone(
+            preferences = prefs,
+            currentZoneId = ZoneId.of("Asia/Manila"),
+        ) { replaceFlags.add(it) }
+        assertFalse(sameChanged)
+
+        // Third run after traveling to America/Los_Angeles -> replaces and saves new zone
+        val movedChanged = PitakaReminderScheduler.syncAllWithTimezone(
+            preferences = prefs,
+            currentZoneId = ZoneId.of("America/Los_Angeles"),
+        ) { replaceFlags.add(it) }
+        assertTrue(movedChanged)
+        assertEquals("America/Los_Angeles", prefs.getLastScheduledReminderZoneId())
+
+        assertEquals(listOf(true, false, true), replaceFlags)
     }
 }

@@ -6,6 +6,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.pitaka.app.data.local.PitakaDatabase
 import com.pitaka.app.data.local.StarterDataSeeder
 import com.pitaka.app.data.repository.TransactionRepository
+import com.pitaka.app.data.repository.WalletRepository
+import com.pitaka.app.domain.calculator.BalanceTrendCalculator
 import com.pitaka.app.domain.model.InsightsRange
 import com.pitaka.app.domain.model.TransactionRecord
 import com.pitaka.app.domain.model.TransactionType
@@ -216,6 +218,71 @@ class ObserveInsightsUseCaseTest {
         assertNull(noPrior.previousMonth)
         assertNull(noPrior.previousMonthExpenseCentavos)
         assertNull(noPrior.expenseDeltaPercent)
+    }
+
+    @Test
+    fun observeWindowRecords_includesPostAnchorTransactionsForBalanceRollbackWithoutPollutingOverview() = runTest {
+        val zone = ZoneOffset.UTC
+        val walletRepo = WalletRepository(database)
+        walletRepo.updateOpeningBalance(StarterDataSeeder.WALLET_CASH_ID, 1_000_000L)
+
+        // Oct 2026: -100,000 -> end of Oct balance = 900,000
+        transactionRepository.recordExpense(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 100_000L,
+            note = "Oct expense",
+            occurredAtMillis = LocalDate.of(2026, 10, 10).atStartOfDay(zone).toInstant().toEpochMilli(),
+        )
+        // Nov 2026: +400,000 -> end of Nov balance = 1,300,000
+        transactionRepository.recordIncome(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            categoryId = StarterDataSeeder.CAT_INCOME_SALARY_ID,
+            amountCentavos = 400_000L,
+            note = "Nov income",
+            occurredAtMillis = LocalDate.of(2026, 11, 10).atStartOfDay(zone).toInstant().toEpochMilli(),
+        )
+        // Dec 2026: -200,000 -> current live balance = 1,100,000
+        transactionRepository.recordExpense(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 200_000L,
+            note = "Dec expense",
+            occurredAtMillis = LocalDate.of(2026, 12, 10).atStartOfDay(zone).toInstant().toEpochMilli(),
+        )
+
+        val oct2026 = YearMonth.of(2026, 10)
+        val wallets = walletRepo.observeWalletBalances().first()
+        val windowRecords = observeInsights.observeWindowRecords(
+            anchorMonth = oct2026,
+            range = InsightsRange.SIX_MONTHS,
+            zoneId = zone,
+        ).first()
+
+        val trend = BalanceTrendCalculator.computeMonthlyTrend(
+            wallets = wallets,
+            recordsSinceStart = windowRecords,
+            anchorMonth = oct2026,
+            monthCount = 3,
+            zoneId = zone,
+        )
+        assertEquals(3, trend.size)
+        assertEquals(YearMonth.of(2026, 8), trend[0].yearMonth)
+        assertEquals(1_000_000L, trend[0].netWorthCentavos)
+        assertEquals(YearMonth.of(2026, 9), trend[1].yearMonth)
+        assertEquals(1_000_000L, trend[1].netWorthCentavos)
+        assertEquals(oct2026, trend[2].yearMonth)
+        assertEquals(900_000L, trend[2].netWorthCentavos)
+
+        // Post-anchor Nov & Dec transactions must NOT leak into the Oct Cash Flow overview
+        val octOverview = observeInsights(
+            anchorMonth = oct2026,
+            selectedMonth = oct2026,
+            range = InsightsRange.SIX_MONTHS,
+            zoneId = zone,
+        ).first()
+        assertEquals(0L, octOverview.totalIncomeCentavos)
+        assertEquals(100_000L, octOverview.totalExpenseCentavos)
     }
 
     private fun tx(

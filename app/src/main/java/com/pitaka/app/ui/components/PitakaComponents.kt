@@ -48,10 +48,9 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,6 +66,7 @@ import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checkroom
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.ElectricBolt
 import androidx.compose.material.icons.rounded.FitnessCenter
@@ -86,7 +86,7 @@ import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.Work
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
@@ -104,7 +104,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.SheetValue
@@ -116,7 +115,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -151,6 +149,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -168,7 +169,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import com.pitaka.app.domain.model.ThemeMode
 import com.pitaka.app.domain.model.TransactionType
 import com.pitaka.app.domain.model.WalletKind
 import com.pitaka.app.ui.app.PrintedReceiptSlip
@@ -338,7 +338,7 @@ fun Modifier.walletMaterialCraft(
                 }
             }
 
-            WalletKind.BANK -> {
+            WalletKind.BANK, WalletKind.CREDIT_CARD -> {
                 val left = if (isRtl) chipInset else size.width - chipW - chipInset
                 val top = chipInset + yShift
                 drawRoundRect(
@@ -626,54 +626,99 @@ fun PitakaListRow(
 ) {
     val resolvedTitleColor = if (enabled) titleColor else titleColor.copy(alpha = 0.38f)
     val resolvedSubtitleColor = if (enabled) subtitleColor else subtitleColor.copy(alpha = 0.38f)
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(
-                if (onClick != null) {
-                    Modifier.clickable(
-                        enabled = enabled,
-                        onClickLabel = onClickLabel,
-                        role = Role.Button,
-                        onClick = onClick,
-                    )
-                } else {
-                    Modifier.semantics(mergeDescendants = true) {}
-                },
-            )
-            .heightIn(min = 64.dp)
-            .padding(contentPadding),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        leading?.invoke()
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = resolvedTitleColor,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = resolvedSubtitleColor,
-                    maxLines = subtitleMaxLines,
-                    overflow = TextOverflow.Ellipsis,
+    val largeFont = LocalDensity.current.fontScale >= 1.35f
+    val rowModifier = modifier
+        .fillMaxWidth()
+        .then(
+            if (onClick != null) {
+                Modifier.clickable(
+                    enabled = enabled,
+                    onClickLabel = onClickLabel,
+                    role = Role.Button,
+                    onClick = onClick,
                 )
-            }
-        }
-        if (trailing != null) {
+            } else {
+                Modifier.semantics(mergeDescendants = true) {}
+            },
+        )
+        .heightIn(min = 64.dp)
+        .padding(contentPadding)
+
+    if (largeFont && trailing != null) {
+        Column(
+            modifier = rowModifier,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                leading?.invoke()
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = resolvedTitleColor,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = resolvedSubtitleColor,
+                            maxLines = subtitleMaxLines.coerceAtLeast(3),
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
                 content = trailing,
             )
+        }
+    } else {
+        Row(
+            modifier = rowModifier,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            leading?.invoke()
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = resolvedTitleColor,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = resolvedSubtitleColor,
+                        maxLines = subtitleMaxLines,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (trailing != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    content = trailing,
+                )
+            }
         }
     }
 }
@@ -874,6 +919,9 @@ fun SecondaryButton(
     }
 }
 
+internal fun pitakaModalSheetScrimColor(isDark: Boolean): Color =
+    Color.Black.copy(alpha = if (isDark) 0.60f else 0.36f)
+
 /** Bottom sheet with Pitaka surface hierarchy, unified IME/cutout insets, and synced system bar icons. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -884,7 +932,9 @@ fun PitakaModalSheet(
     sheetState: SheetState? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val lightBars = !PitakaThemeDefaults.colors.isDark
+    val extended = PitakaThemeDefaults.colors
+    val isDark = extended.isDark
+    val lightBars = !isDark
     val currentDismissAllowed by rememberUpdatedState(dismissOnBackPress)
     val resolvedSheetState = sheetState ?: rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
@@ -897,8 +947,29 @@ fun PitakaModalSheet(
         },
         modifier = modifier,
         sheetState = resolvedSheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        containerColor = if (isDark) {
+            MaterialTheme.colorScheme.surfaceContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
         contentColor = MaterialTheme.colorScheme.onSurface,
+        scrimColor = pitakaModalSheetScrimColor(isDark),
+        dragHandle = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (isDark) {
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = extended.divider,
+                    )
+                }
+                BottomSheetDefaults.DragHandle(
+                    color = MaterialTheme.colorScheme.outline,
+                )
+            }
+        },
         contentWindowInsets = { WindowInsets.navigationBars.union(WindowInsets.ime) },
         shape = MaterialTheme.shapes.extraLarge.copy(
             bottomStart = CornerSize(0.dp),
@@ -995,6 +1066,7 @@ fun walletKindIcon(kind: WalletKind): ImageVector = when (kind) {
     WalletKind.EWALLET -> Icons.Rounded.Smartphone
     WalletKind.BANK -> Icons.Rounded.AccountBalance
     WalletKind.SAVINGS -> Icons.Rounded.Savings
+    WalletKind.CREDIT_CARD -> Icons.Rounded.CreditCard
 }
 
 fun WalletKind.displayLabel(): String = when (this) {
@@ -1002,6 +1074,7 @@ fun WalletKind.displayLabel(): String = when (this) {
     WalletKind.EWALLET -> "E-wallet"
     WalletKind.BANK -> "Bank"
     WalletKind.SAVINGS -> "Savings"
+    WalletKind.CREDIT_CARD -> "Credit card"
 }
 
 fun billIcon(): ImageVector = Icons.AutoMirrored.Rounded.ReceiptLong
@@ -1194,9 +1267,7 @@ fun SavedEntryBar(
     if (slip != null) {
         lastSlip = slip
     }
-    var isDragging by remember(lastSlip?.id) { mutableStateOf(false) }
-    var rawDragY by remember(lastSlip?.id) { mutableFloatStateOf(0f) }
-    val settledDragY = remember(lastSlip?.id) { Animatable(0f) }
+    val dragOffsetY = remember(lastSlip?.id) { Animatable(0f) }
 
     AnimatedVisibility(
         visible = slip != null,
@@ -1221,12 +1292,15 @@ fun SavedEntryBar(
         val inkColor = extended.resiboInk
         val borderColor = extended.resiboBorder
         val amountColor = if (displayed.isPositive) extended.positive else inkColor
+        val savedAnnouncement = remember(displayed.id, displayed.title, displayed.subtitle, displayed.amountText) {
+            "Saved ${displayed.title}, ${displayed.subtitle}, ${displayed.amountText}"
+        }
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer {
-                    val drag = if (isDragging) rawDragY else settledDragY.value
+                    val drag = dragOffsetY.value
                     translationY = drag
                     rotationZ = if (reducedMotion) 0f else (drag / fadeRangePx).coerceIn(0f, 1f) * 2.5f
                     alpha = 1f - (drag / fadeRangePx).coerceIn(0f, 0.72f)
@@ -1238,48 +1312,45 @@ fun SavedEntryBar(
                 )
                 .pointerInput(displayed.id, dismissThresholdPx, reducedMotion) {
                     var crossedThreshold = false
+                    var latestDragY = 0f
                     detectVerticalDragGestures(
                         onDragStart = {
                             crossedThreshold = false
-                            rawDragY = settledDragY.value
-                            isDragging = true
+                            latestDragY = dragOffsetY.value
                             currentOnDragStateChange(true)
+                            scope.launch { dragOffsetY.stop() }
                         },
                         onDragEnd = {
-                            val finalY = rawDragY
-                            isDragging = false
+                            val finalY = latestDragY
                             currentOnDragStateChange(false)
                             scope.launch {
-                                settledDragY.snapTo(finalY)
                                 if (finalY > dismissThresholdPx) {
                                     currentOnDismiss()
                                 } else if (reducedMotion) {
-                                    settledDragY.snapTo(0f)
+                                    dragOffsetY.snapTo(0f)
                                 } else {
-                                    settledDragY.animateTo(0f, PitakaMotion.TactileSpring)
+                                    dragOffsetY.animateTo(0f, PitakaMotion.TactileSpring)
                                 }
                             }
                         },
                         onDragCancel = {
-                            val finalY = rawDragY
-                            isDragging = false
                             currentOnDragStateChange(false)
                             scope.launch {
-                                settledDragY.snapTo(finalY)
                                 if (reducedMotion) {
-                                    settledDragY.snapTo(0f)
+                                    dragOffsetY.snapTo(0f)
                                 } else {
-                                    settledDragY.animateTo(0f, PitakaMotion.TactileSpring)
+                                    dragOffsetY.animateTo(0f, PitakaMotion.TactileSpring)
                                 }
                             }
                         },
                         onVerticalDrag = { _, dragAmount ->
-                            val next = (rawDragY + dragAmount).coerceAtLeast(0f)
+                            val next = (latestDragY + dragAmount).coerceAtLeast(0f)
+                            latestDragY = next
                             if (!crossedThreshold && next > dismissThresholdPx) {
                                 crossedThreshold = true
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
-                            rawDragY = next
+                            scope.launch { dragOffsetY.snapTo(next) }
                         },
                     )
                 }
@@ -1314,7 +1385,6 @@ fun SavedEntryBar(
                     }
                 }
                 .semantics {
-                    liveRegion = LiveRegionMode.Polite
                     customActions = listOf(
                         CustomAccessibilityAction("Dismiss receipt") {
                             currentOnDismiss()
@@ -1328,11 +1398,14 @@ fun SavedEntryBar(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                        .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Row(
-                        modifier = Modifier.semantics(mergeDescendants = true) {},
+                        modifier = Modifier.semantics(mergeDescendants = true) {
+                            liveRegion = LiveRegionMode.Polite
+                            contentDescription = savedAnnouncement
+                        },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
@@ -1382,22 +1455,27 @@ fun SavedEntryBar(
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (hasUndo) {
-                                TextButton(onClick = onUndo) {
+                                TextButton(
+                                    onClick = onUndo,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
                                     Text(
                                         text = "Undo",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = MaterialTheme.colorScheme.primary,
                                     )
                                 }
-                            } else {
-                                IconButton(onClick = currentOnDismiss) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Dismiss receipt",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
+                            }
+                            IconButton(
+                                onClick = currentOnDismiss,
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Dismiss receipt",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
                             }
                         }
                     }
@@ -1407,16 +1485,19 @@ fun SavedEntryBar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 58.dp)
-                        .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 10.dp),
+                        .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .semantics(mergeDescendants = true) {},
+                            .semantics(mergeDescendants = true) {
+                                liveRegion = LiveRegionMode.Polite
+                                contentDescription = savedAnnouncement
+                            },
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Box(
                             modifier = Modifier
@@ -1459,100 +1540,49 @@ fun SavedEntryBar(
                     if (hasUndo) {
                         Spacer(
                             modifier = Modifier
-                                .height(30.dp)
                                 .padding(horizontal = 2.dp)
-                                .drawBehind {
+                                .width(1.dp)
+                                .height(30.dp)
+                                .drawWithCache {
                                     val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
-                                    drawLine(
-                                        color = borderColor,
-                                        start = Offset(0f, 0f),
-                                        end = Offset(0f, size.height),
-                                        strokeWidth = 1.dp.toPx(),
-                                        pathEffect = dash,
-                                    )
+                                    val strokePx = 1.dp.toPx()
+                                    onDrawBehind {
+                                        drawLine(
+                                            color = borderColor,
+                                            start = Offset(size.width / 2f, 0f),
+                                            end = Offset(size.width / 2f, size.height),
+                                            strokeWidth = strokePx,
+                                            pathEffect = dash,
+                                        )
+                                    }
                                 },
                         )
-                        TextButton(onClick = onUndo) {
+                        TextButton(
+                            onClick = onUndo,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
                             Text(
                                 text = "Undo",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
-                    } else {
-                        IconButton(onClick = currentOnDismiss) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Dismiss receipt",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
+                    }
+                    IconButton(
+                        onClick = currentOnDismiss,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Dismiss receipt",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
                 }
             }
         }
     }
-}
-
-@Composable
-fun ThemeModeDialog(
-    currentMode: ThemeMode,
-    onSelect: (ThemeMode) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val options = remember {
-        listOf(
-            ThemeMode.SYSTEM to "System default",
-            ThemeMode.LIGHT to "Light",
-            ThemeMode.DARK to "Dark",
-        )
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.large,
-        title = { Text("Appearance", style = MaterialTheme.typography.titleLarge) },
-        text = {
-            Column(
-                modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .selectableGroup(),
-            ) {
-                options.forEach { (mode, label) ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .sizeIn(minHeight = 52.dp)
-                            .clip(MaterialTheme.shapes.small)
-                            .selectable(
-                                selected = mode == currentMode,
-                                role = Role.RadioButton,
-                                onClick = {
-                                    onSelect(mode)
-                                    onDismiss()
-                                },
-                            )
-                            .padding(horizontal = 4.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        RadioButton(selected = mode == currentMode, onClick = null)
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) { Text("Close") }
-        },
-    )
 }
 
 private val SameYearDateFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.US)
@@ -1607,6 +1637,7 @@ fun PitakaDatePickerDialog(
             }
         }
     }
+    val lightBars = !PitakaThemeDefaults.colors.isDark
     val datePickerState = rememberDatePickerState(
         initialSelectedDateMillis = initialSelectedMillis,
         selectableDates = selectableDates,
@@ -1639,6 +1670,16 @@ fun PitakaDatePickerDialog(
             }
         },
     ) {
+        val dialogView = LocalView.current
+        val dialogWindow = (dialogView.parent as? DialogWindowProvider)?.window
+        DisposableEffect(dialogWindow, dialogView, lightBars) {
+            dialogWindow?.let { win ->
+                val insetsController = WindowCompat.getInsetsController(win, dialogView)
+                insetsController.isAppearanceLightStatusBars = lightBars
+                insetsController.isAppearanceLightNavigationBars = lightBars
+            }
+            onDispose {}
+        }
         Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
             DatePicker(state = datePickerState)
         }

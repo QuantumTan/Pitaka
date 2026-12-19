@@ -1,14 +1,19 @@
 package com.pitaka.app.ui.app
 
 import android.content.Intent
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pitaka.app.data.repository.AppUpdateRepository
 import com.pitaka.app.data.repository.AuthRepository
 import com.pitaka.app.data.repository.SettingsRepository
+import com.pitaka.app.data.sync.CloudSyncManager
+import com.pitaka.app.data.sync.SyncTrigger
 import com.pitaka.app.data.update.ApkPackageInstaller
 import com.pitaka.app.domain.model.AppUpdateState
 import com.pitaka.app.domain.model.AuthSessionState
+import com.pitaka.app.domain.model.SyncConflictResolution
+import com.pitaka.app.domain.model.SyncStatus
 import com.pitaka.app.domain.model.ThemeMode
 import com.pitaka.app.domain.model.ThemePalette
 import com.pitaka.app.domain.usecase.PerformUndoUseCase
@@ -37,7 +42,9 @@ class AppViewModel(
     private val feedbackBus: UiFeedbackBus,
     private val appUpdateRepository: AppUpdateRepository? = null,
     private val authRepository: AuthRepository? = null,
+    private val cloudSyncManager: CloudSyncManager? = null,
     private val hasExistingUserData: (suspend () -> Boolean)? = null,
+    private val elapsedRealtimeProvider: () -> Long = { SystemClock.elapsedRealtime() },
 ) : ViewModel() {
 
     val uiState: StateFlow<AppUiState> = combine(
@@ -93,6 +100,53 @@ class AppViewModel(
     val pendingInstallConfirmIntent: StateFlow<Intent?> =
         appUpdateRepository?.pendingConfirmIntent ?: MutableStateFlow(null)
 
+    val syncStatus: StateFlow<SyncStatus> =
+        cloudSyncManager?.status ?: MutableStateFlow(SyncStatus.SignedOut)
+
+    private val _isResolvingSyncConflict = MutableStateFlow(false)
+    val isResolvingSyncConflict: StateFlow<Boolean> = _isResolvingSyncConflict.asStateFlow()
+
+    private val _syncConflictDismissed = MutableStateFlow(false)
+    val syncConflictDismissed: StateFlow<Boolean> = _syncConflictDismissed.asStateFlow()
+
+    fun dismissSyncConflictDialog() {
+        _syncConflictDismissed.value = true
+    }
+
+    fun reopenSyncConflictDialog() {
+        _syncConflictDismissed.value = false
+    }
+
+    fun resolveSyncConflict(resolution: SyncConflictResolution) {
+        val manager = cloudSyncManager ?: return
+        if (_isResolvingSyncConflict.value) return
+        viewModelScope.launch {
+            _isResolvingSyncConflict.value = true
+            val result = manager.resolveConflict(resolution)
+            _isResolvingSyncConflict.value = false
+            result.onSuccess {
+                _syncConflictDismissed.value = false
+                val message = when (resolution) {
+                    SyncConflictResolution.MERGE_BOTH -> "Merged local and cloud data"
+                    SyncConflictResolution.USE_CLOUD -> "Restored cloud data"
+                    SyncConflictResolution.KEEP_LOCAL -> "Kept this phone's data and synced"
+                }
+                feedbackBus.emit(message)
+            }.onFailure { error ->
+                feedbackBus.emit(
+                    error.message?.takeIf { it.isNotBlank() } ?: "Could not complete sync right now",
+                )
+            }
+        }
+    }
+
+    fun triggerManualSync() {
+        val manager = cloudSyncManager ?: return
+        viewModelScope.launch {
+            manager.syncNow(SyncTrigger.MANUAL)
+        }
+    }
+
     val isAppLockEnabledNow: Boolean
         get() = settingsRepository.appLockEnabled.value
 
@@ -100,25 +154,54 @@ class AppViewModel(
     val isSessionUnlocked: StateFlow<Boolean> = _isSessionUnlocked.asStateFlow()
 
     @Volatile
-    private var suppressNextAutoLockFlag: Boolean = false
+    private var autoLockSuppressedUntilElapsedMs: Long? = null
+
+    @Volatile
+    private var deferredAutoLockDeadlineElapsedMs: Long? = null
 
     fun unlockSession() {
+        autoLockSuppressedUntilElapsedMs = null
+        deferredAutoLockDeadlineElapsedMs = null
         _isSessionUnlocked.value = true
     }
 
     fun suppressNextAutoLock() {
-        suppressNextAutoLockFlag = true
+        autoLockSuppressedUntilElapsedMs = elapsedRealtimeProvider() + AUTO_LOCK_SUPPRESSION_WINDOW_MS
+        deferredAutoLockDeadlineElapsedMs = null
+    }
+
+    fun checkDeferredAutoLock() {
+        val deferredDeadline = deferredAutoLockDeadlineElapsedMs ?: return
+        if (elapsedRealtimeProvider() > deferredDeadline) {
+            autoLockSuppressedUntilElapsedMs = null
+            deferredAutoLockDeadlineElapsedMs = null
+            if (settingsRepository.appLockEnabled.value) {
+                _isSessionUnlocked.value = false
+            }
+        }
     }
 
     fun clearAutoLockSuppression() {
-        suppressNextAutoLockFlag = false
+        val deferredDeadline = deferredAutoLockDeadlineElapsedMs
+        autoLockSuppressedUntilElapsedMs = null
+        deferredAutoLockDeadlineElapsedMs = null
+        if (deferredDeadline != null &&
+            elapsedRealtimeProvider() > deferredDeadline &&
+            settingsRepository.appLockEnabled.value
+        ) {
+            _isSessionUnlocked.value = false
+        }
     }
 
     fun lockSessionIfEnabled() {
-        if (suppressNextAutoLockFlag) {
-            suppressNextAutoLockFlag = false
+        val now = elapsedRealtimeProvider()
+        val suppressedUntil = autoLockSuppressedUntilElapsedMs
+        autoLockSuppressedUntilElapsedMs = null
+        if (suppressedUntil != null && now <= suppressedUntil) {
+            deferredAutoLockDeadlineElapsedMs = suppressedUntil
             return
         }
+        deferredAutoLockDeadlineElapsedMs = null
         if (settingsRepository.appLockEnabled.value) {
             _isSessionUnlocked.value = false
         }
@@ -135,6 +218,8 @@ class AppViewModel(
     fun setAppLockEnabled(enabled: Boolean) {
         settingsRepository.setAppLockEnabled(enabled)
         if (!enabled) {
+            autoLockSuppressedUntilElapsedMs = null
+            deferredAutoLockDeadlineElapsedMs = null
             _isSessionUnlocked.value = true
         }
     }
@@ -211,5 +296,9 @@ class AppViewModel(
         viewModelScope.launch {
             feedbackBus.emit(message)
         }
+    }
+
+    companion object {
+        const val AUTO_LOCK_SUPPRESSION_WINDOW_MS = 60_000L
     }
 }

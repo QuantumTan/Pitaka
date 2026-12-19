@@ -36,6 +36,7 @@ data class RecentTransactionRow(
     val transferGroupId: String?,
     val note: String,
     val occurredAtMillis: Long,
+    val categoryIconKey: String? = null,
 )
 
 data class HistoryTransactionRow(
@@ -146,6 +147,9 @@ interface TransactionDao {
     )
     fun observeAll(): Flow<List<HistoryTransactionRow>>
 
+    @Query("SELECT occurredAtMillis FROM transactions WHERE occurredAtMillis < :endExclusiveMillis")
+    fun observeOccurredAtMillisBefore(endExclusiveMillis: Long): Flow<List<Long>>
+
     @Query("SELECT COUNT(*) FROM transactions WHERE categoryId = :categoryId")
     suspend fun countByCategoryId(categoryId: String): Int
 
@@ -221,6 +225,7 @@ interface TransactionDao {
             t.walletId AS walletId,
             w.name AS walletName,
             c.name AS categoryName,
+            c.iconKey AS categoryIconKey,
             t.transferGroupId AS transferGroupId,
             t.note AS note,
             t.occurredAtMillis AS occurredAtMillis

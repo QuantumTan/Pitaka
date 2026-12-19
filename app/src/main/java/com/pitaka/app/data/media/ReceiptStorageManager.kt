@@ -22,6 +22,7 @@ object ReceiptStorageManager {
     private const val RECEIPTS_DIR = "receipts"
     private const val MAX_DIMENSION_PX = 1280
     private const val WEBP_QUALITY = 80
+    private val VALID_FILE_NAME_REGEX = Regex("^[a-zA-Z0-9._-]+$")
 
     fun importFromUri(context: Context, uri: Uri): String? = runCatching {
         val resolver = context.contentResolver
@@ -75,15 +76,60 @@ object ReceiptStorageManager {
         fileName
     }.getOrNull()
 
+    internal fun isValidFileName(fileName: String?): Boolean {
+        if (fileName.isNullOrBlank()) return false
+        if (fileName == "." || fileName == "..") return false
+        return VALID_FILE_NAME_REGEX.matches(fileName)
+    }
+
     fun resolveFile(context: Context, fileName: String?): File? {
-        if (fileName.isNullOrBlank()) return null
-        val safeName = File(fileName).name
-        val file = File(File(context.filesDir, RECEIPTS_DIR), safeName)
-        return if (file.exists()) file else null
+        if (!isValidFileName(fileName)) return null
+        val receiptsDir = File(context.filesDir, RECEIPTS_DIR)
+        val canonicalDir = runCatching { receiptsDir.canonicalFile }.getOrNull() ?: return null
+        val candidate = File(receiptsDir, fileName!!)
+        val canonicalFile = runCatching { candidate.canonicalFile }.getOrNull() ?: return null
+        val dirPrefix = canonicalDir.path.let { path ->
+            if (path.endsWith(File.separator)) path else path + File.separator
+        }
+        if (!canonicalFile.path.startsWith(dirPrefix)) return null
+        return if (canonicalFile.isFile) canonicalFile else null
     }
 
     fun deleteReceipt(context: Context, fileName: String?) {
         resolveFile(context, fileName)?.delete()
+    }
+
+    /**
+     * Removes files in the private receipts directory that are no longer referenced by any transaction.
+     * Returns the number of orphaned files deleted.
+     */
+    fun pruneOrphanedReceipts(
+        context: Context,
+        referencedFileNames: Collection<String>,
+    ): Int {
+        val receiptsDir = File(context.filesDir, RECEIPTS_DIR)
+        if (!receiptsDir.isDirectory) return 0
+        val canonicalDir = runCatching { receiptsDir.canonicalFile }.getOrNull() ?: return 0
+        val dirPrefix = canonicalDir.path.let { path ->
+            if (path.endsWith(File.separator)) path else path + File.separator
+        }
+        val referenced = if (referencedFileNames is Set<String>) {
+            referencedFileNames
+        } else {
+            referencedFileNames.toHashSet()
+        }
+        val files = receiptsDir.listFiles() ?: return 0
+        var deletedCount = 0
+        for (file in files) {
+            if (!file.isFile) continue
+            if (file.name in referenced) continue
+            val canonicalFile = runCatching { file.canonicalFile }.getOrNull() ?: continue
+            if (!canonicalFile.path.startsWith(dirPrefix)) continue
+            if (canonicalFile.delete()) {
+                deletedCount++
+            }
+        }
+        return deletedCount
     }
 
     private fun applyOrientationAndScale(

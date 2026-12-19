@@ -62,7 +62,7 @@ class PitakaQuickWidgetProvider : AppWidgetProvider() {
         }
         val wallets = container.walletRepository.observeWalletBalances().first()
         val everydayCentavos = wallets
-            .filter { it.wallet.kind != WalletKind.SAVINGS }
+            .filter { !it.wallet.excludeFromTotal && it.wallet.kind != WalletKind.SAVINGS && it.wallet.kind != WalletKind.CREDIT_CARD }
             .sumOf { it.balanceCentavos }
 
         val zone = ZoneId.systemDefault()

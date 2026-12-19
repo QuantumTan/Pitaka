@@ -1,6 +1,8 @@
 package com.pitaka.app.data.repository
 
 import com.pitaka.app.data.preferences.PitakaPreferences
+import com.pitaka.app.data.sync.SyncedPreferencesDto
+import com.pitaka.app.domain.model.HomeLayoutPreferences
 import com.pitaka.app.domain.model.ThemeMode
 import com.pitaka.app.domain.model.ThemePalette
 import kotlinx.coroutines.flow.StateFlow
@@ -31,7 +33,10 @@ class SettingsRepository(
     val profileTagline: StateFlow<String> get() = preferences.profileTagline
     val profileAvatarToneIndex: StateFlow<Int> get() = preferences.profileAvatarToneIndex
     val dismissedRoutineSuggestions: StateFlow<Set<String>> get() = preferences.dismissedRoutineSuggestions
+    val homeLayoutPreferences: StateFlow<HomeLayoutPreferences> get() = preferences.homeLayoutPreferences
+    val overallMonthlyBudgetCapCentavos: StateFlow<Long?> get() = preferences.overallMonthlyBudgetCapCentavos
     val onboardingCompleted: StateFlow<Boolean> get() = preferences.onboardingCompleted
+    val lastSyncedAtMillis: StateFlow<Long?> get() = preferences.lastSyncedAtMillis
     val firstLaunchMillis: Long get() = preferences.firstLaunchMillis
 
     fun setThemeMode(mode: ThemeMode) = preferences.setThemeMode(mode)
@@ -72,6 +77,11 @@ class SettingsRepository(
 
     fun setShowLoggingStreak(enabled: Boolean) = preferences.setShowLoggingStreak(enabled)
 
+    fun setHomeLayoutPreferences(layout: HomeLayoutPreferences) = preferences.setHomeLayoutPreferences(layout)
+
+    fun setOverallMonthlyBudgetCapCentavos(limitCentavos: Long?) =
+        preferences.setOverallMonthlyBudgetCapCentavos(limitCentavos)
+
     fun toggleNoSpendDay(epochDay: Long) = preferences.toggleNoSpendDay(epochDay)
 
     fun setProfile(displayName: String, tagline: String, avatarToneIndex: Int) =
@@ -89,4 +99,8 @@ class SettingsRepository(
     fun markStarterDataSeeded() = preferences.markStarterDataSeeded()
 
     fun markOnboardingCompleted() = preferences.markOnboardingCompleted()
+
+    fun exportSyncedPreferences(): SyncedPreferencesDto = preferences.exportSyncedPreferences()
+
+    fun applySyncedPreferences(dto: SyncedPreferencesDto) = preferences.applySyncedPreferences(dto)
 }

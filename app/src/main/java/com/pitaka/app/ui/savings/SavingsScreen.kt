@@ -149,6 +149,7 @@ fun SavingsScreen(
     ) -> Result<Unit>,
     isLoading: Boolean = false,
     listState: LazyListState = rememberLazyListState(),
+    embedded: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val extended = PitakaThemeDefaults.colors
@@ -220,7 +221,7 @@ fun SavingsScreen(
 
     val screenPadding = pitakaScreenContentPadding(
         basePadding = contentPadding,
-        topExtra = 8.dp,
+        topExtra = if (embedded) 4.dp else 8.dp,
         bottomExtra = 16.dp,
     )
 
@@ -231,8 +232,10 @@ fun SavingsScreen(
             .background(MaterialTheme.colorScheme.background),
         contentPadding = screenPadding,
     ) {
-        item(key = "savings_header", contentType = "header") {
-            ScreenTitle(title = "Savings")
+        if (!embedded) {
+            item(key = "savings_header", contentType = "header") {
+                ScreenTitle(title = "Savings")
+            }
         }
 
         if (isLoading) {
@@ -878,7 +881,14 @@ private fun GoalItemRow(
                     onClickLabel = "Edit ${goal.name}",
                     onClick = onEdit,
                 )
-                .semantics(mergeDescendants = true) {}
+                .semantics(mergeDescendants = true) {
+                    if (hasTarget) {
+                        progressBarRangeInfo = ProgressBarRangeInfo(
+                            current = fillTargetFraction,
+                            range = 0f..1f,
+                        )
+                    }
+                }
                 .padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -964,6 +974,11 @@ private fun GoalItemRow(
         }
     }
 }
+
+internal const val ALKANSYA_LIQUID_FILL_ALPHA = 0.44f
+
+internal fun shouldDrawAlkansyaMeniscus(clampedFill: Float): Boolean =
+    clampedFill in 0.02f..0.98f
 
 /**
  * Sculpted fillable Alkansya coin-bank vessel with spring-animated liquid level,
@@ -1072,8 +1087,8 @@ internal fun AlkansyaVessel(
                 )
                 liquidPath.lineTo(bodyRight, bodyBottom)
                 liquidPath.close()
-                drawPath(path = liquidPath, color = liquidColor.copy(alpha = 0.26f))
-                if (waveAmp > 0f) {
+                drawPath(path = liquidPath, color = liquidColor.copy(alpha = ALKANSYA_LIQUID_FILL_ALPHA))
+                if (shouldDrawAlkansyaMeniscus(clampedFill)) {
                     meniscusPath.rewind()
                     meniscusPath.moveTo(bodyLeft, fillTop)
                     meniscusPath.quadraticTo(bodyLeft + bodyW * 0.25f, fillTop - waveAmp, bodyLeft + bodyW * 0.5f, fillTop)

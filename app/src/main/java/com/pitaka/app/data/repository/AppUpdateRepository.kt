@@ -20,6 +20,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -71,12 +72,22 @@ class AppUpdateRepository(
     private val _pendingConfirmIntent = MutableStateFlow<Intent?>(null)
     val pendingConfirmIntent: StateFlow<Intent?> = _pendingConfirmIntent.asStateFlow()
 
+    private val ioScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val trackingLock = Any()
+
     private var downloadJob: Job? = null
     private var installJob: Job? = null
+    @Volatile
     private var activeDownloadToken: Any? = null
+    @Volatile
     private var lastDiscoveredUpdate: AvailableUpdate? = null
+    @Volatile
+    private var activeInstallToken: Any? = null
+    @Volatile
     private var activeInstallSessionId: Int = -1
+    @Volatile
     private var activeInstallUpdate: AvailableUpdate? = null
+    @Volatile
     private var activeInstallApkPath: String? = null
 
     private val pendingJson = Json {
@@ -365,20 +376,27 @@ class AppUpdateRepository(
         }
 
         lastDiscoveredUpdate = update
-        installJob?.cancel()
-        activeInstallSessionId = -1
-        activeInstallUpdate = update
-        activeInstallApkPath = apkFilePath
-        _pendingConfirmIntent.value = null
-        _state.value = AppUpdateState.Installing(
-            update = update,
-            apkFilePath = apkFilePath,
-        )
+        val installToken = Any()
+        synchronized(trackingLock) {
+            installJob?.cancel()
+            activeInstallToken = installToken
+            activeInstallSessionId = -1
+            activeInstallUpdate = update
+            activeInstallApkPath = apkFilePath
+            _pendingConfirmIntent.value = null
+            _state.value = AppUpdateState.Installing(
+                update = update,
+                apkFilePath = apkFilePath,
+            )
+        }
 
-        installJob = scope.launch {
+        val launchedJob = scope.launch {
             try {
                 val apkFile = File(apkFilePath)
                 val verification = withContext(ioDispatcher) { apkVerifier.verify(apkFile) }
+                if (activeInstallToken !== installToken || _state.value !is AppUpdateState.Installing) {
+                    return@launch
+                }
                 if (verification is ApkVerificationResult.Invalid) {
                     clearActiveInstallTracking()
                     handleVerificationFailure(
@@ -391,54 +409,109 @@ class AppUpdateRepository(
 
                 val sessionResult = apkInstaller.installApk(apkFile)
                 if (sessionResult.isSuccess) {
-                    activeInstallSessionId = sessionResult.getOrThrow()
+                    val sessionId = sessionResult.getOrThrow()
+                    val shouldAbandon = synchronized(trackingLock) {
+                        if (activeInstallToken === installToken && _state.value is AppUpdateState.Installing) {
+                            activeInstallSessionId = sessionId
+                            false
+                        } else {
+                            _state.value !is AppUpdateState.Idle
+                        }
+                    }
+                    if (shouldAbandon && sessionId >= 0) {
+                        runCatching { apkInstaller.abandonSession(sessionId) }
+                    }
                 } else {
                     val error = sessionResult.exceptionOrNull() ?: IOException("Install launch failed")
-                    clearActiveInstallTracking()
-                    _state.value = UpdateErrorMapper.fromInstallLaunchThrowable(
-                        error = error,
-                        update = update,
-                        apkFilePath = apkFilePath,
-                    )
+                    val shouldReportError = synchronized(trackingLock) {
+                        if (activeInstallToken === installToken && _state.value is AppUpdateState.Installing) {
+                            clearActiveInstallTrackingLocked()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (shouldReportError) {
+                        _state.value = UpdateErrorMapper.fromInstallLaunchThrowable(
+                            error = error,
+                            update = update,
+                            apkFilePath = apkFilePath,
+                        )
+                    }
                 }
             } catch (_: CancellationException) {
                 // Cancellation is handled by cancelInstalling / dismissPromptForVersion
             }
         }
+        synchronized(trackingLock) {
+            if (activeInstallToken === installToken) {
+                installJob = launchedJob
+            }
+        }
     }
 
     fun cancelInstalling(apkInstaller: ApkPackageInstaller? = null) {
-        val sessionId = activeInstallSessionId
-        val update = activeInstallUpdate ?: (_state.value as? AppUpdateState.Installing)?.update ?: lastDiscoveredUpdate
-        val apkPath = activeInstallApkPath ?: (_state.value as? AppUpdateState.Installing)?.apkFilePath
-        clearActiveInstallTracking()
+        val (sessionId, update, apkPath) = synchronized(trackingLock) {
+            val currentSessionId = activeInstallSessionId
+            val currentState = _state.value
+            val currentUpdate = activeInstallUpdate
+                ?: (currentState as? AppUpdateState.Installing)?.update
+                ?: lastDiscoveredUpdate
+            val currentApkPath = activeInstallApkPath
+                ?: (currentState as? AppUpdateState.Installing)?.apkFilePath
+            clearActiveInstallTrackingLocked()
+            Triple(currentSessionId, currentUpdate, currentApkPath)
+        }
         if (sessionId >= 0) {
             apkInstaller?.abandonSession(sessionId)
         }
-        _state.value = when {
-            update != null && apkPath != null && File(apkPath).isFile -> AppUpdateState.ReadyToInstall(
-                update = update,
-                apkFilePath = apkPath,
-            )
-            update != null -> AppUpdateState.Available(
-                update = update,
-                currentVersionName = currentVersionName,
-                showDialog = false,
-            )
-            else -> AppUpdateState.Idle
+        when {
+            update != null && apkPath != null -> {
+                val readyState = AppUpdateState.ReadyToInstall(
+                    update = update,
+                    apkFilePath = apkPath,
+                )
+                _state.value = readyState
+                ioScope.launch {
+                    val exists = runCatching { File(apkPath).isFile }.getOrDefault(false)
+                    if (!exists) {
+                        _state.compareAndSet(
+                            expect = readyState,
+                            update = AppUpdateState.Available(
+                                update = update,
+                                currentVersionName = currentVersionName,
+                                showDialog = false,
+                            ),
+                        )
+                    }
+                }
+            }
+            update != null -> {
+                _state.value = AppUpdateState.Available(
+                    update = update,
+                    currentVersionName = currentVersionName,
+                    showDialog = false,
+                )
+            }
+            else -> {
+                _state.value = AppUpdateState.Idle
+            }
         }
     }
 
     fun onInstallEvent(event: ApkInstallEvent) {
-        if (activeInstallSessionId >= 0 && event.sessionId >= 0 && event.sessionId != activeInstallSessionId) {
+        val (trackedSessionId, trackedUpdate, trackedApkPath) = synchronized(trackingLock) {
+            Triple(activeInstallSessionId, activeInstallUpdate, activeInstallApkPath)
+        }
+        if (trackedSessionId >= 0 && event.sessionId >= 0 && event.sessionId != trackedSessionId) {
             return
         }
         val currentState = _state.value
-        val update = activeInstallUpdate
+        val update = trackedUpdate
             ?: (currentState as? AppUpdateState.Installing)?.update
             ?: (currentState as? AppUpdateState.ReadyToInstall)?.update
             ?: lastDiscoveredUpdate
-        val apkPath = activeInstallApkPath
+        val apkPath = trackedApkPath
             ?: (currentState as? AppUpdateState.Installing)?.apkFilePath
             ?: (currentState as? AppUpdateState.ReadyToInstall)?.apkFilePath
 
@@ -450,7 +523,9 @@ class AppUpdateRepository(
             is ApkInstallEvent.Succeeded -> {
                 clearActiveInstallTracking()
                 preferenceStore.pendingUpdateInstallJson = null
-                runCatching { apkDownloader.cleanupOldDownloads() }
+                ioScope.launch {
+                    runCatching { apkDownloader.cleanupOldDownloads() }
+                }
                 _state.value = AppUpdateState.Idle
             }
 
@@ -476,7 +551,11 @@ class AppUpdateRepository(
                     event.status == PackageInstaller.STATUS_FAILURE_CONFLICT
                 if (shouldPurgeApk) {
                     preferenceStore.pendingUpdateInstallJson = null
-                    apkPath?.let { path -> runCatching { File(path).delete() } }
+                    apkPath?.let { path ->
+                        ioScope.launch {
+                            runCatching { File(path).delete() }
+                        }
+                    }
                 }
                 if (update != null) {
                     _state.value = UpdateErrorMapper.fromInstallStatus(
@@ -554,8 +633,15 @@ class AppUpdateRepository(
     }
 
     private fun clearActiveInstallTracking() {
+        synchronized(trackingLock) {
+            clearActiveInstallTrackingLocked()
+        }
+    }
+
+    private fun clearActiveInstallTrackingLocked() {
         installJob?.cancel()
         installJob = null
+        activeInstallToken = null
         activeInstallSessionId = -1
         activeInstallUpdate = null
         activeInstallApkPath = null

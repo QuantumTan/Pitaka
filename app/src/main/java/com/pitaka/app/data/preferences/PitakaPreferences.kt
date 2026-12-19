@@ -1,6 +1,9 @@
 package com.pitaka.app.data.preferences
 
 import android.content.Context
+import com.pitaka.app.data.sync.SyncedHomeLayoutDto
+import com.pitaka.app.data.sync.SyncedPreferencesDto
+import com.pitaka.app.domain.model.HomeLayoutPreferences
 import com.pitaka.app.domain.model.ThemeMode
 import com.pitaka.app.domain.model.ThemePalette
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -110,14 +113,50 @@ class PitakaPreferences(
         MutableStateFlow(readStringSet(KEY_DISMISSED_ROUTINE_SUGGESTIONS))
     val dismissedRoutineSuggestions: StateFlow<Set<String>> = _dismissedRoutineSuggestions.asStateFlow()
 
+    private val _homeLayoutPreferences = MutableStateFlow(readHomeLayoutPreferences())
+    val homeLayoutPreferences: StateFlow<HomeLayoutPreferences> = _homeLayoutPreferences.asStateFlow()
+
+    private val _overallMonthlyBudgetCapCentavos =
+        MutableStateFlow(readOptionalLong(KEY_OVERALL_MONTHLY_BUDGET_CAP))
+    val overallMonthlyBudgetCapCentavos: StateFlow<Long?> = _overallMonthlyBudgetCapCentavos.asStateFlow()
+
+    val syncDeviceId: String = run {
+        val existing = prefs.getString(KEY_SYNC_DEVICE_ID, null)?.takeIf { it.isNotBlank() }
+        if (existing != null) {
+            existing
+        } else {
+            val generated = UUID.randomUUID().toString()
+            prefs.edit().putString(KEY_SYNC_DEVICE_ID, generated).apply()
+            generated
+        }
+    }
+
+    private val _lastSyncedAtMillis = MutableStateFlow(readOptionalLong(KEY_LAST_SYNCED_AT_MILLIS))
+    val lastSyncedAtMillis: StateFlow<Long?> = _lastSyncedAtMillis.asStateFlow()
+
+    private val _hasPendingLocalChanges =
+        MutableStateFlow(prefs.getBoolean(KEY_SYNC_HAS_PENDING_CHANGES, false))
+    val hasPendingLocalChanges: StateFlow<Boolean> = _hasPendingLocalChanges.asStateFlow()
+
+    private val _syncedPreferencesVersion = MutableStateFlow(0L)
+    val syncedPreferencesVersion: StateFlow<Long> = _syncedPreferencesVersion.asStateFlow()
+
+    private fun bumpSyncedPreferencesVersion() {
+        _syncedPreferencesVersion.value = _syncedPreferencesVersion.value + 1L
+    }
+
     fun setThemeMode(mode: ThemeMode) {
+        if (_themeMode.value == mode) return
         prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
         _themeMode.value = mode
+        bumpSyncedPreferencesVersion()
     }
 
     fun setThemePalette(palette: ThemePalette) {
+        if (_themePalette.value == palette) return
         prefs.edit().putString(KEY_THEME_PALETTE, palette.name).apply()
         _themePalette.value = palette
+        bumpSyncedPreferencesVersion()
     }
 
     fun setLastUsedWalletId(walletId: String) {
@@ -136,58 +175,78 @@ class PitakaPreferences(
     }
 
     fun setBillRemindersEnabled(enabled: Boolean) {
+        if (_billRemindersEnabled.value == enabled) return
         prefs.edit().putBoolean(KEY_BILL_REMINDERS_ENABLED, enabled).apply()
         _billRemindersEnabled.value = enabled
+        bumpSyncedPreferencesVersion()
     }
 
     fun setBillReminderHour(hour: Int) {
         val clamped = hour.coerceIn(0, 23)
+        if (_billReminderHour.value == clamped) return
         prefs.edit().putInt(KEY_BILL_REMINDER_HOUR, clamped).apply()
         _billReminderHour.value = clamped
+        bumpSyncedPreferencesVersion()
     }
 
     fun setUtangRemindersEnabled(enabled: Boolean) {
+        if (_utangRemindersEnabled.value == enabled) return
         prefs.edit().putBoolean(KEY_UTANG_REMINDERS_ENABLED, enabled).apply()
         _utangRemindersEnabled.value = enabled
+        bumpSyncedPreferencesVersion()
     }
 
     fun setUtangReminderHour(hour: Int) {
         val clamped = hour.coerceIn(0, 23)
+        if (_utangReminderHour.value == clamped) return
         prefs.edit().putInt(KEY_UTANG_REMINDER_HOUR, clamped).apply()
         _utangReminderHour.value = clamped
+        bumpSyncedPreferencesVersion()
     }
 
     fun setDailyNudgeEnabled(enabled: Boolean) {
+        if (_dailyNudgeEnabled.value == enabled) return
         prefs.edit().putBoolean(KEY_DAILY_NUDGE_ENABLED, enabled).apply()
         _dailyNudgeEnabled.value = enabled
+        bumpSyncedPreferencesVersion()
     }
 
     fun setDailyNudgeHour(hour: Int) {
         val clamped = hour.coerceIn(0, 23)
+        if (_dailyNudgeHour.value == clamped) return
         prefs.edit().putInt(KEY_DAILY_NUDGE_HOUR, clamped).apply()
         _dailyNudgeHour.value = clamped
+        bumpSyncedPreferencesVersion()
     }
 
     fun setWeeklyRecapEnabled(enabled: Boolean) {
+        if (_weeklyRecapEnabled.value == enabled) return
         prefs.edit().putBoolean(KEY_WEEKLY_RECAP_ENABLED, enabled).apply()
         _weeklyRecapEnabled.value = enabled
+        bumpSyncedPreferencesVersion()
     }
 
     fun setWeeklyRecapHour(hour: Int) {
         val clamped = hour.coerceIn(0, 23)
+        if (_weeklyRecapHour.value == clamped) return
         prefs.edit().putInt(KEY_WEEKLY_RECAP_HOUR, clamped).apply()
         _weeklyRecapHour.value = clamped
+        bumpSyncedPreferencesVersion()
     }
 
     fun setSavingsRemindersEnabled(enabled: Boolean) {
+        if (_savingsRemindersEnabled.value == enabled) return
         prefs.edit().putBoolean(KEY_SAVINGS_REMINDERS_ENABLED, enabled).apply()
         _savingsRemindersEnabled.value = enabled
+        bumpSyncedPreferencesVersion()
     }
 
     fun setSavingsReminderHour(hour: Int) {
         val clamped = hour.coerceIn(0, 23)
+        if (_savingsReminderHour.value == clamped) return
         prefs.edit().putInt(KEY_SAVINGS_REMINDER_HOUR, clamped).apply()
         _savingsReminderHour.value = clamped
+        bumpSyncedPreferencesVersion()
     }
 
     fun recordBackupCompleted(timestampMillis: Long = System.currentTimeMillis()) {
@@ -205,8 +264,10 @@ class PitakaPreferences(
     }
 
     fun setShowLoggingStreak(enabled: Boolean) {
+        if (_showLoggingStreak.value == enabled) return
         prefs.edit().putBoolean(KEY_SHOW_LOGGING_STREAK, enabled).apply()
         _showLoggingStreak.value = enabled
+        bumpSyncedPreferencesVersion()
     }
 
     fun toggleNoSpendDay(epochDay: Long) {
@@ -218,12 +279,20 @@ class PitakaPreferences(
         val pruned = updated.filter { it >= epochDay - 90L }.toSet()
         prefs.edit().putStringSet(KEY_NO_SPEND_EPOCH_DAYS, pruned.map(Long::toString).toSet()).apply()
         _noSpendEpochDays.value = pruned
+        bumpSyncedPreferencesVersion()
     }
 
     fun setProfile(displayName: String, tagline: String, avatarToneIndex: Int) {
         val cleanName = displayName.trim().take(32)
         val cleanTagline = tagline.trim().take(48)
         val cleanTone = avatarToneIndex.coerceIn(0, 7)
+        if (
+            _profileDisplayName.value == cleanName &&
+            _profileTagline.value == cleanTagline &&
+            _profileAvatarToneIndex.value == cleanTone
+        ) {
+            return
+        }
         prefs.edit()
             .putString(KEY_PROFILE_DISPLAY_NAME, cleanName)
             .putString(KEY_PROFILE_TAGLINE, cleanTagline)
@@ -232,19 +301,169 @@ class PitakaPreferences(
         _profileDisplayName.value = cleanName
         _profileTagline.value = cleanTagline
         _profileAvatarToneIndex.value = cleanTone
+        bumpSyncedPreferencesVersion()
     }
 
     fun dismissRoutineSuggestion(signature: String) {
         val clean = signature.trim()
-        if (clean.isEmpty()) return
+        if (clean.isEmpty() || clean in _dismissedRoutineSuggestions.value) return
         val updated = (_dismissedRoutineSuggestions.value + clean).toList().takeLast(120).toSet()
         prefs.edit().putStringSet(KEY_DISMISSED_ROUTINE_SUGGESTIONS, updated).apply()
         _dismissedRoutineSuggestions.value = updated
+        bumpSyncedPreferencesVersion()
     }
 
     fun clearDismissedRoutineSuggestions() {
+        if (_dismissedRoutineSuggestions.value.isEmpty()) return
         prefs.edit().remove(KEY_DISMISSED_ROUTINE_SUGGESTIONS).apply()
         _dismissedRoutineSuggestions.value = emptySet()
+        bumpSyncedPreferencesVersion()
+    }
+
+    fun exportSyncedPreferences(): SyncedPreferencesDto = SyncedPreferencesDto(
+        themeMode = _themeMode.value.name,
+        themePalette = _themePalette.value.name,
+        showLoggingStreak = _showLoggingStreak.value,
+        noSpendEpochDays = _noSpendEpochDays.value.sorted(),
+        profileDisplayName = _profileDisplayName.value,
+        profileTagline = _profileTagline.value,
+        profileAvatarToneIndex = _profileAvatarToneIndex.value,
+        billRemindersEnabled = _billRemindersEnabled.value,
+        billReminderHour = _billReminderHour.value,
+        utangRemindersEnabled = _utangRemindersEnabled.value,
+        utangReminderHour = _utangReminderHour.value,
+        dailyNudgeEnabled = _dailyNudgeEnabled.value,
+        dailyNudgeHour = _dailyNudgeHour.value,
+        weeklyRecapEnabled = _weeklyRecapEnabled.value,
+        weeklyRecapHour = _weeklyRecapHour.value,
+        savingsRemindersEnabled = _savingsRemindersEnabled.value,
+        savingsReminderHour = _savingsReminderHour.value,
+        dismissedRoutineSuggestions = _dismissedRoutineSuggestions.value.sorted(),
+        overallMonthlyBudgetCapCentavos = _overallMonthlyBudgetCapCentavos.value,
+        homeLayoutPreferences = _homeLayoutPreferences.value.let { layout ->
+            SyncedHomeLayoutDto(
+                showUpcomingCard = layout.showUpcomingCard,
+                showBudgetsCard = layout.showBudgetsCard,
+                showAlkansyaCard = layout.showAlkansyaCard,
+                showRoutineSuggestions = layout.showRoutineSuggestions,
+            )
+        },
+    )
+
+    /**
+     * Applies remote synced preferences atomically without incrementing [syncedPreferencesVersion]
+     * so applying a cloud pull does not trigger an echo upload.
+     */
+    fun applySyncedPreferences(dto: SyncedPreferencesDto) {
+        val themeMode = runCatching { ThemeMode.valueOf(dto.themeMode) }.getOrDefault(ThemeMode.SYSTEM)
+        val themePalette = runCatching { ThemePalette.valueOf(dto.themePalette) }.getOrDefault(ThemePalette.COBALT)
+        val cleanName = dto.profileDisplayName.trim().take(32)
+        val cleanTagline = dto.profileTagline.trim().take(48)
+        val cleanTone = dto.profileAvatarToneIndex.coerceIn(0, 7)
+        val billHour = dto.billReminderHour.coerceIn(0, 23)
+        val utangHour = dto.utangReminderHour.coerceIn(0, 23)
+        val dailyHour = dto.dailyNudgeHour.coerceIn(0, 23)
+        val weeklyHour = dto.weeklyRecapHour.coerceIn(0, 23)
+        val savingsHour = dto.savingsReminderHour.coerceIn(0, 23)
+        val noSpend = dto.noSpendEpochDays.toSet()
+        val dismissedSuggestions = dto.dismissedRoutineSuggestions
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .takeLast(120)
+            .toSet()
+        val budgetCap = dto.overallMonthlyBudgetCapCentavos?.takeIf { it > 0L }
+        val homeLayout = dto.homeLayoutPreferences?.let {
+            HomeLayoutPreferences(
+                showUpcomingCard = it.showUpcomingCard,
+                showBudgetsCard = it.showBudgetsCard,
+                showAlkansyaCard = it.showAlkansyaCard,
+                showRoutineSuggestions = it.showRoutineSuggestions,
+            )
+        }
+
+        prefs.edit().apply {
+            putString(KEY_THEME_MODE, themeMode.name)
+            putString(KEY_THEME_PALETTE, themePalette.name)
+            putBoolean(KEY_SHOW_LOGGING_STREAK, dto.showLoggingStreak)
+            putStringSet(KEY_NO_SPEND_EPOCH_DAYS, noSpend.map(Long::toString).toSet())
+            putString(KEY_PROFILE_DISPLAY_NAME, cleanName)
+            putString(KEY_PROFILE_TAGLINE, cleanTagline)
+            putInt(KEY_PROFILE_AVATAR_TONE_INDEX, cleanTone)
+            putBoolean(KEY_BILL_REMINDERS_ENABLED, dto.billRemindersEnabled)
+            putInt(KEY_BILL_REMINDER_HOUR, billHour)
+            putBoolean(KEY_UTANG_REMINDERS_ENABLED, dto.utangRemindersEnabled)
+            putInt(KEY_UTANG_REMINDER_HOUR, utangHour)
+            putBoolean(KEY_DAILY_NUDGE_ENABLED, dto.dailyNudgeEnabled)
+            putInt(KEY_DAILY_NUDGE_HOUR, dailyHour)
+            putBoolean(KEY_WEEKLY_RECAP_ENABLED, dto.weeklyRecapEnabled)
+            putInt(KEY_WEEKLY_RECAP_HOUR, weeklyHour)
+            putBoolean(KEY_SAVINGS_REMINDERS_ENABLED, dto.savingsRemindersEnabled)
+            putInt(KEY_SAVINGS_REMINDER_HOUR, savingsHour)
+            putStringSet(KEY_DISMISSED_ROUTINE_SUGGESTIONS, dismissedSuggestions)
+            if (budgetCap == null) remove(KEY_OVERALL_MONTHLY_BUDGET_CAP)
+            else putLong(KEY_OVERALL_MONTHLY_BUDGET_CAP, budgetCap)
+            if (homeLayout != null) {
+                putBoolean(KEY_HOME_SHOW_UPCOMING, homeLayout.showUpcomingCard)
+                putBoolean(KEY_HOME_SHOW_BUDGETS, homeLayout.showBudgetsCard)
+                putBoolean(KEY_HOME_SHOW_ALKANSYA, homeLayout.showAlkansyaCard)
+                putBoolean(KEY_HOME_SHOW_ROUTINE_SUGGESTIONS, homeLayout.showRoutineSuggestions)
+            }
+        }.apply()
+
+        _themeMode.value = themeMode
+        _themePalette.value = themePalette
+        _showLoggingStreak.value = dto.showLoggingStreak
+        _noSpendEpochDays.value = noSpend
+        _profileDisplayName.value = cleanName
+        _profileTagline.value = cleanTagline
+        _profileAvatarToneIndex.value = cleanTone
+        _billRemindersEnabled.value = dto.billRemindersEnabled
+        _billReminderHour.value = billHour
+        _utangRemindersEnabled.value = dto.utangRemindersEnabled
+        _utangReminderHour.value = utangHour
+        _dailyNudgeEnabled.value = dto.dailyNudgeEnabled
+        _dailyNudgeHour.value = dailyHour
+        _weeklyRecapEnabled.value = dto.weeklyRecapEnabled
+        _weeklyRecapHour.value = weeklyHour
+        _savingsRemindersEnabled.value = dto.savingsRemindersEnabled
+        _savingsReminderHour.value = savingsHour
+        _dismissedRoutineSuggestions.value = dismissedSuggestions
+        _overallMonthlyBudgetCapCentavos.value = budgetCap
+        if (homeLayout != null) {
+            _homeLayoutPreferences.value = homeLayout
+        }
+    }
+
+    fun getSyncAccountUid(): String? =
+        prefs.getString(KEY_SYNC_ACCOUNT_UID, null)?.takeIf { it.isNotBlank() }
+
+    fun getLastSyncedRevision(): Long =
+        prefs.getLong(KEY_LAST_SYNCED_REVISION, 0L).coerceAtLeast(0L)
+
+    fun getLastSyncedContentHash(): String? =
+        prefs.getString(KEY_LAST_SYNCED_CONTENT_HASH, null)?.takeIf { it.isNotBlank() }
+
+    fun setHasPendingLocalChanges(pending: Boolean) {
+        if (_hasPendingLocalChanges.value == pending) return
+        prefs.edit().putBoolean(KEY_SYNC_HAS_PENDING_CHANGES, pending).apply()
+        _hasPendingLocalChanges.value = pending
+    }
+
+    fun recordSyncCompleted(
+        accountUid: String,
+        revision: Long,
+        contentHash: String,
+        syncedAtMillis: Long = System.currentTimeMillis(),
+    ) {
+        prefs.edit()
+            .putString(KEY_SYNC_ACCOUNT_UID, accountUid)
+            .putLong(KEY_LAST_SYNCED_REVISION, revision)
+            .putString(KEY_LAST_SYNCED_CONTENT_HASH, contentHash)
+            .putLong(KEY_LAST_SYNCED_AT_MILLIS, syncedAtMillis)
+            .putBoolean(KEY_SYNC_HAS_PENDING_CHANGES, false)
+            .apply()
+        _lastSyncedAtMillis.value = syncedAtMillis
+        _hasPendingLocalChanges.value = false
     }
 
     fun getLastUpdateCheckMillis(): Long? = readOptionalLong(KEY_LAST_UPDATE_CHECK_MILLIS)
@@ -287,6 +506,43 @@ class PitakaPreferences(
         _onboardingCompleted.value = true
     }
 
+    fun getLastScheduledReminderZoneId(): String? =
+        prefs.getString(KEY_LAST_SCHEDULED_REMINDER_ZONE_ID, null)?.takeIf { it.isNotBlank() }
+
+    fun setLastScheduledReminderZoneId(zoneId: String) {
+        prefs.edit().putString(KEY_LAST_SCHEDULED_REMINDER_ZONE_ID, zoneId).apply()
+    }
+
+    fun setHomeLayoutPreferences(layout: HomeLayoutPreferences) {
+        if (_homeLayoutPreferences.value == layout) return
+        prefs.edit()
+            .putBoolean(KEY_HOME_SHOW_UPCOMING, layout.showUpcomingCard)
+            .putBoolean(KEY_HOME_SHOW_BUDGETS, layout.showBudgetsCard)
+            .putBoolean(KEY_HOME_SHOW_ALKANSYA, layout.showAlkansyaCard)
+            .putBoolean(KEY_HOME_SHOW_ROUTINE_SUGGESTIONS, layout.showRoutineSuggestions)
+            .apply()
+        _homeLayoutPreferences.value = layout
+        bumpSyncedPreferencesVersion()
+    }
+
+    fun setOverallMonthlyBudgetCapCentavos(limitCentavos: Long?) {
+        val clean = limitCentavos?.takeIf { it > 0L }
+        if (_overallMonthlyBudgetCapCentavos.value == clean) return
+        prefs.edit().apply {
+            if (clean == null) remove(KEY_OVERALL_MONTHLY_BUDGET_CAP)
+            else putLong(KEY_OVERALL_MONTHLY_BUDGET_CAP, clean)
+        }.apply()
+        _overallMonthlyBudgetCapCentavos.value = clean
+        bumpSyncedPreferencesVersion()
+    }
+
+    private fun readHomeLayoutPreferences(): HomeLayoutPreferences = HomeLayoutPreferences(
+        showUpcomingCard = prefs.getBoolean(KEY_HOME_SHOW_UPCOMING, true),
+        showBudgetsCard = prefs.getBoolean(KEY_HOME_SHOW_BUDGETS, false),
+        showAlkansyaCard = prefs.getBoolean(KEY_HOME_SHOW_ALKANSYA, false),
+        showRoutineSuggestions = prefs.getBoolean(KEY_HOME_SHOW_ROUTINE_SUGGESTIONS, true),
+    )
+
     private fun readInitialOnboardingCompleted(): Boolean {
         if (prefs.contains(KEY_ONBOARDING_COMPLETED)) {
             return prefs.getBoolean(KEY_ONBOARDING_COMPLETED, false)
@@ -311,7 +567,8 @@ class PitakaPreferences(
         hasUserData: Boolean,
     ): Boolean {
         if (!hasUserData) return false
-        val anchor = _lastBackupMillis.value ?: firstLaunchMillis
+        val latestProtection = listOfNotNull(_lastBackupMillis.value, _lastSyncedAtMillis.value).maxOrNull()
+        val anchor = latestProtection ?: firstLaunchMillis
         val elapsed = nowMillis - anchor
         if (elapsed < BACKUP_REMINDER_INTERVAL_MILLIS) return false
         val dismissedAt = _backupReminderDismissedAtMillis.value
@@ -374,6 +631,18 @@ class PitakaPreferences(
         private const val KEY_PENDING_UPDATE_INSTALL_JSON = "pending_update_install_json"
         private const val KEY_STARTER_DATA_SEEDED = "starter_data_seeded"
         private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
+        private const val KEY_SYNC_DEVICE_ID = "sync_device_id"
+        private const val KEY_SYNC_ACCOUNT_UID = "sync_account_uid"
+        private const val KEY_LAST_SYNCED_REVISION = "sync_last_revision"
+        private const val KEY_LAST_SYNCED_CONTENT_HASH = "sync_last_content_hash"
+        private const val KEY_LAST_SYNCED_AT_MILLIS = "sync_last_at_millis"
+        private const val KEY_SYNC_HAS_PENDING_CHANGES = "sync_has_pending_changes"
+        private const val KEY_HOME_SHOW_UPCOMING = "home_show_upcoming"
+        private const val KEY_HOME_SHOW_BUDGETS = "home_show_budgets"
+        private const val KEY_HOME_SHOW_ALKANSYA = "home_show_alkansya"
+        private const val KEY_HOME_SHOW_ROUTINE_SUGGESTIONS = "home_show_routine_suggestions"
+        private const val KEY_OVERALL_MONTHLY_BUDGET_CAP = "overall_monthly_budget_cap"
+        private const val KEY_LAST_SCHEDULED_REMINDER_ZONE_ID = "last_scheduled_reminder_zone_id"
 
         val BACKUP_REMINDER_INTERVAL_MILLIS: Long = TimeUnit.DAYS.toMillis(14)
         val BACKUP_REMINDER_SNOOZE_MILLIS: Long = TimeUnit.DAYS.toMillis(3)

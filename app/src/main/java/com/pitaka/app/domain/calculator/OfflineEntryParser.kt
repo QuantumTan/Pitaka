@@ -13,6 +13,7 @@ data class ParsedQuickEntry(
     val categoryId: String?,
     val date: LocalDate,
     val note: String,
+    val labelNames: List<String> = emptyList(),
 )
 
 /**
@@ -81,8 +82,16 @@ object OfflineEntryParser {
         var matchedWalletId: String? = null
         var matchedDate: LocalDate = today
         val noteTokens = mutableListOf<String>()
+        val extractedLabels = mutableListOf<String>()
 
         for (token in rawTokens) {
+            if (token.startsWith("#") && token.length > 1) {
+                val cleanedTag = token.removePrefix("#").replace(Regex("[^A-Za-z0-9_-]"), "").take(24)
+                if (cleanedTag.isNotEmpty() && extractedLabels.none { it.equals(cleanedTag, ignoreCase = true) }) {
+                    extractedLabels.add(cleanedTag)
+                    continue
+                }
+            }
             val lower = token.lowercase(Locale.US)
 
             if (lower == "yesterday" || lower == "kahapon") {
@@ -154,6 +163,7 @@ object OfflineEntryParser {
             categoryId = resolvedCategoryId,
             date = matchedDate,
             note = noteTokens.joinToString(" "),
+            labelNames = extractedLabels,
         )
     }
 

@@ -105,4 +105,33 @@ class LoggingStreakCalculatorTest {
             statuses,
         )
     }
+
+    @Test
+    fun ignoresFutureDatedLoggedAndNoSpendDays() {
+        val today = 20_000L
+        val summary = LoggingStreakCalculator.compute(
+            loggedEpochDays = setOf(today - 1, today, today + 1, today + 2, today + 3, today + 4),
+            noSpendEpochDays = setOf(today + 5, today + 6),
+            todayEpochDay = today,
+        )
+        assertEquals(2, summary.currentStreakDays)
+        assertEquals(2, summary.bestStreakDays)
+        assertEquals(2, summary.activeDaysLast7)
+        assertTrue(summary.loggedToday)
+    }
+
+    @Test
+    fun suspendRunCatching_rethrowsCancellationExceptionAndWrapsOtherErrors() {
+        val failure = suspendRunCatching<Int> { throw IllegalStateException("boom") }
+        assertTrue(failure.isFailure)
+        assertEquals("boom", failure.exceptionOrNull()?.message)
+
+        var rethrown = false
+        try {
+            suspendRunCatching<Int> { throw kotlin.coroutines.cancellation.CancellationException("cancelled") }
+        } catch (_: kotlin.coroutines.cancellation.CancellationException) {
+            rethrown = true
+        }
+        assertTrue(rethrown)
+    }
 }

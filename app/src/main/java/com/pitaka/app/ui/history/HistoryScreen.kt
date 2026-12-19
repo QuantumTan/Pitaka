@@ -1,11 +1,10 @@
 package com.pitaka.app.ui.history
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -21,11 +20,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,13 +30,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -76,10 +71,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
@@ -100,29 +91,22 @@ import androidx.compose.ui.unit.dp
 import com.pitaka.app.ui.components.PitakaLoadingState
 import com.pitaka.app.ui.components.pitakaScreenContentPadding
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 import com.pitaka.app.domain.calculator.Money
 import com.pitaka.app.domain.model.Category
-import com.pitaka.app.domain.model.DailySpendPoint
 import com.pitaka.app.domain.model.HistoryEntry
 import com.pitaka.app.domain.model.HistoryTypeFilter
+import com.pitaka.app.domain.model.LedgerPeriodMode
 import com.pitaka.app.domain.model.MonthlySummary
 import com.pitaka.app.domain.model.TransactionType
 import com.pitaka.app.domain.model.WalletWithBalance
 import com.pitaka.app.ui.components.CategoryIcon
-import com.pitaka.app.ui.components.CategoryProportionRibbon
-import com.pitaka.app.ui.components.CategorySpendBarList
-import com.pitaka.app.ui.components.DailySpendBarChart
 import com.pitaka.app.ui.components.EmptyState
 import com.pitaka.app.ui.components.LabelValueRow
 import com.pitaka.app.ui.components.PitakaChip
 import com.pitaka.app.ui.components.PitakaDivider
 import com.pitaka.app.ui.components.PitakaListRow
 import com.pitaka.app.ui.components.PitakaMotion
-import com.pitaka.app.ui.components.PitakaSlidingSegmentBar
-import com.pitaka.app.ui.components.RollingPesoText
 import com.pitaka.app.ui.components.ScreenTitle
-import com.pitaka.app.ui.components.SectionHeader
 import com.pitaka.app.ui.components.rememberReducedMotionEnabled
 import com.pitaka.app.ui.theme.PitakaAmountStyles
 import com.pitaka.app.ui.theme.PitakaThemeDefaults
@@ -131,11 +115,6 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
-
-private enum class HistoryBreakdownTab(val label: String) {
-    CATEGORIES("Categories"),
-    DAILY("Daily"),
-}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -153,6 +132,8 @@ fun HistoryScreen(
     onWalletFilterChange: (String?) -> Unit,
     onToggleCategoryFilter: (String) -> Unit,
     onToggleDayFilter: (Long) -> Unit = {},
+    onLabelFilterChange: (String?) -> Unit = {},
+    onPeriodModeChange: (LedgerPeriodMode) -> Unit = {},
     onClearFilters: () -> Unit,
     onUpdateTransaction: suspend (id: String, amountCentavos: Long, walletId: String, categoryId: String?, note: String, occurredAtMillis: Long) -> Result<Unit>,
     onUpdateTransactionReceipt: suspend (id: String, receiptFileName: String?) -> Result<Unit> = { _, _ -> Result.success(Unit) },
@@ -161,6 +142,8 @@ fun HistoryScreen(
     onDeleteTransferGroup: suspend (groupId: String) -> Result<Unit>,
     onOpenInsights: () -> Unit = {},
     onOpenQuickAdd: (() -> Unit)? = null,
+    todayEpochDay: Long = LocalDate.now().toEpochDay(),
+    isActive: Boolean = true,
     listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier,
 ) {
@@ -170,13 +153,15 @@ fun HistoryScreen(
     val haptics = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
     val largeFont = LocalDensity.current.fontScale >= 1.35f
-    val today = remember { LocalDate.now() }
+    val today = remember(todayEpochDay) { LocalDate.ofEpochDay(todayEpochDay) }
     val monthTitle = remember(historyState.selectedMonth) {
         "${historyState.selectedMonth.month.getDisplayName(TextStyle.FULL, Locale.US)} ${historyState.selectedMonth.year}"
     }
 
-    var showMonthBreakdown by rememberSaveable { mutableStateOf(false) }
-    var breakdownTab by rememberSaveable { mutableStateOf(HistoryBreakdownTab.CATEGORIES) }
+    BackHandler(enabled = isActive && historyState.filter.isActive) {
+        onClearFilters()
+    }
+
     var showExtraFilters by rememberSaveable { mutableStateOf(false) }
     var editingSingleId by rememberSaveable { mutableStateOf<String?>(null) }
     var editingTransferGroupId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -210,12 +195,12 @@ fun HistoryScreen(
     ) {
         item(key = "history_header", contentType = "header") {
             ScreenTitle(
-                title = "History",
+                title = "Ledger",
                 actions = {
                     IconButton(onClick = onOpenInsights) {
                         Icon(
                             imageVector = Icons.Outlined.BarChart,
-                            contentDescription = "Open insights",
+                            contentDescription = "Open stats",
                             tint = MaterialTheme.colorScheme.onSurface,
                         )
                     }
@@ -325,33 +310,27 @@ fun HistoryScreen(
 
         if (historyState.isLoading) {
             item(key = "history_loading", contentType = "loading") {
-                PitakaLoadingState("Loading history…")
+                PitakaLoadingState("Loading ledger…")
             }
             return@LazyColumn
         }
 
         if (!historyState.filter.searchAllMonths) {
             item(key = "monthly_summary", contentType = "summary") {
-                MonthlySummaryHero(
+                LedgerSummaryStrip(
                     summary = historyState.monthlySummary,
-                    dailySpend = historyState.dailySpend,
-                    selectedCategoryId = historyState.filter.categoryId,
-                    selectedEpochDay = historyState.filter.selectedEpochDay,
-                    breakdownExpanded = showMonthBreakdown,
-                    selectedBreakdownTab = breakdownTab,
-                    reducedMotion = reducedMotion,
-                    onToggleBreakdown = { showMonthBreakdown = !showMonthBreakdown },
-                    onSelectBreakdownTab = { breakdownTab = it },
-                    onToggleCategory = onToggleCategoryFilter,
-                    onToggleDay = onToggleDayFilter,
+                    largeFont = largeFont,
+                    onOpenStats = onOpenInsights,
                 )
             }
         }
 
         item(key = "history_search_and_filters", contentType = "filters") {
             val extraFilterCount = (if (historyState.filter.searchAllMonths) 1 else 0) +
-                (if (historyState.filter.walletId != null) 1 else 0)
-            val extraFiltersVisible = showExtraFilters || extraFilterCount > 0
+                (if (historyState.filter.walletId != null) 1 else 0) +
+                (if (historyState.filter.labelId != null) 1 else 0) +
+                (if (historyState.filter.periodMode != LedgerPeriodMode.FULL_MONTH) 1 else 0)
+            val extraFiltersVisible = showExtraFilters
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -427,18 +406,47 @@ fun HistoryScreen(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            PitakaChip(
-                                label = "This month",
-                                selected = !historyState.filter.searchAllMonths,
-                                onClick = { onSearchAllMonthsChange(false) },
-                                reducedMotion = reducedMotion,
-                            )
+                            LedgerPeriodMode.entries.forEach { mode ->
+                                PitakaChip(
+                                    label = mode.label,
+                                    selected = !historyState.filter.searchAllMonths && historyState.filter.periodMode == mode,
+                                    onClick = {
+                                        onSearchAllMonthsChange(false)
+                                        onPeriodModeChange(mode)
+                                    },
+                                    reducedMotion = reducedMotion,
+                                )
+                            }
                             PitakaChip(
                                 label = "All months",
                                 selected = historyState.filter.searchAllMonths,
                                 onClick = { onSearchAllMonthsChange(true) },
                                 reducedMotion = reducedMotion,
                             )
+                        }
+
+                        if (historyState.labels.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                PitakaChip(
+                                    label = "All labels",
+                                    selected = historyState.filter.labelId == null,
+                                    onClick = { onLabelFilterChange(null) },
+                                    reducedMotion = reducedMotion,
+                                )
+                                historyState.labels.forEach { labelItem ->
+                                    PitakaChip(
+                                        label = "#${labelItem.label.name}",
+                                        selected = historyState.filter.labelId == labelItem.label.id,
+                                        onClick = { onLabelFilterChange(labelItem.label.id) },
+                                        reducedMotion = reducedMotion,
+                                    )
+                                }
+                            }
                         }
 
                         if (wallets.isNotEmpty()) {
@@ -477,9 +485,22 @@ fun HistoryScreen(
                     val filteredEpochDay = historyState.filter.selectedEpochDay
                     val filteredCategoryId = historyState.filter.categoryId
                     val filteredWalletId = historyState.filter.walletId
+                    val filteredLabelId = historyState.filter.labelId
                     val activeChips = buildList<Triple<String, String, () -> Unit>> {
                         if (historyState.filter.searchAllMonths) {
                             add(Triple("All months", "Remove all months filter") { onSearchAllMonthsChange(false) })
+                        }
+                        if (!historyState.filter.searchAllMonths && historyState.filter.periodMode != LedgerPeriodMode.FULL_MONTH) {
+                            add(
+                                Triple(
+                                    "Kinsenas: ${historyState.filter.periodMode.label}",
+                                    "Clear kinsenas filter",
+                                ) { onPeriodModeChange(LedgerPeriodMode.FULL_MONTH) },
+                            )
+                        }
+                        if (filteredLabelId != null) {
+                            val labelName = historyState.labels.firstOrNull { it.label.id == filteredLabelId }?.label?.name ?: "label"
+                            add(Triple("#$labelName", "Clear label filter") { onLabelFilterChange(null) })
                         }
                         if (filteredEpochDay != null) {
                             val dayLabel = formatDayHeader(LocalDate.ofEpochDay(filteredEpochDay), today)
@@ -490,6 +511,7 @@ fun HistoryScreen(
                                 .firstOrNull { it.categoryId == filteredCategoryId }
                                 ?.categoryName
                                 ?: expenseCategories.firstOrNull { it.id == filteredCategoryId }?.name
+                                ?: incomeCategories.firstOrNull { it.id == filteredCategoryId }?.name
                                 ?: "Category"
                             add(Triple("Category: $catName", "Clear category filter") { onToggleCategoryFilter(filteredCategoryId) })
                         }
@@ -808,278 +830,122 @@ private fun ActiveFilterChip(
 }
 
 @Composable
-private fun MonthlySummaryHero(
+private fun LedgerSummaryStrip(
     summary: MonthlySummary,
-    dailySpend: List<DailySpendPoint>,
-    selectedCategoryId: String?,
-    selectedEpochDay: Long?,
-    breakdownExpanded: Boolean,
-    selectedBreakdownTab: HistoryBreakdownTab,
-    reducedMotion: Boolean,
-    onToggleBreakdown: () -> Unit,
-    onSelectBreakdownTab: (HistoryBreakdownTab) -> Unit,
-    onToggleCategory: (String) -> Unit,
-    onToggleDay: (Long) -> Unit,
+    largeFont: Boolean,
+    onOpenStats: () -> Unit,
 ) {
     val extended = PitakaThemeDefaults.colors
-    val largeFont = LocalDensity.current.fontScale >= 1.35f
-
-    val hero = extended.vaultHero
-    val mintOnVault = hero.positiveAccent
-    val coralOnVault = hero.negativeAccent
-    val subtleRule = hero.onSurface.copy(alpha = 0.14f)
-    val netColor = when {
-        summary.netCentavos > 0L -> mintOnVault
-        summary.netCentavos < 0L -> coralOnVault
-        else -> hero.onSurface
-    }
     val expenseText = if (summary.expenseCentavos > 0L) {
         Money.formatPhp(-summary.expenseCentavos)
     } else {
         Money.formatPhp(0L)
     }
-    val totalFlowRaw = summary.incomeCentavos + summary.expenseCentavos
-    val hasFlow = totalFlowRaw > 0L
-    val incomeRatio = if (hasFlow) {
-        (summary.incomeCentavos.toFloat() / totalFlowRaw.toFloat()).coerceIn(0f, 1f)
-    } else 0f
-    val expenseRatio = if (hasFlow) {
-        (summary.expenseCentavos.toFloat() / totalFlowRaw.toFloat()).coerceIn(0f, 1f)
-    } else 0f
-    val animatedIncomeRatioState = animateFloatAsState(
-        targetValue = incomeRatio,
-        animationSpec = if (reducedMotion) snap() else tween(PitakaMotion.EnterMs, easing = PitakaMotion.EaseOutExpo),
-        label = "historyIncomeRatio",
-    )
-    val animatedExpenseRatioState = animateFloatAsState(
-        targetValue = expenseRatio,
-        animationSpec = if (reducedMotion) snap() else tween(PitakaMotion.EnterMs, easing = PitakaMotion.EaseOutExpo),
-        label = "historyExpenseRatio",
-    )
-    val incomeSharePct = (incomeRatio * 100f).roundToInt()
-    val expenseSharePct = if (hasFlow) (100 - incomeSharePct).coerceAtLeast(0) else 0
-    val hasCategories = summary.expensesByCategory.isNotEmpty()
-    val hasDailyActivity = remember(dailySpend) {
-        dailySpend.any { it.expenseCentavos > 0L || it.incomeCentavos > 0L }
+    val netColor = when {
+        summary.netCentavos > 0L -> extended.positive
+        summary.netCentavos < 0L -> extended.negative
+        else -> MaterialTheme.colorScheme.onSurface
     }
 
-    Column(
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = extended.fill,
+        border = BorderStroke(1.dp, extended.divider),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(top = 6.dp),
     ) {
-        Surface(
-            shape = MaterialTheme.shapes.large,
-            color = hero.surface,
-            border = BorderStroke(1.dp, hero.border),
-            modifier = Modifier.fillMaxWidth(),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "Month net",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = hero.onSurfaceMuted,
-                    )
-                    RollingPesoText(
-                        text = Money.formatPhp(summary.netCentavos, showSign = true),
-                        style = PitakaAmountStyles.hero,
-                        color = netColor,
-                        reducedMotion = reducedMotion,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(CircleShape)
-                            .semantics {
-                                contentDescription = if (hasFlow) {
-                                    "Monthly flow ratio: $incomeSharePct percent income, $expenseSharePct percent expenses"
-                                } else {
-                                    "No cashflow recorded yet"
-                                }
-                            }
-                            .drawBehind {
-                                val corner = CornerRadius(size.height / 2f, size.height / 2f)
-                                drawRoundRect(color = hero.track, cornerRadius = corner)
-                                val inc = animatedIncomeRatioState.value.coerceIn(0f, 1f)
-                                val exp = animatedExpenseRatioState.value.coerceIn(0f, 1f)
-                                val hasBoth = inc > 0.005f && exp > 0.005f
-                                val gapPx = if (hasBoth) 3.dp.toPx() else 0f
-                                val usableW = (size.width - gapPx).coerceAtLeast(0f)
-                                val incW = usableW * inc
-                                val expW = usableW * exp
-                                if (incW > 0.5f) {
-                                    drawRoundRect(
-                                        color = mintOnVault,
-                                        size = Size(incW, size.height),
-                                        cornerRadius = corner,
-                                    )
-                                }
-                                if (expW > 0.5f) {
-                                    val expLeft = if (incW > 0.5f) incW + gapPx else 0f
-                                    drawRoundRect(
-                                        color = coralOnVault,
-                                        topLeft = Offset(expLeft, 0f),
-                                        size = Size(expW.coerceAtMost((size.width - expLeft).coerceAtLeast(0f)), size.height),
-                                        cornerRadius = corner,
-                                    )
-                                }
-                            },
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(subtleRule),
+            if (largeFont) {
+                LabelValueRow(
+                    label = "Month net",
+                    value = Money.formatPhp(summary.netCentavos, showSign = true),
+                    valueColor = netColor,
                 )
-
-                if (largeFont) {
+                LabelValueRow(
+                    label = "Income",
+                    value = Money.formatPhp(summary.incomeCentavos, showSign = true),
+                    valueColor = extended.positive,
+                )
+                LabelValueRow(
+                    label = "Expenses",
+                    value = expenseText,
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .background(hero.footerSurface)
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                            .weight(1f)
+                            .semantics(mergeDescendants = true) {},
                     ) {
-                        LabelValueRow(
-                            label = "Income",
-                            value = Money.formatPhp(summary.incomeCentavos, showSign = true),
-                            labelColor = hero.onSurfaceMuted,
-                            valueColor = mintOnVault,
+                        Text(
+                            text = "In",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        LabelValueRow(
-                            label = "Expenses",
-                            value = expenseText,
-                            labelColor = hero.onSurfaceMuted,
-                            valueColor = hero.onSurface,
+                        Text(
+                            text = Money.formatPhp(summary.incomeCentavos, showSign = true),
+                            style = PitakaAmountStyles.compact,
+                            color = extended.positive,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                } else {
-                    Row(
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Min)
-                            .background(hero.footerSurface),
+                            .weight(1f)
+                            .semantics(mergeDescendants = true) {},
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 20.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text = "Income",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = hero.onSurfaceMuted,
-                            )
-                            Text(
-                                text = Money.formatPhp(summary.incomeCentavos, showSign = true),
-                                style = PitakaAmountStyles.row,
-                                color = mintOnVault,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .fillMaxHeight()
-                                .background(subtleRule),
+                        Text(
+                            text = "Out",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 20.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text = "Expenses",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = hero.onSurfaceMuted,
-                            )
-                            Text(
-                                text = expenseText,
-                                style = PitakaAmountStyles.row,
-                                color = hero.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                        Text(
+                            text = expenseText,
+                            style = PitakaAmountStyles.compact,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics(mergeDescendants = true) {},
+                        horizontalAlignment = Alignment.End,
+                    ) {
+                        Text(
+                            text = "Net",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = Money.formatPhp(summary.netCentavos, showSign = true),
+                            style = PitakaAmountStyles.compact,
+                            color = netColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
-        }
-
-        if (hasCategories || hasDailyActivity) {
-            val effectiveTab = when {
-                selectedBreakdownTab == HistoryBreakdownTab.CATEGORIES && !hasCategories -> HistoryBreakdownTab.DAILY
-                selectedBreakdownTab == HistoryBreakdownTab.DAILY && !hasDailyActivity -> HistoryBreakdownTab.CATEGORIES
-                else -> selectedBreakdownTab
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            TextButton(
+                onClick = onOpenStats,
+                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                modifier = Modifier.heightIn(min = 48.dp),
             ) {
-                SectionHeader(
-                    title = "Month breakdown",
-                    actionLabel = if (breakdownExpanded) "Hide" else "Show",
-                    onActionClick = onToggleBreakdown,
-                )
-                AnimatedVisibility(
-                    visible = breakdownExpanded,
-                    enter = if (reducedMotion) EnterTransition.None else expandVertically(tween(220, easing = PitakaMotion.EaseOutExpo)) + fadeIn(tween(160)),
-                    exit = if (reducedMotion) ExitTransition.None else shrinkVertically(tween(150)) + fadeOut(tween(110)),
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (hasCategories && hasDailyActivity) {
-                            PitakaSlidingSegmentBar(
-                                options = HistoryBreakdownTab.entries,
-                                selectedOption = effectiveTab,
-                                labelFor = { it.label },
-                                onSelect = onSelectBreakdownTab,
-                                reducedMotion = reducedMotion,
-                            )
-                        }
-                        when (effectiveTab) {
-                            HistoryBreakdownTab.CATEGORIES -> {
-                                CategoryProportionRibbon(
-                                    categories = summary.expensesByCategory,
-                                    totalExpenseCentavos = summary.expenseCentavos,
-                                    selectedCategoryId = selectedCategoryId,
-                                )
-                                CategorySpendBarList(
-                                    categories = summary.expensesByCategory,
-                                    totalExpenseCentavos = summary.expenseCentavos,
-                                    selectedCategoryId = selectedCategoryId,
-                                    reducedMotion = reducedMotion,
-                                    onToggleCategory = onToggleCategory,
-                                )
-                            }
-
-                            HistoryBreakdownTab.DAILY -> {
-                                DailySpendBarChart(
-                                    points = dailySpend,
-                                    selectedEpochDay = selectedEpochDay,
-                                    onToggleDay = onToggleDay,
-                                    reducedMotion = reducedMotion,
-                                )
-                            }
-                        }
-                    }
-                }
-                PitakaDivider()
+                Text("View in Stats")
             }
         }
     }
@@ -1099,7 +965,9 @@ private fun SwipeableSingleHistoryRow(
     val dismissState = remember(entry.id, density) {
         SwipeToDismissBoxState(
             initialValue = SwipeToDismissBoxValue.Settled,
-            positionalThreshold = { with(density) { 56.dp.toPx() } },
+            positionalThreshold = { totalDistance ->
+                maxOf(totalDistance * 0.35f, with(density) { 112.dp.toPx() })
+            },
         )
     }
     val currentOnSwipeDelete by rememberUpdatedState(onSwipeDelete)
@@ -1208,7 +1076,14 @@ private fun SingleHistoryRow(
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    val subtitle = if (entry.note.isNotBlank()) "${entry.walletName}, ${entry.note}" else entry.walletName
+    val tagsSuffix = if (entry.labels.isNotEmpty()) {
+        entry.labels.joinToString(" ") { "#${it.name}" }
+    } else ""
+    val subtitle = listOfNotNull(
+        entry.walletName,
+        entry.note.takeIf { it.isNotBlank() },
+        tagsSuffix.takeIf { it.isNotBlank() },
+    ).joinToString(", ")
 
     PitakaListRow(
         title = title,
@@ -1309,14 +1184,26 @@ private fun TransferHistoryRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (largeFont) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = Money.formatPhp(entry.amountCentavos),
+                        style = PitakaAmountStyles.row,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-            Text(
-                text = Money.formatPhp(entry.amountCentavos),
-                style = PitakaAmountStyles.row,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (!largeFont) {
+                Text(
+                    text = Money.formatPhp(entry.amountCentavos),
+                    style = PitakaAmountStyles.row,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         if (entry.feeCentavos > 0L) {
             if (largeFont) {

@@ -104,7 +104,12 @@ internal fun computeDuesDerivedSnapshot(
 
     var everydayBalanceCentavos = 0L
     for (w in wallets) {
-        if (w.wallet.kind != WalletKind.SAVINGS) {
+        if (
+            !w.wallet.isArchived &&
+            !w.wallet.excludeFromTotal &&
+            w.wallet.kind != WalletKind.SAVINGS &&
+            w.wallet.kind != WalletKind.CREDIT_CARD
+        ) {
             everydayBalanceCentavos += w.balanceCentavos
         }
     }

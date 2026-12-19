@@ -10,6 +10,7 @@ data class RecentTransaction(
     val transferGroupId: String?,
     val note: String,
     val occurredAtMillis: Long,
+    val categoryIconKey: String? = null,
 )
 
 data class TransactionRecord(
@@ -62,7 +63,11 @@ data class LedgerOverview(
     val everydayTotalCentavos: Long,
     val totalSavingsCentavos: Long,
     val monthlySummary: MonthlySummary,
-)
+    val totalCreditOwedCentavos: Long = 0L,
+) {
+    val netWorthCentavos: Long
+        get() = everydayTotalCentavos + totalSavingsCentavos - totalCreditOwedCentavos
+}
 
 enum class HistoryTypeFilter(val label: String) {
     ALL("All"),
@@ -73,21 +78,31 @@ enum class HistoryTypeFilter(val label: String) {
     ADJUSTMENTS("Adjustments"),
 }
 
+enum class LedgerPeriodMode(val label: String) {
+    FULL_MONTH("Full month"),
+    KINSENAS_FIRST("1–15"),
+    KINSENAS_SECOND("16–end"),
+}
+
 data class HistoryFilter(
     val query: String = "",
     val type: HistoryTypeFilter = HistoryTypeFilter.ALL,
     val walletId: String? = null,
     val categoryId: String? = null,
+    val labelId: String? = null,
     val selectedEpochDay: Long? = null,
     val searchAllMonths: Boolean = false,
+    val periodMode: LedgerPeriodMode = LedgerPeriodMode.FULL_MONTH,
 ) {
     val isActive: Boolean
         get() = query.isNotBlank() ||
             type != HistoryTypeFilter.ALL ||
             walletId != null ||
             categoryId != null ||
+            labelId != null ||
             selectedEpochDay != null ||
-            searchAllMonths
+            searchAllMonths ||
+            periodMode != LedgerPeriodMode.FULL_MONTH
 }
 
 sealed interface HistoryEntry {
@@ -108,6 +123,7 @@ sealed interface HistoryEntry {
         val debtPaymentId: String?,
         val transferGroupId: String?,
         val receiptFileName: String? = null,
+        val labels: List<Label> = emptyList(),
     ) : HistoryEntry {
         override val stableKey: String = "single_$id"
     }

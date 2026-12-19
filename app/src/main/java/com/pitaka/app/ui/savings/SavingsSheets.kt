@@ -89,10 +89,12 @@ internal fun GoalEditorSheet(
     onCreate: suspend (walletId: String, name: String, targetCentavos: Long?, deadlineEpochDay: Long?) -> Result<Unit>,
     onUpdate: suspend (goalId: String, name: String, targetCentavos: Long?, deadlineEpochDay: Long?) -> Result<Unit>,
     onDelete: suspend (goalId: String, goalName: String) -> Result<Unit>,
+    todayEpochDay: Long = LocalDate.now().toEpochDay(),
 ) {
     val scope = rememberCoroutineScope()
     val extended = PitakaThemeDefaults.colors
     val reducedMotion = rememberReducedMotionEnabled()
+    val today = remember(todayEpochDay) { LocalDate.ofEpochDay(todayEpochDay) }
     val isEdit = existingGoal != null
     val formKey = existingGoal?.goal?.id ?: "new_goal"
 
@@ -109,8 +111,8 @@ internal fun GoalEditorSheet(
     var nameError by remember { mutableStateOf<String?>(null) }
     var targetError by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showDatePicker by rememberSaveable(formKey) { mutableStateOf(false) }
+    var showDeleteConfirm by rememberSaveable(formKey) { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
     val targetFocusRequester = remember { FocusRequester() }
 
@@ -250,7 +252,6 @@ internal fun GoalEditorSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                val today = remember { LocalDate.now() }
                 PitakaChip(
                     label = "No date",
                     selected = deadlineEpochDay == null,
@@ -342,7 +343,7 @@ internal fun GoalEditorSheet(
     }
 
     if (showDatePicker) {
-        val initialMillis = LocalDate.ofEpochDay(deadlineEpochDay ?: LocalDate.now().plusMonths(3).toEpochDay())
+        val initialMillis = LocalDate.ofEpochDay(deadlineEpochDay ?: today.plusMonths(3).toEpochDay())
             .atStartOfDay(ZoneOffset.UTC)
             .toInstant()
             .toEpochMilli()
@@ -659,7 +660,7 @@ internal fun SavingsTransferSheet(
     var amountError by remember { mutableStateOf<String?>(null) }
     var feeError by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var showLowBalanceWarning by remember { mutableStateOf(false) }
+    var showLowBalanceWarning by rememberSaveable(transferKey) { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
     val feeFocusRequester = remember { FocusRequester() }
     val noteFocusRequester = remember { FocusRequester() }

@@ -9,6 +9,7 @@ import com.pitaka.app.data.local.StarterDataSeeder
 import com.pitaka.app.data.preferences.PitakaPreferences
 import com.pitaka.app.data.repository.BillRepository
 import com.pitaka.app.data.repository.DebtRepository
+import com.pitaka.app.data.repository.LabelRepository
 import com.pitaka.app.data.repository.SettingsRepository
 import com.pitaka.app.data.repository.TransactionRepository
 import com.pitaka.app.data.repository.WalletRepository
@@ -41,6 +42,7 @@ class QuickAddViewModelTest {
     private lateinit var walletRepository: WalletRepository
     private lateinit var transactionRepository: TransactionRepository
     private lateinit var debtRepository: DebtRepository
+    private lateinit var labelRepository: LabelRepository
     private lateinit var settingsRepository: SettingsRepository
     private lateinit var observeHomeOverview: ObserveHomeOverviewUseCase
     private lateinit var feedbackBus: UiFeedbackBus
@@ -63,6 +65,7 @@ class QuickAddViewModelTest {
         walletRepository = WalletRepository(database)
         transactionRepository = TransactionRepository(database)
         debtRepository = DebtRepository(database)
+        labelRepository = LabelRepository(database)
         settingsRepository = SettingsRepository(PitakaPreferences(context))
         observeHomeOverview = ObserveHomeOverviewUseCase(
             walletRepository = walletRepository,
@@ -83,6 +86,7 @@ class QuickAddViewModelTest {
             settingsRepository = settingsRepository,
             feedbackBus = feedbackBus,
             debtRepository = debtRepository,
+            labelRepository = labelRepository,
         )
     }
 
@@ -178,5 +182,60 @@ class QuickAddViewModelTest {
         val created = walletRepository.observeCategories(CategoryDirection.EXPENSE).first()
             .first { it.id == createdId }
         assertEquals("Grab", created.name)
+    }
+
+    @Test
+    fun saveExpenseWithKkbSplit_extractsHashtagsCleansNotesAndAttachesLabels() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_GCASH_ID, 100_000L)
+
+        val result = quickAddViewModel.saveExpenseWithKkbSplit(
+            walletId = StarterDataSeeder.WALLET_GCASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 60_000L,
+            note = "Samgyup #barkada #friday",
+            occurredAtMillis = dec14Millis,
+            splitPersonName = "Marco",
+            splitShareCentavos = 30_000L,
+        )
+        assertTrue(result.isSuccess)
+
+        val txns = transactionRepository.observeAllTransactions().first()
+        val savedTx = txns.single()
+        assertEquals("Samgyup", savedTx.note)
+
+        val debt = debtRepository.observeDebtsWithBalances().first().single()
+        assertEquals("KKB: Samgyup", debt.debt.note)
+
+        val labelsByTx = labelRepository.observeLabelsByTransactionId().first()
+        val attachedNames = labelsByTx[savedTx.id].orEmpty().map { it.name }.toSet()
+        assertEquals(setOf("barkada", "friday"), attachedNames)
+    }
+
+    @Test
+    fun saveExpenseWithKkbSplit_tagOnlyNoteFallsBackDebtNoteWithoutHashtags() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_GCASH_ID, 100_000L)
+
+        val result = quickAddViewModel.saveExpenseWithKkbSplit(
+            walletId = StarterDataSeeder.WALLET_GCASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 40_000L,
+            note = "#barkada",
+            occurredAtMillis = dec14Millis,
+            splitPersonName = "Marco",
+            splitShareCentavos = 20_000L,
+        )
+        assertTrue(result.isSuccess)
+
+        val savedTx = transactionRepository.observeAllTransactions().first().single()
+        assertEquals("", savedTx.note)
+
+        val debt = debtRepository.observeDebtsWithBalances().first().single()
+        assertTrue("Debt note should not retain hashtag: ${debt.debt.note}", !debt.debt.note.contains("#"))
+        assertTrue("Debt note should start with KKB: ${debt.debt.note}", debt.debt.note.startsWith("KKB: "))
+
+        val attachedNames = labelRepository.observeLabelsByTransactionId().first()[savedTx.id].orEmpty().map { it.name }.toSet()
+        assertEquals(setOf("barkada"), attachedNames)
     }
 }

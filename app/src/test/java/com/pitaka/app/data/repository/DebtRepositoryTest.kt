@@ -92,7 +92,7 @@ class DebtRepositoryTest {
             occurredAtMillis = dec14Millis,
         )
 
-        val overview = observeHomeOverview.observeLedgerOverview(dec2026).first()
+        val overview = observeHomeOverview.observeLedgerOverview(dec2026, ZoneOffset.UTC).first()
         assertEquals(100_000L, overview.totalMoneyCentavos)
         assertEquals(0L, overview.monthlySummary.incomeCentavos)
         assertEquals(0L, overview.monthlySummary.expenseCentavos)
@@ -146,7 +146,7 @@ class DebtRepositoryTest {
         assertEquals(65_000L, wallets.getValue(StarterDataSeeder.WALLET_GCASH_ID).balanceCentavos)
         assertEquals(50_000L, wallets.getValue(StarterDataSeeder.WALLET_CASH_ID).balanceCentavos)
 
-        val summary = transactionRepository.observeMonthlySummary(dec2026).first()
+        val summary = transactionRepository.observeMonthlySummary(dec2026, ZoneOffset.UTC).first()
         assertEquals(0L, summary.incomeCentavos)
         assertEquals(0L, summary.expenseCentavos)
 
@@ -227,7 +227,7 @@ class DebtRepositoryTest {
         assertEquals(75_000L, wallets.getValue(StarterDataSeeder.WALLET_CASH_ID).balanceCentavos)
         assertEquals(80_000L, wallets.getValue(StarterDataSeeder.WALLET_GCASH_ID).balanceCentavos)
 
-        val summary = transactionRepository.observeMonthlySummary(dec2026).first()
+        val summary = transactionRepository.observeMonthlySummary(dec2026, ZoneOffset.UTC).first()
         assertEquals(0L, summary.incomeCentavos)
         assertEquals(0L, summary.expenseCentavos)
     }
@@ -289,5 +289,180 @@ class DebtRepositoryTest {
         val reopened = debtRepository.observeDebtsWithBalances().first().first()
         assertEquals(DebtStatus.OPEN, reopened.debt.status)
         assertEquals(50_000L, reopened.remainingCentavos)
+    }
+
+    @Test
+    fun deleteDebt_preservesKkbOriginExpenseAndWalletBalance() = runTest {
+        database.walletDao().updateOpeningBalance(StarterDataSeeder.WALLET_CASH_ID, 100_000L)
+
+        val (expenseTxId, kkbDebtId) = transactionRepository.recordExpenseWithKkbSplit(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 40_000L,
+            note = "Samgyup with Juan",
+            occurredAtMillis = dec14Millis,
+            splitPersonName = "Juan",
+            splitShareCentavos = 20_000L,
+            debtNote = "KKB: Samgyup",
+        )
+        debtRepository.recordDebtPayment(
+            debtId = kkbDebtId,
+            amountCentavos = 10_000L,
+            walletId = StarterDataSeeder.WALLET_GCASH_ID,
+            note = "Partial KKB payback",
+            paidAtMillis = dec14Millis,
+        )
+
+        debtRepository.deleteDebt(kkbDebtId)
+
+        assertEquals(null, database.debtDao().getDebtById(kkbDebtId))
+        val preservedExpense = requireNotNull(database.transactionDao().getById(expenseTxId))
+        assertEquals(40_000L, preservedExpense.amountCentavos)
+
+        val wallets = walletRepository.observeWalletBalances().first().associateBy { it.wallet.id }
+        assertEquals(60_000L, wallets.getValue(StarterDataSeeder.WALLET_CASH_ID).balanceCentavos)
+        assertEquals(0L, wallets.getValue(StarterDataSeeder.WALLET_GCASH_ID).balanceCentavos)
+
+        val summary = transactionRepository.observeMonthlySummary(dec2026, ZoneOffset.UTC).first()
+        assertEquals(40_000L, summary.expenseCentavos)
+    }
+
+    @Test
+    fun deleteDebt_removesDirectDebtOriginTransactionsAndRevertsWalletBalances() = runTest {
+        database.walletDao().updateOpeningBalance(StarterDataSeeder.WALLET_CASH_ID, 100_000L)
+        database.walletDao().updateOpeningBalance(StarterDataSeeder.WALLET_GCASH_ID, 50_000L)
+
+        val lentDebtId = debtRepository.recordDebt(
+            personName = "Marco Cruz",
+            direction = DebtDirection.OWED_TO_ME,
+            principalCentavos = 30_000L,
+            dueEpochDay = null,
+            note = "Lent cash",
+            updateWalletBalance = true,
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            occurredAtMillis = dec14Millis,
+        )
+        val borrowedDebtId = debtRepository.recordDebt(
+            personName = "Ana Santos",
+            direction = DebtDirection.I_OWE,
+            principalCentavos = 25_000L,
+            dueEpochDay = null,
+            note = "Borrowed GCash",
+            updateWalletBalance = true,
+            walletId = StarterDataSeeder.WALLET_GCASH_ID,
+            occurredAtMillis = dec14Millis,
+        )
+        val lentOriginId = requireNotNull(database.debtDao().getDebtById(lentDebtId)?.originTransactionId)
+        val borrowedOriginId = requireNotNull(database.debtDao().getDebtById(borrowedDebtId)?.originTransactionId)
+
+        debtRepository.deleteDebt(lentDebtId)
+        debtRepository.deleteDebt(borrowedDebtId)
+
+        assertEquals(null, database.transactionDao().getById(lentOriginId))
+        assertEquals(null, database.transactionDao().getById(borrowedOriginId))
+        val wallets = walletRepository.observeWalletBalances().first().associateBy { it.wallet.id }
+        assertEquals(100_000L, wallets.getValue(StarterDataSeeder.WALLET_CASH_ID).balanceCentavos)
+        assertEquals(50_000L, wallets.getValue(StarterDataSeeder.WALLET_GCASH_ID).balanceCentavos)
+    }
+
+    @Test
+    fun observePaymentsForDebts_handlesEmptyBatchAndLargeChunkedLists() = runTest {
+        assertEquals(emptyMap<String, List<com.pitaka.app.domain.model.DebtPayment>>(), debtRepository.observePaymentsForDebts(emptyList()).first())
+
+        val debtA = debtRepository.recordDebt(
+            personName = "Ana",
+            direction = DebtDirection.I_OWE,
+            principalCentavos = 50_000L,
+            dueEpochDay = null,
+            note = "Debt A",
+            updateWalletBalance = false,
+            walletId = null,
+            occurredAtMillis = dec14Millis,
+        )
+        val debtB = debtRepository.recordDebt(
+            personName = "Ben",
+            direction = DebtDirection.OWED_TO_ME,
+            principalCentavos = 30_000L,
+            dueEpochDay = null,
+            note = "Debt B",
+            updateWalletBalance = false,
+            walletId = null,
+            occurredAtMillis = dec14Millis,
+        )
+        debtRepository.recordDebtPayment(
+            debtId = debtA,
+            amountCentavos = 10_000L,
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            note = "P1",
+            paidAtMillis = dec14Millis + 1_000L,
+        )
+        debtRepository.recordDebtPayment(
+            debtId = debtA,
+            amountCentavos = 15_000L,
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            note = "P2",
+            paidAtMillis = dec14Millis + 2_000L,
+        )
+
+        val batched = debtRepository.observePaymentsForDebts(listOf(debtA, debtB)).first()
+        assertEquals(2, batched.getValue(debtA).size)
+        assertEquals(15_000L, batched.getValue(debtA).first().amountCentavos)
+        assertEquals(emptyList<com.pitaka.app.domain.model.DebtPayment>(), batched.getValue(debtB))
+
+        // Verify > 900 chunking works without hitting SQLite bind parameter limit
+        val largeIdList = (1..950).map { "nonexistent_debt_$it" } + debtA + debtB
+        val chunked = debtRepository.observePaymentsForDebts(largeIdList).first()
+        assertEquals(2, chunked.getValue(debtA).size)
+        assertEquals(0, chunked.getValue(debtB).size)
+    }
+
+    @Test
+    fun deleteDebt_chunksMoreThan900PaymentsWithoutHittingSqliteBindLimit() = runTest {
+        database.walletDao().updateOpeningBalance(StarterDataSeeder.WALLET_CASH_ID, 200_000L)
+        val debtId = debtRepository.recordDebt(
+            personName = "Bulk Payer",
+            direction = DebtDirection.I_OWE,
+            principalCentavos = 100_000L,
+            dueEpochDay = null,
+            note = "Many small installments",
+            updateWalletBalance = false,
+            walletId = null,
+            occurredAtMillis = dec14Millis,
+        )
+        val payments = (1..950).map { idx ->
+            com.pitaka.app.data.local.entity.DebtPaymentEntity(
+                id = "bulk_pay_$idx",
+                debtId = debtId,
+                amountCentavos = 100L,
+                paidAtMillis = dec14Millis + idx * 1_000L,
+                note = "Installment #$idx",
+            )
+        }
+        val txns = payments.map { p ->
+            com.pitaka.app.data.local.entity.TransactionEntity(
+                id = "bulk_tx_${p.id}",
+                type = com.pitaka.app.domain.model.TransactionType.DEBT_REPAYMENT_OUT,
+                amountCentavos = p.amountCentavos,
+                walletId = StarterDataSeeder.WALLET_CASH_ID,
+                categoryId = null,
+                transferGroupId = null,
+                billOccurrenceId = null,
+                debtPaymentId = p.id,
+                note = p.note,
+                occurredAtMillis = p.paidAtMillis,
+                createdAtMillis = p.paidAtMillis,
+            )
+        }
+        database.debtDao().insertPayments(payments)
+        database.transactionDao().insertAll(txns)
+
+        // Must chunk paymentIds in batches of 900 without throwing SQLiteException (too many SQL variables)
+        debtRepository.deleteDebt(debtId)
+
+        assertEquals(null, database.debtDao().getDebtById(debtId))
+        assertEquals(0, database.debtDao().getPaymentsForDebt(debtId).size)
+        val cashAfter = walletRepository.observeWalletBalances().first()
+            .first { it.wallet.id == StarterDataSeeder.WALLET_CASH_ID }.balanceCentavos
+        assertEquals(200_000L, cashAfter)
     }
 }
