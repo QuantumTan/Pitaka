@@ -41,6 +41,126 @@
         </receiver>
 
         <receiver
+            android:name=".ui.widget.PesoGlanceWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_label_peso_glance">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_peso_glance" />
+        </receiver>
+
+        <receiver
+            android:name=".ui.widget.ResiboWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_label_resibo">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_resibo" />
+        </receiver>
+
+        <receiver
+            android:name=".ui.widget.AlkansyaWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_label_alkansya">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_alkansya" />
+        </receiver>
+
+        <receiver
+            android:name=".ui.widget.KwadernoDuesWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_label_kwaderno">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_kwaderno" />
+        </receiver>
+
+        <receiver
+            android:name=".ui.widget.UtangLedgerWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_label_utang">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_utang" />
+        </receiver>
+
+        <receiver
+            android:name=".ui.widget.StreakWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_label_streak">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_streak" />
+        </receiver>
+
+        <receiver
+            android:name=".ui.widget.SweldoWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_label_sweldo">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_sweldo" />
+        </receiver>
+
+        <receiver
+            android:name=".ui.widget.LinggoBarsWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_label_linggo">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_linggo" />
+        </receiver>
+
+        <receiver
+            android:name=".ui.widget.BudgetRingWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_label_budget">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_budget" />
+        </receiver>
+
+        <receiver
+            android:name=".ui.widget.DockWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_label_dock">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_dock" />
+        </receiver>
+
+        <receiver
             android:name=".data.update.ApkInstallResultReceiver"
             android:exported="false" />
 

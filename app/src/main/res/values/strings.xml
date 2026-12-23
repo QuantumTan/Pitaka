@@ -5,4 +5,61 @@
     <string name="widget_default_balance">₱0.00</string>
     <string name="widget_empty_today">No gastos yet today</string>
     <string name="widget_add_button">+ Add</string>
+
+    <!-- Widget family labels & descriptions -->
+    <string name="widget_label_peso_glance">Pitaka Peso Glance</string>
+    <string name="widget_desc_peso_glance">Everyday balance and today\'s spending at a glance.</string>
+
+    <string name="widget_label_resibo">Pitaka Resibo Today</string>
+    <string name="widget_desc_resibo">Today\'s spending slip with your latest entries.</string>
+
+    <string name="widget_label_alkansya">Pitaka Alkansya</string>
+    <string name="widget_desc_alkansya">Track your top savings goal in a fillable clay vessel.</string>
+
+    <string name="widget_label_kwaderno">Pitaka Kwaderno Dues</string>
+    <string name="widget_desc_kwaderno">Upcoming bills and utang due in the next 14 days.</string>
+
+    <string name="widget_label_utang">Pitaka Utang Ledger</string>
+    <string name="widget_desc_utang">See what is owed to you and what you owe.</string>
+
+    <string name="widget_label_streak">Pitaka Tsek Streak</string>
+    <string name="widget_desc_streak">Your daily check-in streak over the last 7 days.</string>
+
+    <string name="widget_label_sweldo">Pitaka Sweldo Countdown</string>
+    <string name="widget_desc_sweldo">Days until your next payday and balance left after bills.</string>
+
+    <string name="widget_label_linggo">Pitaka Linggo Bars</string>
+    <string name="widget_desc_linggo">Your 7-day spending rhythm with today highlighted.</string>
+
+    <string name="widget_label_budget">Pitaka Budget Ring</string>
+    <string name="widget_desc_budget">Monthly budget progress and what is left to spend.</string>
+
+    <string name="widget_label_dock">Pitaka Dock</string>
+    <string name="widget_desc_dock">Quick shortcuts to Add, Ledger, Bills, and Alkansya.</string>
+
+    <!-- Shared widget copy -->
+    <string name="widget_locked_amount">₱ ••••••</string>
+    <string name="widget_locked_subtitle">Locked. Tap to open.</string>
+    <string name="widget_resibo_header">RESIBO</string>
+    <string name="widget_spent_today">spent today</string>
+    <string name="widget_resibo_empty">No gastos yet today. Tap to log.</string>
+    <string name="widget_alkansya_label">Alkansya</string>
+    <string name="widget_alkansya_empty">No savings goals yet. Tap to start.</string>
+    <string name="widget_dues_title">Due soon</string>
+    <string name="widget_dues_empty">Walang bayarin in the next 14 days.</string>
+    <string name="widget_utang_title">Utang ledger</string>
+    <string name="widget_utang_owed_to_you">Owed to you</string>
+    <string name="widget_utang_you_owe">You owe</string>
+    <string name="widget_utang_all_settled">All settled</string>
+    <string name="widget_streak_label">day streak</string>
+    <string name="widget_streak_empty">Log today to start</string>
+    <string name="widget_sweldo_label">Sweldo in</string>
+    <string name="widget_sweldo_empty">No payday forecast yet. Tap to plan.</string>
+    <string name="widget_linggo_title">This week</string>
+    <string name="widget_linggo_empty">No gastos this week</string>
+    <string name="widget_budget_title">Monthly budget</string>
+    <string name="widget_budget_empty">No budget set. Tap to set one.</string>
+    <string name="widget_dock_ledger">Ledger</string>
+    <string name="widget_dock_bills">Bills</string>
+    <string name="widget_dock_alkansya">Alkansya</string>
 </resources>

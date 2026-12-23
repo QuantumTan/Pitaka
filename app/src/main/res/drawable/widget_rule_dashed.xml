@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="240dp"
+    android:height="2dp"
+    android:viewportWidth="240"
+    android:viewportHeight="2">
+    <path
+        android:strokeColor="@color/widget_resibo_border"
+        android:strokeWidth="1.2"
+        android:pathData="M0,1 H6 M12,1 H18 M24,1 H30 M36,1 H42 M48,1 H54 M60,1 H66 M72,1 H78 M84,1 H90 M96,1 H102 M108,1 H114 M120,1 H126 M132,1 H138 M144,1 H150 M156,1 H162 M168,1 H174 M180,1 H186 M192,1 H198 M204,1 H210 M216,1 H222 M228,1 H234" />
+</vector>

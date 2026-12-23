@@ -10,4 +10,21 @@
     <color name="widget_text_secondary">#545C6C</color>
     <color name="widget_button_bg">#1E52E8</color>
     <color name="widget_button_fg">#FFFFFF</color>
+    <color name="widget_resibo_paper">#FFFDF7</color>
+    <color name="widget_resibo_border">#DCD6C8</color>
+    <color name="widget_positive">#0B6F3B</color>
+    <color name="widget_positive_bg">#E6F4EC</color>
+    <color name="widget_negative">#BE281E</color>
+    <color name="widget_negative_bg">#FBEAE8</color>
+    <color name="widget_warning">#9B4E00</color>
+    <color name="widget_warning_bg">#FDF2E3</color>
+    <color name="widget_clay">#8C4122</color>
+    <color name="widget_clay_fill">#C26B3E</color>
+    <color name="widget_clay_track">#EFECE4</color>
+    <color name="widget_rule">#E4DFD3</color>
+    <color name="widget_margin_red">#D89A96</color>
+    <color name="widget_muted_bar">#D8D3C7</color>
+    <color name="widget_track">#EFECE4</color>
+    <color name="widget_calendar_header">#EFECE4</color>
+    <color name="widget_dock_item_bg">#EFECE4</color>
 </resources>

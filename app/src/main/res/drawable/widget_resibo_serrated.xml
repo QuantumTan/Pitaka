@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="240dp"
+    android:height="10dp"
+    android:viewportWidth="240"
+    android:viewportHeight="10">
+    <path
+        android:fillColor="@color/widget_resibo_paper"
+        android:pathData="M0,0 L240,0 L240,2 L230,9 L220,2 L210,9 L200,2 L190,9 L180,2 L170,9 L160,2 L150,9 L140,2 L130,9 L120,2 L110,9 L100,2 L90,9 L80,2 L70,9 L60,2 L50,9 L40,2 L30,9 L20,2 L10,9 L0,2 Z" />
+    <path
+        android:strokeColor="@color/widget_resibo_border"
+        android:strokeWidth="1"
+        android:pathData="M0,2 L10,9 L20,2 L30,9 L40,2 L50,9 L60,2 L70,9 L80,2 L90,9 L100,2 L110,9 L120,2 L130,9 L140,2 L150,9 L160,2 L170,9 L180,2 L190,9 L200,2 L210,9 L220,2 L230,9 L240,2" />
+</vector>

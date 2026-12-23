@@ -3,7 +3,6 @@ package com.pitaka.app.ui.widget
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
@@ -134,18 +133,7 @@ class PitakaQuickWidgetProvider : AppWidgetProvider() {
 
     companion object {
         fun requestUpdate(context: Context) {
-            runCatching {
-                val manager = AppWidgetManager.getInstance(context)
-                val component = ComponentName(context, PitakaQuickWidgetProvider::class.java)
-                val ids = manager.getAppWidgetIds(component)
-                if (ids.isNotEmpty()) {
-                    val intent = Intent(context, PitakaQuickWidgetProvider::class.java).apply {
-                        action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
-                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
-                    }
-                    context.sendBroadcast(intent)
-                }
-            }
+            PitakaWidgets.requestUpdateAll(context)
         }
     }
 }
