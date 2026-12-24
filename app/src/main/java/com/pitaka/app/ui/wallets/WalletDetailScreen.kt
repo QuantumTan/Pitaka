@@ -486,7 +486,7 @@ fun WalletDetailScreen(
                                 CategoryIcon(
                                     categoryName = entry.categoryName ?: title,
                                     transactionType = entry.type,
-                                    iconHint = entry.categoryId,
+                                    iconHint = entry.categoryId?.let { state.categoryIconsById[it] },
                                     size = 40.dp,
                                 )
                             },

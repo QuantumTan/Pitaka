@@ -711,4 +711,38 @@ class SettingsScreenTest {
             hasText("Stored locally on this phone") and hasAnyAncestor(isDialog()),
         ).assertIsDisplayed()
     }
+
+    @Test
+    fun settingsScreen_profileCardRendersInLightModeEmeraldAndDarkMode() {
+        var dark by mutableStateOf(false)
+        composeRule.setContent {
+            PitakaTheme(darkTheme = dark, palette = ThemePalette.EMERALD) {
+                SettingsScreen(
+                    themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT,
+                    themePalette = ThemePalette.EMERALD,
+                    profileDisplayName = "Melchor Dimco",
+                    walletCount = 3,
+                    goalsCount = 0,
+                    loggingStreakDays = 3,
+                    appLockEnabled = false,
+                    canUseAppLock = true,
+                    hideInRecents = false,
+                    lastBackupMillis = null,
+                    onBack = {},
+                    onSelectThemeMode = {},
+                    onToggleAppLock = {},
+                    onToggleHideInRecents = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("profile_hero_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Melchor Dimco").assertIsDisplayed()
+        composeRule.onNodeWithText("3 wallets").assertIsDisplayed()
+        composeRule.onNodeWithText("3d streak").assertIsDisplayed()
+
+        composeRule.runOnIdle { dark = true }
+        composeRule.onNodeWithTag("profile_hero_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Melchor Dimco").assertIsDisplayed()
+    }
 }

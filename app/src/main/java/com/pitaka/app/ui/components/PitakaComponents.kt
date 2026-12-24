@@ -1140,8 +1140,15 @@ val CATEGORY_ICON_OPTIONS: List<CategoryIconOption> = listOf(
     CategoryIconOption("save", "Alkansya", Icons.Rounded.Savings),
 )
 
+private val WORD_TOKEN_REGEX = Regex("[a-z]+")
+
 fun categoryVectorFor(iconHint: String?, name: String): ImageVector {
-    val key = "${iconHint.orEmpty()} $name".lowercase()
+    val hint = iconHint.orEmpty().trim().lowercase()
+    CATEGORY_ICON_OPTIONS.firstOrNull { it.key == hint }?.let { return it.icon }
+
+    val nameLower = name.trim().lowercase()
+    val nameWords = WORD_TOKEN_REGEX.findAll(nameLower).map { it.value }.toSet()
+    val key = "$hint $nameLower"
     return when {
         "restaurant" in key || "food" in key || "meal" in key || "lunch" in key || "dinner" in key -> Icons.Rounded.Restaurant
         "coffee" in key || "cafe" in key || "merienda" in key || "drink" in key -> Icons.Rounded.LocalCafe
@@ -1156,10 +1163,13 @@ fun categoryVectorFor(iconHint: String?, name: String): ImageVector {
         "cloth" in key || "apparel" in key -> Icons.Rounded.Checkroom
         "health" in key || "med" in key || "drug" in key -> Icons.Rounded.MedicalServices
         "school" in key || "tuition" in key || "book" in key || "educ" in key -> Icons.Rounded.School
-        "pet" in key || "dog" in key || "cat" in key -> Icons.Rounded.Pets
+        hint == "pets" || hint == "pet" ||
+            "pet" in nameWords || "pets" in nameWords ||
+            "dog" in nameWords || "dogs" in nameWords ||
+            "cat" in nameWords || "cats" in nameWords -> Icons.Rounded.Pets
         "fit" in key || "gym" in key || "sport" in key -> Icons.Rounded.FitnessCenter
         "movie" in key || "cinema" in key || "leisure" in key || "game" in key -> Icons.Rounded.Movie
-        "salary" in key || "payroll" in key || "work" in key -> Icons.Rounded.Work
+        "salary" in key || "payroll" in key || "work" in key || "payments" in key -> Icons.Rounded.Work
         "allowance" in key || "baon" in key || "wallet" in key -> Icons.Rounded.AccountBalanceWallet
         "gift" in key || "bonus" in key || "raket" in key -> Icons.Rounded.CardGiftcard
         "save" in key || "alkansya" in key -> Icons.Rounded.Savings

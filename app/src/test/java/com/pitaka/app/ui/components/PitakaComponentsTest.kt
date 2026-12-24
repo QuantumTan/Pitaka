@@ -8,6 +8,10 @@ import android.widget.TextView
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.Pets
+import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
@@ -488,5 +492,41 @@ class PitakaComponentsTest {
         composeRule.onNodeWithContentDescription("Pitaka static mark").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Pitaka animated mark").assertIsDisplayed()
         assertEquals(0, sheenCalls)
+    }
+
+    @Test
+    fun categoryVectorFor_doesNotMatchPawIconForCatPrefixedIdsOrSubstrings() {
+        assertEquals(
+            Icons.Rounded.AccountBalanceWallet,
+            categoryVectorFor("cat_inc_allowance", "Allowance"),
+        )
+        assertEquals(
+            Icons.Rounded.AccountBalanceWallet,
+            categoryVectorFor("account_balance_wallet", "Allowance"),
+        )
+        assertEquals(
+            Icons.Rounded.Work,
+            categoryVectorFor("cat_inc_salary", "Salary"),
+        )
+        assertEquals(
+            PitakaPesoIcon,
+            categoryVectorFor("cat_exp_other", "Other expense"),
+        )
+        assertEquals(
+            PitakaPesoIcon,
+            categoryVectorFor(null, "Vacation"),
+        )
+        assertEquals(
+            PitakaPesoIcon,
+            categoryVectorFor(null, "Catering"),
+        )
+        assertEquals(
+            Icons.Rounded.Pets,
+            categoryVectorFor("pets", "Pets"),
+        )
+        assertEquals(
+            Icons.Rounded.Pets,
+            categoryVectorFor(null, "My Cat"),
+        )
     }
 }

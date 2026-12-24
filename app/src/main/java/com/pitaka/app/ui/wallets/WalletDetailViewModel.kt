@@ -3,6 +3,7 @@ package com.pitaka.app.ui.wallets
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pitaka.app.data.repository.WalletRepository
+import com.pitaka.app.domain.model.CategoryDirection
 import com.pitaka.app.domain.model.HistoryEntry
 import com.pitaka.app.domain.model.HistoryFilter
 import com.pitaka.app.domain.model.WalletWithBalance
@@ -25,6 +26,7 @@ data class WalletDetailUiState(
     val walletItem: WalletWithBalance? = null,
     val selectedMonth: YearMonth = YearMonth.now(),
     val entries: List<HistoryEntry> = emptyList(),
+    val categoryIconsById: Map<String, String> = emptyMap(),
     val isLoading: Boolean = true,
 )
 
@@ -37,6 +39,13 @@ class WalletDetailViewModel(
 
     private val walletIdFlow = MutableStateFlow<String?>(null)
     private val selectedMonthFlow = MutableStateFlow(YearMonth.now())
+
+    private val categoryIconsFlow = combine(
+        walletRepository.observeCategories(CategoryDirection.EXPENSE),
+        walletRepository.observeCategories(CategoryDirection.INCOME),
+    ) { expCats, incCats ->
+        (expCats + incCats).associate { it.id to it.iconKey }
+    }
 
     val uiState: StateFlow<WalletDetailUiState> = combine(
         walletIdFlow,
@@ -55,13 +64,15 @@ class WalletDetailViewModel(
                     filter = HistoryFilter(walletId = walletId),
                     zoneId = zoneId,
                 ),
-            ) { active, archived, entries ->
+                categoryIconsFlow,
+            ) { active, archived, entries, categoryIconsById ->
                 val wallet = active.firstOrNull { it.wallet.id == walletId }
                     ?: archived.firstOrNull { it.wallet.id == walletId }
                 WalletDetailUiState(
                     walletItem = wallet,
                     selectedMonth = month,
                     entries = entries,
+                    categoryIconsById = categoryIconsById,
                     isLoading = false,
                 )
             }

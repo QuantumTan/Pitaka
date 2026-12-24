@@ -753,21 +753,27 @@ private fun MainSettingsPage(
             Spacer(modifier = Modifier.height(12.dp))
             val extended = PitakaThemeDefaults.colors
             val avatarTone = extended.categoryTone(profileAvatarToneIndex)
-            val hero = extended.vaultHero
-            val mintOnVault = hero.positiveAccent
-            val subtleRule = hero.onSurface.copy(alpha = 0.14f)
+            val card = extended.overviewCard
+            val onCard = MaterialTheme.colorScheme.onSurface
+            val onCardMuted = MaterialTheme.colorScheme.onSurfaceVariant
+            val subtleRule = extended.divider
+            val spineColor = MaterialTheme.colorScheme.primary.copy(
+                alpha = if (extended.isDark) 0.28f else 0.22f,
+            )
 
             Surface(
                 shape = MaterialTheme.shapes.large,
-                color = hero.surface,
-                border = BorderStroke(1.dp, hero.border),
-                modifier = Modifier.fillMaxWidth(),
+                color = card.surface,
+                border = BorderStroke(1.dp, card.border),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_hero_card"),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .passbookSpineCraft()
+                            .passbookSpineCraft(stitchColor = spineColor)
                             .padding(start = 24.dp, end = 16.dp, top = 18.dp, bottom = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -785,7 +791,7 @@ private fun MainSettingsPage(
                             ) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = hero.chipSurface,
+                                    color = extended.control,
                                     border = BorderStroke(1.dp, subtleRule),
                                 ) {
                                     Row(
@@ -796,13 +802,13 @@ private fun MainSettingsPage(
                                         Icon(
                                             imageVector = Icons.Outlined.Edit,
                                             contentDescription = null,
-                                            tint = hero.onSurface,
+                                            tint = onCard,
                                             modifier = Modifier.size(14.dp),
                                         )
                                         Text(
                                             text = "Edit",
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = hero.onSurface,
+                                            color = onCard,
                                             maxLines = 1,
                                             softWrap = false,
                                         )
@@ -825,7 +831,7 @@ private fun MainSettingsPage(
                                         initials = initials,
                                         tone = avatarTone,
                                         isDark = extended.isDark,
-                                        onDarkHero = true,
+                                        onDarkHero = false,
                                         size = 52.dp,
                                     )
                                     Column(
@@ -835,14 +841,14 @@ private fun MainSettingsPage(
                                         Text(
                                             text = displayTitle,
                                             style = MaterialTheme.typography.titleLarge,
-                                            color = hero.onSurface,
+                                            color = onCard,
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
                                             text = displaySubtitle,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = hero.onSurfaceMuted,
+                                            color = onCardMuted,
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
                                         )
@@ -850,7 +856,7 @@ private fun MainSettingsPage(
                                             Text(
                                                 text = "Since $memberSinceLabel",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = hero.onSurfaceMuted,
+                                                color = onCardMuted,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
@@ -869,7 +875,7 @@ private fun MainSettingsPage(
                                     initials = initials,
                                     tone = avatarTone,
                                     isDark = extended.isDark,
-                                    onDarkHero = true,
+                                    onDarkHero = false,
                                     size = 52.dp,
                                 )
 
@@ -880,14 +886,14 @@ private fun MainSettingsPage(
                                     Text(
                                         text = displayTitle,
                                         style = MaterialTheme.typography.titleLarge,
-                                        color = hero.onSurface,
+                                        color = onCard,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
                                         text = displaySubtitle,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = hero.onSurfaceMuted,
+                                        color = onCardMuted,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -895,7 +901,7 @@ private fun MainSettingsPage(
                                         Text(
                                             text = "Since $memberSinceLabel",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = hero.onSurfaceMuted,
+                                            color = onCardMuted,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
@@ -917,7 +923,7 @@ private fun MainSettingsPage(
                     FlowRow(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(hero.footerSurface)
+                            .background(card.footerSurface)
                             .padding(start = 24.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -925,26 +931,26 @@ private fun MainSettingsPage(
                     ) {
                         PassbookSummaryPill(
                             text = if (walletCount == 1) "1 wallet" else "$walletCount wallets",
-                            contentColor = hero.onSurface,
-                            containerColor = hero.chipSurface,
-                            borderColor = subtleRule,
+                            contentColor = onCard,
+                            containerColor = card.surface,
+                            borderColor = card.border,
                             onClickLabel = "Open wallets",
                             onClick = onOpenWallets,
                         )
                         PassbookSummaryPill(
                             text = if (goalsCount == 1) "1 goal" else "$goalsCount goals",
-                            contentColor = hero.onSurface,
-                            containerColor = hero.chipSurface,
-                            borderColor = subtleRule,
+                            contentColor = onCard,
+                            containerColor = card.surface,
+                            borderColor = card.border,
                             onClickLabel = "Open savings goals",
                             onClick = onOpenSavings,
                         )
                         if (showLoggingStreak && loggingStreakDays > 0) {
                             PassbookSummaryPill(
                                 text = "${loggingStreakDays}d streak",
-                                contentColor = mintOnVault,
-                                containerColor = hero.surface,
-                                borderColor = subtleRule,
+                                contentColor = extended.positive,
+                                containerColor = extended.positiveContainer,
+                                borderColor = extended.positive.copy(alpha = 0.24f),
                                 leadingIcon = Icons.Outlined.EventAvailable,
                                 onClickLabel = null,
                                 onClick = null,
