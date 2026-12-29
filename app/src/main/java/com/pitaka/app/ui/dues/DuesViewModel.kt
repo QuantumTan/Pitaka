@@ -288,6 +288,12 @@ class DuesViewModel(
         feedbackBus.emit(if (dueEpochDay == null) "Due date cleared" else "Due date updated")
     }
 
+    suspend fun updateDebtNote(debtId: String, note: String): Result<Unit> = suspendRunCatching {
+        val cleaned = note.trim()
+        debtRepository.updateDebtNote(debtId, cleaned)
+        feedbackBus.emit(if (cleaned.isEmpty()) "Note cleared" else "Note updated")
+    }
+
     suspend fun deleteDebtPayment(paymentId: String): Result<Unit> = suspendRunCatching {
         debtRepository.deleteDebtPayment(paymentId)
         feedbackBus.emit("Payment deleted")

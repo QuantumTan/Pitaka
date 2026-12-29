@@ -420,4 +420,38 @@ class DuesViewModelTest {
             collectJob.cancel()
         }
     }
+
+    @Test
+    fun updateDebtNote_persistsTrimmedNoteAndEmitsFeedbackMessages() = runBlocking {
+        val debtId = debtRepository.recordDebt(
+            personName = "Mark",
+            direction = DebtDirection.I_OWE,
+            principalCentavos = 40_000L,
+            dueEpochDay = null,
+            note = "",
+            updateWalletBalance = false,
+            walletId = null,
+            occurredAtMillis = 1_700_000_000_000L,
+        )
+
+        val messages = mutableListOf<String>()
+        val collectJob = launch(UnconfinedTestDispatcher()) {
+            feedbackBus.events.collect { event ->
+                if (event is FeedbackEvent.ShowMessage) {
+                    messages.add(event.message)
+                }
+            }
+        }
+        try {
+            assertTrue(viewModel.updateDebtNote(debtId, "  Shared ramen  ").isSuccess)
+            assertEquals("Shared ramen", database.debtDao().getDebtById(debtId)?.note)
+
+            assertTrue(viewModel.updateDebtNote(debtId, "   ").isSuccess)
+            assertEquals("", database.debtDao().getDebtById(debtId)?.note)
+
+            assertEquals(listOf("Note updated", "Note cleared"), messages)
+        } finally {
+            collectJob.cancel()
+        }
+    }
 }

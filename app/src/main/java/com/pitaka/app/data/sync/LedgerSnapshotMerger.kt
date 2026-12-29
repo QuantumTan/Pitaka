@@ -533,7 +533,15 @@ object LedgerSnapshotMerger {
         for ((groupId, groupTxns) in transferGroups) {
             val hasOut = groupTxns.any { it.type == TransactionType.TRANSFER_OUT.name }
             val hasIn = groupTxns.any { it.type == TransactionType.TRANSFER_IN.name }
-            if (hasOut && hasIn) continue
+            if (hasOut && hasIn) {
+                val canonicalArchived = groupTxns.first { it.type == TransactionType.TRANSFER_OUT.name }.isArchived
+                for (leg in groupTxns) {
+                    if (leg.isArchived != canonicalArchived) {
+                        transactions[leg.id] = leg.copy(isArchived = canonicalArchived)
+                    }
+                }
+                continue
+            }
 
             val missingTypes = buildSet {
                 if (!hasOut) add(TransactionType.TRANSFER_OUT.name)
@@ -556,6 +564,16 @@ object LedgerSnapshotMerger {
                             debtPaymentId = cleanDp,
                             billOccurrenceId = cleanBo,
                         )
+                    }
+                }
+                val finalGroupTxns = transactions.values.filter { it.transferGroupId == groupId }
+                val outLeg = finalGroupTxns.firstOrNull { it.type == TransactionType.TRANSFER_OUT.name }
+                if (outLeg != null) {
+                    val canonicalArchived = outLeg.isArchived
+                    for (leg in finalGroupTxns) {
+                        if (leg.isArchived != canonicalArchived) {
+                            transactions[leg.id] = leg.copy(isArchived = canonicalArchived)
+                        }
                     }
                 }
             } else {

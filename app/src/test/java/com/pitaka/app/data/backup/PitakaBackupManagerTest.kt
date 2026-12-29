@@ -578,6 +578,43 @@ class PitakaBackupManagerTest {
         assertEquals("-125.50", backupManager.formatPlainDecimal(-12_550L))
     }
 
+    @Test
+    fun backupAndRestore_preservesArchivedTransactionsAndExcludesThemFromCsv() = runTest {
+        val t0 = LocalDate.of(2026, 12, 14).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_CASH_ID, 100_000L)
+        val activeId = transactionRepository.recordExpense(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 12_000L,
+            note = "Active lunch",
+            occurredAtMillis = t0,
+        )
+        val archivedId = transactionRepository.recordExpense(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 25_000L,
+            note = "Archived dinner",
+            occurredAtMillis = t0 + 1_000L,
+        )
+        assertTrue(transactionRepository.archiveTransaction(archivedId))
+
+        // CSV must exclude archived transactions
+        val csv = backupManager.exportTransactionsCsv(ZoneOffset.UTC)
+        assertTrue(csv.contains("Active lunch"))
+        assertFalse(csv.contains("Archived dinner"))
+
+        // JSON backup must preserve archived flag across restore
+        val json = backupManager.exportJson(exportedAtMillis = t0 + 2_000L)
+        database.transactionDao().deleteAll()
+        backupManager.restoreFromJson(json)
+
+        assertEquals(88_000L, database.walletDao().getBalanceCentavos(StarterDataSeeder.WALLET_CASH_ID))
+        assertFalse(database.transactionDao().getById(activeId)!!.isArchived)
+        assertTrue(database.transactionDao().getById(archivedId)!!.isArchived)
+        assertEquals(1, transactionRepository.observeAllTransactions().first().size)
+        assertEquals(1, transactionRepository.observeArchivedTransactions().first().size)
+    }
+
     private fun parseCsvRows(csv: String): List<List<String>> {
         val rows = mutableListOf<List<String>>()
         val currentRow = mutableListOf<String>()

@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -35,6 +36,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
@@ -855,7 +857,7 @@ class QuickAddFastEntryTest {
                     categories = categories,
                     onDismiss = {},
                     onSave = { _, _, _, _, _ -> Result.success(Unit) },
-                    onSaveWithKkbSplit = { _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onSaveWithKkbSplit = { _, _, _, _, _, _, _, _ -> Result.success(Unit) },
                     onDraftChanged = { latestDraft = it },
                     todayEpochDay = liveTodayEpochDay,
                 )
@@ -885,5 +887,200 @@ class QuickAddFastEntryTest {
         composeRule.onNodeWithText("Who owes you?").performScrollTo().performTextInput("Marco")
         composeRule.waitForIdle()
         assertTrue("Typing KKB person name must trigger formHasDraft", latestDraft)
+    }
+
+    @Test
+    fun resolveKkbSplitShare_handlesPresetsAndManualAmountEdgeCases() {
+        assertEquals(
+            KkbSplitResolution.PendingTotal,
+            resolveKkbSplitShare(0L, KkbSplitMode.HALF, ""),
+        )
+        assertEquals(
+            KkbSplitResolution.Valid(25_000L),
+            resolveKkbSplitShare(50_000L, KkbSplitMode.HALF, ""),
+        )
+        assertEquals(
+            KkbSplitResolution.Valid(40_000L),
+            resolveKkbSplitShare(60_000L, KkbSplitMode.TWO_THIRDS, ""),
+        )
+        assertEquals(
+            KkbSplitResolution.Valid(45_000L),
+            resolveKkbSplitShare(60_000L, KkbSplitMode.THREE_FOURTHS, ""),
+        )
+        assertEquals(
+            KkbSplitResolution.Valid(1L),
+            resolveKkbSplitShare(1L, KkbSplitMode.HALF, ""),
+        )
+
+        assertTrue(resolveKkbSplitShare(50_000L, KkbSplitMode.MANUAL, "") is KkbSplitResolution.Invalid)
+        assertTrue(resolveKkbSplitShare(50_000L, KkbSplitMode.MANUAL, "0") is KkbSplitResolution.Invalid)
+        assertTrue(resolveKkbSplitShare(50_000L, KkbSplitMode.MANUAL, "abc") is KkbSplitResolution.Invalid)
+        assertTrue(resolveKkbSplitShare(50_000L, KkbSplitMode.MANUAL, "500.01") is KkbSplitResolution.Invalid)
+        assertEquals(
+            KkbSplitResolution.Valid(17_550L),
+            resolveKkbSplitShare(50_000L, KkbSplitMode.MANUAL, "175.50"),
+        )
+        assertEquals(
+            KkbSplitResolution.Valid(50_000L),
+            resolveKkbSplitShare(50_000L, KkbSplitMode.MANUAL, "500"),
+        )
+        assertEquals(
+            KkbSplitResolution.Valid(125_050L),
+            resolveKkbSplitShare(200_000L, KkbSplitMode.MANUAL, "1,250.50"),
+        )
+        // Before total is entered, a positive manual amount resolves cleanly
+        assertEquals(
+            KkbSplitResolution.Valid(15_000L),
+            resolveKkbSplitShare(0L, KkbSplitMode.MANUAL, "150"),
+        )
+    }
+
+    @Test
+    fun quickAdd_kkbManualAmountValidatesAndSavesExactShareFromKeypad() {
+        var savedTotal: Long? = null
+        var savedPerson: String? = null
+        var savedShare: Long? = null
+        var savedSplitNote: String? = null
+        var dismissCount = 0
+
+        composeRule.setContent {
+            PitakaTheme {
+                FastEntryForm(
+                    isExpense = true,
+                    wallets = sampleWallets,
+                    defaultWalletId = StarterIds.WALLET_CASH_ID,
+                    categories = sampleCategories,
+                    onDismiss = { dismissCount++ },
+                    onSave = { _, _, _, _, _ -> Result.success(Unit) },
+                    onSaveWithKkbSplit = { _, _, amountCentavos, _, _, splitPersonName, splitShareCentavos, splitNote ->
+                        savedTotal = amountCentavos
+                        savedPerson = splitPersonName
+                        savedShare = splitShareCentavos
+                        savedSplitNote = splitNote
+                        Result.success(Unit)
+                    },
+                )
+            }
+        }
+
+        // Enter total ₱500 and select Food
+        composeRule.onNodeWithText("5").performScrollTo().performClick()
+        composeRule.onNodeWithContentDescription("Double zero").performScrollTo().performClick()
+        composeRule.onNodeWithText("Food").performScrollTo().performClick()
+
+        // Enable Split (KKB), enter person, switch to Manual amount
+        composeRule.onNodeWithContentDescription("Split (KKB)").performScrollTo().performClick()
+        composeRule.onNodeWithText("Who owes you?").performScrollTo().performTextInput("Marco")
+        composeRule.onNodeWithText("Manual amount").performScrollTo().performClick()
+        composeRule.onNodeWithText("Manual amount").assertIsSelected()
+        composeRule.onNodeWithText("Amount they owe").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Up to ₱500.00").performScrollTo().assertIsDisplayed()
+
+        // Saving with empty manual amount is blocked with inline error
+        composeRule.onNodeWithText("Save").performScrollTo().performClick()
+        assertNull(savedShare)
+        composeRule.onNodeWithText("Enter how much they owe.").performScrollTo().assertIsDisplayed()
+
+        // Exceeding total shows immediate inline error and blocks save
+        composeRule.onNodeWithText("Amount they owe").performScrollTo().performTextInput("600")
+        composeRule.onNodeWithText("Can't exceed total (₱500.00).").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Save").performScrollTo().performClick()
+        assertNull(savedShare)
+
+        // Valid manual decimal amount + utang note clears error, updates preview, and saves exact share
+        composeRule.onNodeWithText("Amount they owe").performScrollTo().performTextReplacement("175.50")
+        composeRule.onNodeWithText("Utang note (optional)").performScrollTo().performTextInput("  Ramen + iced tea  ")
+        composeRule.onNodeWithText("Logs ₱175.50 as Owed to me in Utang (your share: ₱324.50)")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Save").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(50_000L, savedTotal)
+        assertEquals("Marco", savedPerson)
+        assertEquals(17_550L, savedShare)
+        assertEquals("Ramen + iced tea", savedSplitNote)
+        assertEquals(1, dismissCount)
+    }
+
+    @Test
+    fun quickAdd_kkbManualAmountWorksInQuickTypeMode() {
+        var savedTotal: Long? = null
+        var savedPerson: String? = null
+        var savedShare: Long? = null
+        var savedSplitNote: String? = null
+
+        composeRule.setContent {
+            PitakaTheme {
+                FastEntryForm(
+                    isExpense = true,
+                    wallets = sampleWallets,
+                    defaultWalletId = StarterIds.WALLET_CASH_ID,
+                    categories = sampleCategories,
+                    onDismiss = {},
+                    onSave = { _, _, _, _, _ -> Result.success(Unit) },
+                    onSaveWithKkbSplit = { _, _, amountCentavos, _, _, splitPersonName, splitShareCentavos, splitNote ->
+                        savedTotal = amountCentavos
+                        savedPerson = splitPersonName
+                        savedShare = splitShareCentavos
+                        savedSplitNote = splitNote
+                        Result.success(Unit)
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Type").performScrollTo().performClick()
+        composeRule.onNodeWithText("Quick type (offline)").performScrollTo().performTextInput("samgyup 500")
+        composeRule.onNodeWithText("Food").performScrollTo().performClick()
+
+        composeRule.onNodeWithContentDescription("Split (KKB)").performScrollTo().performClick()
+        composeRule.onNodeWithText("Who owes you?").performScrollTo().performTextInput("Ana")
+        composeRule.onNodeWithText("Manual amount").performScrollTo().performClick()
+        composeRule.onNodeWithText("Amount they owe").performScrollTo().performTextInput("220")
+        composeRule.onNodeWithText("Utang note (optional)").performScrollTo().performTextInput("Samgyup drinks")
+        composeRule.onNodeWithText("Log expense").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(50_000L, savedTotal)
+        assertEquals("Ana", savedPerson)
+        assertEquals(22_000L, savedShare)
+        assertEquals("Samgyup drinks", savedSplitNote)
+    }
+
+    @Test
+    fun quickAdd_kkbManualAmountTriggersDraftAndSurvivesStateRestoration() {
+        val restorationTester = StateRestorationTester(composeRule)
+        var latestDraft = false
+
+        restorationTester.setContent {
+            PitakaTheme {
+                FastEntryForm(
+                    isExpense = true,
+                    wallets = sampleWallets,
+                    defaultWalletId = StarterIds.WALLET_CASH_ID,
+                    categories = sampleCategories,
+                    onDismiss = {},
+                    onSave = { _, _, _, _, _ -> Result.success(Unit) },
+                    onSaveWithKkbSplit = { _, _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onDraftChanged = { latestDraft = it },
+                )
+            }
+        }
+
+        assertFalse(latestDraft)
+        composeRule.onNodeWithContentDescription("Split (KKB)").performScrollTo().performClick()
+        composeRule.onNodeWithText("Manual amount").performScrollTo().performClick()
+        composeRule.onNodeWithText("Amount they owe").performScrollTo().performTextInput("150")
+        composeRule.onNodeWithText("Utang note (optional)").performScrollTo().performTextInput("Taxi fare")
+        composeRule.waitForIdle()
+        assertTrue("Typing a manual KKB split amount must trigger formHasDraft", latestDraft)
+
+        restorationTester.emulateSavedInstanceStateRestore()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Manual amount").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithText("Amount they owe").performScrollTo().assertTextContains("150")
+        composeRule.onNodeWithText("Utang note (optional)").performScrollTo().assertTextContains("Taxi fare")
     }
 }

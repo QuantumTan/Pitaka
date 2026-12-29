@@ -27,5 +27,14 @@ data class HistoryUiState(
     val expenseCategories: List<Category> = emptyList(),
     val incomeCategories: List<Category> = emptyList(),
     val labels: List<LabelWithCount> = emptyList(),
+    val archivedCount: Int = 0,
+    val isLoading: Boolean = false,
+)
+
+data class ArchivedEntriesUiState(
+    val entries: List<HistoryEntry> = emptyList(),
+    val dateGroups: List<HistoryDateGroup> = emptyList(),
+    val expenseCategories: List<Category> = emptyList(),
+    val incomeCategories: List<Category> = emptyList(),
     val isLoading: Boolean = false,
 )

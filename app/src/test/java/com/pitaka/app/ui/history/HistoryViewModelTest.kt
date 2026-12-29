@@ -5,6 +5,8 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.pitaka.app.data.local.PitakaDatabase
@@ -86,7 +88,9 @@ class HistoryViewModelTest {
 
     @After
     fun tearDown() {
+        val scopeJob = viewModel.viewModelScope.coroutineContext[Job]
         viewModelStore.clear()
+        runBlocking { scopeJob?.join() }
         database.close()
         Dispatchers.resetMain()
     }
@@ -378,5 +382,83 @@ class HistoryViewModelTest {
         val transfer = restored.entries.single() as HistoryEntry.Transfer
         assertEquals(50_000L, transfer.amountCentavos)
         assertEquals(1_500L, transfer.feeCentavos)
+    }
+
+    @Test
+    fun archiveRestoreAndPermanentlyDelete_flowsUpdateCountArchiveUiStateAndEmitExpectedFeedback() = runBlocking {
+        val dec12Millis = LocalDate.of(2026, 12, 12).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val txId = transactionRepository.recordExpense(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 18_000L,
+            note = "Sisig",
+            occurredAtMillis = dec12Millis,
+        )
+        val groupId = transactionRepository.recordTransfer(
+            fromWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+            toWalletId = StarterDataSeeder.WALLET_CASH_ID,
+            amountCentavos = 40_000L,
+            feeCentavos = 1_500L,
+            note = "Withdraw",
+            occurredAtMillis = dec12Millis + 1_000L,
+        )
+
+        val before = viewModel.uiState.first { it.entries.size == 2 }
+        assertEquals(0, before.archivedCount)
+
+        // Archive single entry -> emits UndoAction.RestoreArchivedTransaction
+        val archiveSingleEvent = async(start = CoroutineStart.UNDISPATCHED) { feedbackBus.events.first() }
+        assertTrue(viewModel.archiveTransaction(txId).isSuccess)
+        val singleFeedback = archiveSingleEvent.await() as FeedbackEvent.ShowMessage
+        assertEquals("Entry archived", singleFeedback.message)
+        assertEquals(UndoAction.RestoreArchivedTransaction(txId), singleFeedback.undoAction)
+
+        // Undo restores single entry back to Ledger
+        PerformUndoUseCase(transactionRepository).invoke(singleFeedback.undoAction!!)
+        assertEquals(2, viewModel.uiState.first { it.entries.size == 2 && it.archivedCount == 0 }.entries.size)
+
+        // Archive both single entry and transfer group -> archivedCount == 2 (transfer counts as 1)
+        val reArchiveSingleEvent = async(start = CoroutineStart.UNDISPATCHED) { feedbackBus.events.first() }
+        assertTrue(viewModel.archiveTransaction(txId).isSuccess)
+        reArchiveSingleEvent.await()
+        val archiveTransferEvent = async(start = CoroutineStart.UNDISPATCHED) { feedbackBus.events.first() }
+        assertTrue(viewModel.archiveTransferGroup(groupId).isSuccess)
+        val transferFeedback = archiveTransferEvent.await() as FeedbackEvent.ShowMessage
+        assertEquals("Transfer archived", transferFeedback.message)
+        assertEquals(UndoAction.RestoreArchivedTransferGroup(groupId), transferFeedback.undoAction)
+
+        val ledgerAfterArchive = viewModel.uiState.first { it.entries.isEmpty() && it.archivedCount == 2 }
+        assertEquals(2, ledgerAfterArchive.archivedCount)
+        val archivedState = viewModel.archivedUiState.first { it.entries.size == 2 }
+        assertEquals(2, archivedState.entries.size)
+
+        // Restore transfer from archive -> returns to Ledger, 1 entry left in Archive
+        val restoreEvent = async(start = CoroutineStart.UNDISPATCHED) { feedbackBus.events.first() }
+        assertTrue(viewModel.restoreArchivedTransferGroup(groupId).isSuccess)
+        val restoredFeedback = restoreEvent.await() as FeedbackEvent.ShowMessage
+        assertEquals("Transfer restored", restoredFeedback.message)
+        assertNull(restoredFeedback.undoAction)
+        assertEquals(1, viewModel.uiState.first { it.entries.size == 1 && it.archivedCount == 1 }.archivedCount)
+
+        // Permanently delete remaining archived single entry -> no undo, gone from DB
+        val permDeleteEvent = async(start = CoroutineStart.UNDISPATCHED) { feedbackBus.events.first() }
+        assertTrue(viewModel.permanentlyDeleteArchivedTransaction(txId).isSuccess)
+        val permFeedback = permDeleteEvent.await() as FeedbackEvent.ShowMessage
+        assertEquals("Entry permanently deleted", permFeedback.message)
+        assertNull(permFeedback.undoAction)
+        assertEquals(0, viewModel.archivedUiState.first { it.entries.isEmpty() }.entries.size)
+        assertNull(database.transactionDao().getById(txId))
+
+        // Archive transfer again, then permanentlyDeleteAllArchived -> empties archive with no undo
+        val reArchiveTransferEvent = async(start = CoroutineStart.UNDISPATCHED) { feedbackBus.events.first() }
+        assertTrue(viewModel.archiveTransferGroup(groupId).isSuccess)
+        reArchiveTransferEvent.await()
+        assertEquals(1, viewModel.archivedUiState.first { it.entries.size == 1 }.entries.size)
+        val deleteAllEvent = async(start = CoroutineStart.UNDISPATCHED) { feedbackBus.events.first() }
+        assertTrue(viewModel.permanentlyDeleteAllArchived().isSuccess)
+        val deleteAllFeedback = deleteAllEvent.await() as FeedbackEvent.ShowMessage
+        assertEquals("Deleted 1 archived entry", deleteAllFeedback.message)
+        assertNull(deleteAllFeedback.undoAction)
+        assertEquals(0, viewModel.archivedUiState.first { it.entries.isEmpty() }.entries.size)
     }
 }

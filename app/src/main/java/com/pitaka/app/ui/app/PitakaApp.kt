@@ -152,6 +152,7 @@ import com.pitaka.app.ui.components.rememberReducedMotionEnabled
 import com.pitaka.app.ui.components.tactilePress
 import com.pitaka.app.ui.dues.BillsUtangSection
 import com.pitaka.app.ui.dues.DuesViewModel
+import com.pitaka.app.ui.history.ArchivedEntriesScreen
 import com.pitaka.app.ui.history.HistoryScreen
 import com.pitaka.app.ui.history.HistoryViewModel
 import com.pitaka.app.ui.home.HomeScreen
@@ -203,6 +204,7 @@ private enum class RootDestination {
     MAIN,
     WALLETS,
     WALLET_DETAIL,
+    ARCHIVED_ENTRIES,
     SETTINGS,
     AUTH,
 }
@@ -673,6 +675,21 @@ fun PitakaApp(
                     )
                 }
 
+                RootDestination.ARCHIVED_ENTRIES -> {
+                    val archivedState by historyViewModel.archivedUiState.collectAsStateWithLifecycle()
+                    val todayEpochDay by homeViewModel.todayEpochDay.collectAsStateWithLifecycle()
+                    ArchivedEntriesScreen(
+                        state = archivedState,
+                        onBack = ::popDestination,
+                        onRestoreTransaction = historyViewModel::restoreArchivedTransaction,
+                        onRestoreTransferGroup = historyViewModel::restoreArchivedTransferGroup,
+                        onPermanentlyDeleteTransaction = historyViewModel::permanentlyDeleteArchivedTransaction,
+                        onPermanentlyDeleteTransferGroup = historyViewModel::permanentlyDeleteArchivedTransferGroup,
+                        onPermanentlyDeleteAll = historyViewModel::permanentlyDeleteAllArchived,
+                        todayEpochDay = todayEpochDay,
+                    )
+                }
+
                 RootDestination.MAIN -> {
                     saveableStateHolder.SaveableStateProvider("root_main") {
                         MainTabShell(
@@ -758,6 +775,7 @@ fun PitakaApp(
                                 selectedWalletDetailId = walletId
                                 pushDestination(RootDestination.WALLET_DETAIL)
                             },
+                            onOpenArchivedEntries = { pushDestination(RootDestination.ARCHIVED_ENTRIES) },
                             onOpenSettings = { pushDestination(RootDestination.SETTINGS) },
                             onOpenStats = { initialMonth, section ->
                                 requestedStatsSection = section
@@ -1013,6 +1031,7 @@ private fun MainTabShell(
     onOpenQuickTransfer: () -> Unit,
     onOpenWallets: () -> Unit,
     onOpenWalletDetail: (String) -> Unit,
+    onOpenArchivedEntries: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenStats: (YearMonth?, StatsSection) -> Unit,
     onSetUpRoutineSuggestion: (RoutineSuggestion) -> Unit,
@@ -1102,6 +1121,9 @@ private fun MainTabShell(
                             onSubmitSkipRoutine = homeViewModel::submitSkipRoutine,
                             onSubmitConfirmAllRoutines = homeViewModel::submitConfirmAllPendingRoutines,
                             onSubmitSkipOldRoutines = homeViewModel::submitSkipOldPendingRoutines,
+                            onArchiveTransaction = { id ->
+                                scope.launch { homeViewModel.archiveTransaction(id) }
+                            },
                             onDeleteTransaction = { id ->
                                 scope.launch { homeViewModel.deleteTransaction(id) }
                             },
@@ -1159,9 +1181,12 @@ private fun MainTabShell(
                             onClearFilters = historyViewModel::clearFilters,
                             onUpdateTransaction = historyViewModel::updateTransaction,
                             onUpdateTransactionReceipt = historyViewModel::updateTransactionReceipt,
+                            onArchiveTransaction = historyViewModel::archiveTransaction,
                             onDeleteTransaction = historyViewModel::deleteTransaction,
                             onUpdateTransferGroup = historyViewModel::updateTransferGroup,
+                            onArchiveTransferGroup = historyViewModel::archiveTransferGroup,
                             onDeleteTransferGroup = historyViewModel::deleteTransferGroup,
+                            onOpenArchivedEntries = onOpenArchivedEntries,
                             onOpenInsights = { onOpenStats(historyState.selectedMonth, StatsSection.CASHFLOW) },
                             onOpenQuickAdd = onOpenQuickAdd,
                             todayEpochDay = todayEpochDay,
@@ -1212,6 +1237,7 @@ private fun MainTabShell(
                                 duesViewModel.recordDebtPayment(debtId, amount, walletId, note)
                             },
                             onUpdateDebtDueDate = duesViewModel::updateDebtDueDate,
+                            onUpdateDebtNote = duesViewModel::updateDebtNote,
                             onDeleteDebtPayment = duesViewModel::deleteDebtPayment,
                             onDeleteDebt = duesViewModel::deleteDebt,
                             onNotify = { msg -> scope.launch { container.feedbackBus.emit(msg) } },

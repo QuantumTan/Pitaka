@@ -148,6 +148,7 @@ class QuickAddViewModel(
         occurredAtMillis: Long,
         splitPersonName: String,
         splitShareCentavos: Long,
+        splitNote: String = "",
     ): Result<Unit> = runCatching {
         val cleanPerson = splitPersonName.trim()
         require(cleanPerson.isNotEmpty()) { "Enter who owes you for the KKB split" }
@@ -156,7 +157,12 @@ class QuickAddViewModel(
         val state = uiState.value
         val catName = state.expenseCategories.firstOrNull { it.id == categoryId }?.name ?: "Expense"
         val walletName = state.wallets.firstOrNull { it.wallet.id == walletId }?.wallet?.name ?: "Wallet"
-        val debtNote = if (cleanNote.isNotBlank()) "KKB: ${cleanNote.trim()}" else "KKB: $catName"
+        val cleanSplitNote = splitNote.trim()
+        val debtNote = when {
+            cleanSplitNote.isNotEmpty() -> cleanSplitNote
+            cleanNote.isNotBlank() -> "KKB: ${cleanNote.trim()}"
+            else -> "KKB: $catName"
+        }
         val receipt = pendingReceiptFileName
         val (txId, debtId) = transactionRepository.recordExpenseWithKkbSplit(
             walletId = walletId,

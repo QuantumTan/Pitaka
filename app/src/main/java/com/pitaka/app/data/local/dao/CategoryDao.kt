@@ -47,6 +47,7 @@ interface CategoryDao {
         FROM categories c
         LEFT JOIN transactions t
             ON t.categoryId = c.id
+           AND t.isArchived = 0
            AND t.type = CASE WHEN :direction = 'EXPENSE' THEN 'EXPENSE' ELSE 'INCOME' END
         WHERE c.direction = :direction
         GROUP BY c.id

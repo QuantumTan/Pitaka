@@ -37,6 +37,8 @@ data class RecentTransactionRow(
     val note: String,
     val occurredAtMillis: Long,
     val categoryIconKey: String? = null,
+    val billOccurrenceId: String? = null,
+    val debtPaymentId: String? = null,
 )
 
 data class HistoryTransactionRow(
@@ -72,6 +74,9 @@ interface TransactionDao {
 
     @Query("UPDATE transactions SET amountCentavos = :amountCentavos WHERE id = :id")
     suspend fun updateAmount(id: String, amountCentavos: Long)
+
+    @Query("UPDATE transactions SET note = :note WHERE id = :id")
+    suspend fun updateNote(id: String, note: String)
 
     @Query(
         """
@@ -116,7 +121,9 @@ interface TransactionDao {
         FROM transactions t
         INNER JOIN wallets w ON w.id = t.walletId
         LEFT JOIN categories c ON c.id = t.categoryId
-        WHERE t.occurredAtMillis >= :startMillis AND t.occurredAtMillis < :endExclusiveMillis
+        WHERE t.isArchived = 0
+          AND t.occurredAtMillis >= :startMillis
+          AND t.occurredAtMillis < :endExclusiveMillis
         ORDER BY t.occurredAtMillis DESC, t.createdAtMillis DESC
         """,
     )
@@ -142,12 +149,51 @@ interface TransactionDao {
         FROM transactions t
         INNER JOIN wallets w ON w.id = t.walletId
         LEFT JOIN categories c ON c.id = t.categoryId
+        WHERE t.isArchived = 0
         ORDER BY t.occurredAtMillis DESC, t.createdAtMillis DESC
         """,
     )
     fun observeAll(): Flow<List<HistoryTransactionRow>>
 
-    @Query("SELECT occurredAtMillis FROM transactions WHERE occurredAtMillis < :endExclusiveMillis")
+    @Query(
+        """
+        SELECT
+            t.id AS id,
+            t.type AS type,
+            t.amountCentavos AS amountCentavos,
+            t.walletId AS walletId,
+            w.name AS walletName,
+            t.categoryId AS categoryId,
+            c.name AS categoryName,
+            t.transferGroupId AS transferGroupId,
+            t.billOccurrenceId AS billOccurrenceId,
+            t.debtPaymentId AS debtPaymentId,
+            t.note AS note,
+            t.occurredAtMillis AS occurredAtMillis,
+            t.createdAtMillis AS createdAtMillis,
+            t.receiptFileName AS receiptFileName
+        FROM transactions t
+        INNER JOIN wallets w ON w.id = t.walletId
+        LEFT JOIN categories c ON c.id = t.categoryId
+        WHERE t.isArchived = 1
+        ORDER BY t.occurredAtMillis DESC, t.createdAtMillis DESC
+        """,
+    )
+    fun observeArchived(): Flow<List<HistoryTransactionRow>>
+
+    @Query("UPDATE transactions SET isArchived = :isArchived WHERE id = :id")
+    suspend fun setArchivedById(id: String, isArchived: Boolean)
+
+    @Query("UPDATE transactions SET isArchived = :isArchived WHERE transferGroupId = :transferGroupId")
+    suspend fun setArchivedByTransferGroup(transferGroupId: String, isArchived: Boolean)
+
+    @Query("SELECT * FROM transactions WHERE isArchived = 1 ORDER BY occurredAtMillis DESC, createdAtMillis DESC")
+    suspend fun getAllArchived(): List<TransactionEntity>
+
+    @Query("DELETE FROM transactions WHERE isArchived = 1")
+    suspend fun deleteAllArchived()
+
+    @Query("SELECT occurredAtMillis FROM transactions WHERE isArchived = 0 AND occurredAtMillis < :endExclusiveMillis")
     fun observeOccurredAtMillisBefore(endExclusiveMillis: Long): Flow<List<Long>>
 
     @Query("SELECT COUNT(*) FROM transactions WHERE categoryId = :categoryId")
@@ -200,6 +246,7 @@ interface TransactionDao {
         FROM transactions t
         INNER JOIN wallets w ON w.id = t.walletId
         LEFT JOIN categories c ON c.id = t.categoryId
+        WHERE t.isArchived = 0
         ORDER BY t.occurredAtMillis DESC, t.createdAtMillis DESC
         """,
     )
@@ -210,7 +257,7 @@ interface TransactionDao {
         SELECT t.*
         FROM transactions t
         INNER JOIN wallets w ON w.id = t.walletId
-        WHERE w.kind = 'SAVINGS' AND w.isArchived = 0
+        WHERE w.kind = 'SAVINGS' AND w.isArchived = 0 AND t.isArchived = 0
         ORDER BY t.occurredAtMillis ASC
         """,
     )
@@ -228,10 +275,13 @@ interface TransactionDao {
             c.iconKey AS categoryIconKey,
             t.transferGroupId AS transferGroupId,
             t.note AS note,
-            t.occurredAtMillis AS occurredAtMillis
+            t.occurredAtMillis AS occurredAtMillis,
+            t.billOccurrenceId AS billOccurrenceId,
+            t.debtPaymentId AS debtPaymentId
         FROM transactions t
         INNER JOIN wallets w ON w.id = t.walletId
         LEFT JOIN categories c ON c.id = t.categoryId
+        WHERE t.isArchived = 0
         ORDER BY t.occurredAtMillis DESC, t.createdAtMillis DESC
         LIMIT :limit
         """,
@@ -244,7 +294,9 @@ interface TransactionDao {
             COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amountCentavos ELSE 0 END), 0) AS incomeCentavos,
             COALESCE(SUM(CASE WHEN type = 'EXPENSE' THEN amountCentavos ELSE 0 END), 0) AS expenseCentavos
         FROM transactions
-        WHERE occurredAtMillis >= :startMillis AND occurredAtMillis < :endExclusiveMillis
+        WHERE isArchived = 0
+          AND occurredAtMillis >= :startMillis
+          AND occurredAtMillis < :endExclusiveMillis
         """,
     )
     fun observeMonthlyTotals(startMillis: Long, endExclusiveMillis: Long): Flow<MonthlyTotalsRow>
@@ -257,7 +309,8 @@ interface TransactionDao {
             COALESCE(SUM(t.amountCentavos), 0) AS totalCentavos
         FROM transactions t
         INNER JOIN categories c ON c.id = t.categoryId
-        WHERE t.type = 'EXPENSE'
+        WHERE t.isArchived = 0
+          AND t.type = 'EXPENSE'
           AND t.occurredAtMillis >= :startMillis
           AND t.occurredAtMillis < :endExclusiveMillis
         GROUP BY c.id
@@ -269,7 +322,9 @@ interface TransactionDao {
     @Query(
         """
         SELECT COUNT(*) FROM transactions
-        WHERE occurredAtMillis >= :startMillis AND occurredAtMillis < :endExclusiveMillis
+        WHERE isArchived = 0
+          AND occurredAtMillis >= :startMillis
+          AND occurredAtMillis < :endExclusiveMillis
         """,
     )
     suspend fun countInRange(startMillis: Long, endExclusiveMillis: Long): Int
@@ -282,7 +337,9 @@ interface TransactionDao {
             COALESCE(SUM(CASE WHEN type = 'EXPENSE' THEN 1 ELSE 0 END), 0) AS expenseCount,
             COUNT(*) AS totalCount
         FROM transactions
-        WHERE occurredAtMillis >= :startMillis AND occurredAtMillis < :endExclusiveMillis
+        WHERE isArchived = 0
+          AND occurredAtMillis >= :startMillis
+          AND occurredAtMillis < :endExclusiveMillis
         """,
     )
     suspend fun getPeriodActivity(startMillis: Long, endExclusiveMillis: Long): PeriodActivityRow
@@ -295,7 +352,8 @@ interface TransactionDao {
             COALESCE(SUM(t.amountCentavos), 0) AS totalCentavos
         FROM transactions t
         INNER JOIN categories c ON c.id = t.categoryId
-        WHERE t.type = 'EXPENSE'
+        WHERE t.isArchived = 0
+          AND t.type = 'EXPENSE'
           AND t.occurredAtMillis >= :startMillis
           AND t.occurredAtMillis < :endExclusiveMillis
         GROUP BY c.id

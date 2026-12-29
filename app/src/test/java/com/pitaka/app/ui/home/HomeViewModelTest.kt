@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.pitaka.app.data.local.PitakaDatabase
@@ -99,7 +100,9 @@ class HomeViewModelTest {
 
     @After
     fun tearDown() {
+        val scopeJob = viewModel.viewModelScope.coroutineContext[Job]
         viewModelStore.clear()
+        runBlocking { scopeJob?.join() }
         database.close()
         Dispatchers.resetMain()
     }
@@ -154,6 +157,45 @@ class HomeViewModelTest {
 
         val messageEvent = eventDeferred.await() as FeedbackEvent.ShowMessage
         val undoAction = messageEvent.undoAction as UndoAction.RestoreDeletedEntry
+
+        PerformUndoUseCase(transactionRepository).invoke(undoAction)
+
+        val restored = viewModel.uiState.first {
+            it.recentTransactions.isNotEmpty() && it.overview.monthlySummary.expenseCentavos == 15_000L
+        }
+        assertEquals(15_000L, restored.overview.monthlySummary.expenseCentavos)
+        assertEquals(txId, restored.recentTransactions.single().id)
+    }
+
+    @Test
+    fun archiveTransaction_emitsUndoAction_andPerformUndoRestoresEntryAndBalance() = runBlocking {
+        val txId = transactionRepository.recordExpense(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 15_000L,
+            note = "Dinner",
+            occurredAtMillis = dec14.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        )
+
+        val eventDeferred = async(start = CoroutineStart.UNDISPATCHED) {
+            feedbackBus.events.first()
+        }
+
+        val before = viewModel.uiState.first {
+            it.recentTransactions.isNotEmpty() && it.overview.monthlySummary.expenseCentavos == 15_000L
+        }
+        assertEquals(15_000L, before.overview.monthlySummary.expenseCentavos)
+
+        assertTrue(viewModel.archiveTransaction(txId).isSuccess)
+        val afterArchive = viewModel.uiState.first {
+            it.recentTransactions.isEmpty() && it.overview.monthlySummary.expenseCentavos == 0L
+        }
+        assertEquals(0L, afterArchive.overview.monthlySummary.expenseCentavos)
+
+        val messageEvent = eventDeferred.await() as FeedbackEvent.ShowMessage
+        assertEquals("Entry archived", messageEvent.message)
+        val undoAction = messageEvent.undoAction as UndoAction.RestoreArchivedTransaction
+        assertEquals(txId, undoAction.transactionId)
 
         PerformUndoUseCase(transactionRepository).invoke(undoAction)
 

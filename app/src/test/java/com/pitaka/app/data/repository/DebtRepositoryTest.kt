@@ -465,4 +465,44 @@ class DebtRepositoryTest {
             .first { it.wallet.id == StarterDataSeeder.WALLET_CASH_ID }.balanceCentavos
         assertEquals(200_000L, cashAfter)
     }
+
+    @Test
+    fun updateDebtNote_updatesNoteAndSyncsDirectOriginTransactionWithoutTouchingKkbExpense() = runTest {
+        database.walletDao().updateOpeningBalance(StarterDataSeeder.WALLET_CASH_ID, 200_000L)
+
+        val directDebtId = debtRepository.recordDebt(
+            personName = "Ana",
+            direction = DebtDirection.OWED_TO_ME,
+            principalCentavos = 50_000L,
+            dueEpochDay = null,
+            note = "Initial",
+            updateWalletBalance = true,
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            occurredAtMillis = dec14Millis,
+        )
+        val directOriginTxId = requireNotNull(database.debtDao().getDebtById(directDebtId)?.originTransactionId)
+
+        debtRepository.updateDebtNote(directDebtId, "  Grocery share  ")
+        assertEquals("Grocery share", database.debtDao().getDebtById(directDebtId)?.note)
+        assertEquals("Grocery share", database.transactionDao().getById(directOriginTxId)?.note)
+
+        debtRepository.updateDebtNote(directDebtId, "   ")
+        assertEquals("", database.debtDao().getDebtById(directDebtId)?.note)
+        assertEquals("", database.transactionDao().getById(directOriginTxId)?.note)
+
+        val (expenseTxId, kkbDebtId) = transactionRepository.recordExpenseWithKkbSplit(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 60_000L,
+            note = "Samgyup night",
+            occurredAtMillis = dec14Millis,
+            splitPersonName = "Juan",
+            splitShareCentavos = 25_000L,
+            debtNote = "KKB: Samgyup night",
+        )
+
+        debtRepository.updateDebtNote(kkbDebtId, "Juan's beef + iced tea")
+        assertEquals("Juan's beef + iced tea", database.debtDao().getDebtById(kkbDebtId)?.note)
+        assertEquals("Samgyup night", database.transactionDao().getById(expenseTxId)?.note)
+    }
 }

@@ -374,4 +374,16 @@ class HomeViewModel(
     }.onFailure { error ->
         feedbackBus.emit(error.message ?: "Could not delete entry")
     }
+
+    suspend fun archiveTransaction(transactionId: String): Result<Unit> = suspendRunCatching {
+        val archived = transactionRepository.archiveTransaction(transactionId)
+        if (archived) {
+            feedbackBus.emit(
+                message = "Entry archived",
+                undoAction = UndoAction.RestoreArchivedTransaction(transactionId),
+            )
+        }
+    }.onFailure { error ->
+        feedbackBus.emit(error.message ?: "Could not archive entry")
+    }
 }

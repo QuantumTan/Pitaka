@@ -1343,6 +1343,71 @@ class HomeScreenTest {
     }
 
     @Test
+    fun homeScreen_recentSheetAndSwipeOfferArchiveOrDeleteChoice() {
+        val archivedIds = mutableListOf<String>()
+        val deletedIds = mutableListOf<String>()
+        val row = RecentTransaction(
+            id = "tx_home_arc",
+            type = TransactionType.EXPENSE,
+            amountCentavos = 10_000L,
+            walletId = "w_cash",
+            walletName = "Cash",
+            categoryName = "Coffee",
+            transferGroupId = null,
+            note = "Latte",
+            occurredAtMillis = 1_765_000_000_000L,
+        )
+        val state = HomeUiState(
+            currentMonth = YearMonth.of(2026, 12),
+            overview = LedgerOverview(
+                totalMoneyCentavos = 100_000L,
+                everydayTotalCentavos = 100_000L,
+                totalSavingsCentavos = 0L,
+                monthlySummary = MonthlySummary(0L, 10_000L, emptyList()),
+            ),
+            wallets = listOf(
+                WalletWithBalance(Wallet("w_cash", "Cash", WalletKind.CASH, 100_000L), 100_000L),
+            ),
+            recentTransactions = listOf(row),
+        )
+
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                HomeScreen(
+                    state = state,
+                    contentPadding = PaddingValues(),
+                    onOpenWallets = {},
+                    onOpenSavingsTab = {},
+                    onOpenBillsUtangTab = {},
+                    onOpenHistoryTab = {},
+                    onOpenSetupBalances = {},
+                    onOpenQuickAddExpense = {},
+                    onArchiveTransaction = { archivedIds += it },
+                    onDeleteTransaction = { deletedIds += it },
+                )
+            }
+        }
+
+        // Tapping row opens RecentEntryActionSheet with Archive entry and Delete entry
+        composeRule.onNodeWithText("Coffee").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Archive entry").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("tx_home_arc"), archivedIds)
+        assertTrue(deletedIds.isEmpty())
+
+        // Swiping left opens Remove entry? choice sheet -> Delete entry deletes
+        composeRule.onNodeWithText("Coffee").performTouchInput {
+            swipeLeft(startX = right * 0.9f, endX = right * 0.1f, durationMillis = 350L)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Remove entry?").assertIsDisplayed()
+        composeRule.onNodeWithText("Delete entry").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("tx_home_arc"), deletedIds)
+    }
+
+    @Test
     fun homeScreen_pendingRoutines_delegatesToViewModelCallbacksAndRespectsBusyFlag() {
         val today = LocalDate.of(2026, 12, 17).toEpochDay()
         var confirmAllCalls = 0

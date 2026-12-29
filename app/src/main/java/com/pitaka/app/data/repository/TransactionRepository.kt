@@ -105,6 +105,12 @@ class TransactionRepository(
         }
     }
 
+    fun observeArchivedTransactions(): Flow<List<TransactionRecord>> {
+        return transactionDao.observeArchived().map { rows ->
+            rows.map { it.toDomain() }
+        }
+    }
+
     fun observeLoggedEpochDaysThrough(
         todayEpochDay: Long,
         zoneId: ZoneId = ZoneId.systemDefault(),
@@ -908,6 +914,135 @@ class TransactionRepository(
         }
         evictedReceipts.forEach { onDeleteReceiptFile(it) }
         return id
+    }
+
+    suspend fun archiveTransaction(transactionId: String): Boolean {
+        return database.withTransaction {
+            val existing = transactionDao.getById(transactionId) ?: return@withTransaction false
+            if (existing.isArchived) return@withTransaction false
+            val transferGroupId = existing.transferGroupId
+            if (transferGroupId != null) {
+                return@withTransaction archiveTransferGroupInTransaction(transferGroupId)
+            }
+            require(existing.billOccurrenceId == null) {
+                "Entries linked to a paid bill cannot be archived. Delete it to reopen the bill."
+            }
+            require(
+                existing.debtPaymentId == null &&
+                    existing.type != TransactionType.DEBT_LENT &&
+                    existing.type != TransactionType.DEBT_BORROWED,
+            ) {
+                "Entries linked to utang cannot be archived. Manage or delete them from Bills & Utang."
+            }
+            require(routineDao.getOccurrenceByTransactionId(transactionId) == null) {
+                "Entries linked to a routine cannot be archived. Delete it to reopen the routine."
+            }
+            transactionDao.setArchivedById(transactionId, isArchived = true)
+            savingsGuard.assertWithinBalance(existing.walletId)
+            true
+        }
+    }
+
+    suspend fun archiveTransferGroup(transferGroupId: String): Boolean {
+        return database.withTransaction {
+            archiveTransferGroupInTransaction(transferGroupId)
+        }
+    }
+
+    private suspend fun archiveTransferGroupInTransaction(transferGroupId: String): Boolean {
+        val txns = transactionDao.getByTransferGroup(transferGroupId)
+        if (txns.isEmpty() || txns.all { it.isArchived }) return false
+        val linkedAllocations = savingsGoalDao.getAllocationsByTransferGroup(transferGroupId)
+        require(linkedAllocations.isEmpty()) {
+            "Transfers linked to a savings goal cannot be archived. Delete the transfer instead."
+        }
+        transactionDao.setArchivedByTransferGroup(transferGroupId, isArchived = true)
+        txns.map { it.walletId }.distinct().forEach { savingsGuard.assertWithinBalance(it) }
+        return true
+    }
+
+    suspend fun restoreArchivedTransaction(transactionId: String): Boolean {
+        return database.withTransaction {
+            val existing = transactionDao.getById(transactionId) ?: return@withTransaction false
+            if (!existing.isArchived) return@withTransaction false
+            val transferGroupId = existing.transferGroupId
+            if (transferGroupId != null) {
+                return@withTransaction restoreArchivedTransferGroupInTransaction(transferGroupId)
+            }
+            transactionDao.setArchivedById(transactionId, isArchived = false)
+            savingsGuard.assertWithinBalance(existing.walletId)
+            true
+        }
+    }
+
+    suspend fun restoreArchivedTransferGroup(transferGroupId: String): Boolean {
+        return database.withTransaction {
+            restoreArchivedTransferGroupInTransaction(transferGroupId)
+        }
+    }
+
+    private suspend fun restoreArchivedTransferGroupInTransaction(transferGroupId: String): Boolean {
+        val txns = transactionDao.getByTransferGroup(transferGroupId)
+        if (txns.isEmpty() || txns.none { it.isArchived }) return false
+        transactionDao.setArchivedByTransferGroup(transferGroupId, isArchived = false)
+        txns.map { it.walletId }.distinct().forEach { savingsGuard.assertWithinBalance(it) }
+        return true
+    }
+
+    suspend fun permanentlyDeleteArchivedTransaction(transactionId: String): Boolean {
+        var deletedReceipts: List<String> = emptyList()
+        val deleted = database.withTransaction {
+            val existing = transactionDao.getById(transactionId) ?: return@withTransaction false
+            if (!existing.isArchived) return@withTransaction false
+            val transferGroupId = existing.transferGroupId
+            if (transferGroupId != null) {
+                val txns = transactionDao.getByTransferGroup(transferGroupId)
+                if (txns.isEmpty() || txns.any { !it.isArchived }) return@withTransaction false
+                deletedReceipts = txns.mapNotNull { it.receiptFileName }
+                transactionDao.deleteByTransferGroup(transferGroupId)
+                true
+            } else {
+                deletedReceipts = listOfNotNull(existing.receiptFileName)
+                transactionDao.deleteById(transactionId)
+                true
+            }
+        }
+        if (deleted) {
+            deletedReceipts.forEach { onDeleteReceiptFile(it) }
+        }
+        return deleted
+    }
+
+    suspend fun permanentlyDeleteArchivedTransferGroup(transferGroupId: String): Boolean {
+        var deletedReceipts: List<String> = emptyList()
+        val deleted = database.withTransaction {
+            val txns = transactionDao.getByTransferGroup(transferGroupId)
+            if (txns.isEmpty() || txns.any { !it.isArchived }) return@withTransaction false
+            deletedReceipts = txns.mapNotNull { it.receiptFileName }
+            transactionDao.deleteByTransferGroup(transferGroupId)
+            true
+        }
+        if (deleted) {
+            deletedReceipts.forEach { onDeleteReceiptFile(it) }
+        }
+        return deleted
+    }
+
+    suspend fun permanentlyDeleteAllArchived(): Int {
+        var deletedReceipts: List<String> = emptyList()
+        val deletedCount = database.withTransaction {
+            val archived = transactionDao.getAllArchived()
+            if (archived.isEmpty()) return@withTransaction 0
+            deletedReceipts = archived.mapNotNull { it.receiptFileName }
+            val singleCount = archived.count { it.transferGroupId == null }
+            val transferGroupCount = archived.mapNotNull { it.transferGroupId }.distinct().size
+            transactionDao.deleteAllArchived()
+            singleCount + transferGroupCount
+        }
+        if (deletedCount > 0) {
+            deletedReceipts.forEach { onDeleteReceiptFile(it) }
+        }
+        return deletedCount
     }
 
     suspend fun deleteTransferGroup(transferGroupId: String) {

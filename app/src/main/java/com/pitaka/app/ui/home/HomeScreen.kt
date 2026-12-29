@@ -148,6 +148,8 @@ import com.pitaka.app.ui.components.rememberReducedMotionEnabled
 import com.pitaka.app.ui.components.tactilePress
 import com.pitaka.app.ui.components.walletKindIcon
 import com.pitaka.app.ui.components.walletMaterialCraft
+import androidx.compose.material.icons.outlined.Inventory2
+import com.pitaka.app.ui.history.EntryRemoveChoiceSheet
 import com.pitaka.app.ui.routines.ConfirmRoutineSheet
 import com.pitaka.app.ui.theme.CategoryTone
 import com.pitaka.app.ui.theme.PitakaAmountStyles
@@ -177,6 +179,7 @@ fun HomeScreen(
     onOpenSetupBalances: () -> Unit,
     onOpenQuickAddExpense: () -> Unit,
     onDeleteTransaction: (String) -> Unit,
+    onArchiveTransaction: ((String) -> Unit)? = null,
     onOpenSettings: () -> Unit = {},
     onOpenBudgets: () -> Unit = {},
     onOpenTodayInHistory: () -> Unit = onOpenHistoryTab,
@@ -216,6 +219,7 @@ fun HomeScreen(
     var showStreakSheet by rememberSaveable { mutableStateOf(false) }
     var showCustomizeSheet by rememberSaveable { mutableStateOf(false) }
     var inspectingRowId by rememberSaveable { mutableStateOf<String?>(null) }
+    var removingRowId by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmingRoutineId by rememberSaveable { mutableStateOf<String?>(null) }
     var localRoutineActionBusy by remember { mutableStateOf(false) }
     var clearedRoutineIds by remember { mutableStateOf(emptySet<String>()) }
@@ -668,8 +672,19 @@ fun HomeScreen(
                         maskBalances = maskBalances,
                         extended = extended,
                         haptics = haptics,
+                        showArchiveChoiceOnSwipe = onArchiveTransaction != null,
                         onInspect = { inspectingRowId = row.id },
+                        onArchive = onArchiveTransaction?.takeIf { isRecentEntryArchivable(row) }?.let { archive ->
+                            { archive(row.id) }
+                        },
                         onDelete = { onDeleteTransaction(row.id) },
+                        onSwipeAction = {
+                            if (onArchiveTransaction != null) {
+                                removingRowId = row.id
+                            } else {
+                                onDeleteTransaction(row.id)
+                            }
+                        },
                     )
                     if (index < recentPreview.lastIndex) {
                         PitakaDivider(startIndent = 54.dp)
@@ -701,9 +716,49 @@ fun HomeScreen(
                     onOpenHistoryTab()
                 }
             },
+            onArchive = onArchiveTransaction?.takeIf { isRecentEntryArchivable(selectedRow) }?.let { archive ->
+                {
+                    inspectingRowId = null
+                    archive(selectedRow.id)
+                }
+            },
             onDelete = {
                 inspectingRowId = null
                 onDeleteTransaction(selectedRow.id)
+            },
+        )
+    }
+
+    val rowToRemove = removingRowId?.let { id ->
+        state.recentTransactions.firstOrNull { it.id == id }
+    }
+    if (rowToRemove != null && onArchiveTransaction != null) {
+        val title = recentEntryTitle(rowToRemove)
+        val canArchive = isRecentEntryArchivable(rowToRemove)
+        val nonArchivableReason = when {
+            rowToRemove.billOccurrenceId != null ->
+                "Paid bill entries cannot be archived. Delete it to reopen the bill."
+            else ->
+                "Entries linked to Bills & Utang cannot be archived. Delete it to update the linked record."
+        }
+        val summaryAmount = if (maskBalances) "₱ ••••" else Money.formatPhp(rowToRemove.amountCentavos)
+        EntryRemoveChoiceSheet(
+            title = if (rowToRemove.transferGroupId != null) "Remove transfer?" else "Remove entry?",
+            summary = "$title, $summaryAmount, ${rowToRemove.walletName}",
+            canArchive = canArchive,
+            nonArchivableReason = nonArchivableReason,
+            archiveLabel = if (rowToRemove.transferGroupId != null) "Archive transfer" else "Archive entry",
+            deleteLabel = if (rowToRemove.transferGroupId != null) "Delete transfer" else "Delete entry",
+            onDismiss = { removingRowId = null },
+            onArchive = {
+                val id = rowToRemove.id
+                removingRowId = null
+                onArchiveTransaction(id)
+            },
+            onDelete = {
+                val id = rowToRemove.id
+                removingRowId = null
+                onDeleteTransaction(id)
             },
         )
     }
@@ -2403,6 +2458,13 @@ private fun UpcomingRow(
     )
 }
 
+private fun isRecentEntryArchivable(row: RecentTransaction): Boolean {
+    return row.billOccurrenceId == null &&
+        row.debtPaymentId == null &&
+        row.type != TransactionType.DEBT_LENT &&
+        row.type != TransactionType.DEBT_BORROWED
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SwipeableRecentActivityRow(
@@ -2411,8 +2473,11 @@ private fun SwipeableRecentActivityRow(
     maskBalances: Boolean,
     extended: PitakaExtendedColors,
     haptics: HapticFeedback,
+    showArchiveChoiceOnSwipe: Boolean,
     onInspect: () -> Unit,
+    onArchive: (() -> Unit)?,
     onDelete: () -> Unit,
+    onSwipeAction: () -> Unit,
 ) {
     val density = LocalDensity.current
     val dismissState = remember(row.id, density) {
@@ -2423,13 +2488,13 @@ private fun SwipeableRecentActivityRow(
             },
         )
     }
-    val currentOnDelete by rememberUpdatedState(onDelete)
+    val currentOnSwipeAction by rememberUpdatedState(onSwipeAction)
 
     LaunchedEffect(dismissState, dismissState.settledValue) {
         when (dismissState.settledValue) {
             SwipeToDismissBoxValue.EndToStart -> {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                currentOnDelete()
+                currentOnSwipeAction()
                 dismissState.reset()
             }
             SwipeToDismissBoxValue.StartToEnd -> {
@@ -2447,11 +2512,14 @@ private fun SwipeableRecentActivityRow(
             val showBg = dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart ||
                 dismissState.targetValue != SwipeToDismissBoxValue.Settled
             if (showBg) {
+                val showNeutralChoice = showArchiveChoiceOnSwipe && isRecentEntryArchivable(row)
+                val bgColor = if (showNeutralChoice) extended.control else extended.negativeContainer
+                val fgColor = if (showNeutralChoice) MaterialTheme.colorScheme.onSurface else extended.negative
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(MaterialTheme.shapes.small)
-                        .background(extended.negativeContainer)
+                        .background(bgColor)
                         .padding(horizontal = 20.dp),
                     contentAlignment = Alignment.CenterEnd,
                 ) {
@@ -2460,14 +2528,14 @@ private fun SwipeableRecentActivityRow(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "Delete",
+                            text = if (showNeutralChoice) "Archive or delete" else "Delete",
                             style = MaterialTheme.typography.labelLarge,
-                            color = extended.negative,
+                            color = fgColor,
                         )
                         Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
+                            imageVector = if (showNeutralChoice) Icons.Outlined.Inventory2 else Icons.Rounded.DeleteOutline,
                             contentDescription = null,
-                            tint = extended.negative,
+                            tint = fgColor,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -2481,6 +2549,7 @@ private fun SwipeableRecentActivityRow(
             maskBalances = maskBalances,
             extended = extended,
             onInspect = onInspect,
+            onArchive = onArchive,
             onDelete = onDelete,
         )
     }
@@ -2493,6 +2562,7 @@ private fun RecentActivityRow(
     maskBalances: Boolean,
     extended: PitakaExtendedColors,
     onInspect: () -> Unit,
+    onArchive: (() -> Unit)? = null,
     onDelete: () -> Unit,
 ) {
     val title = recentEntryTitle(row)
@@ -2535,12 +2605,22 @@ private fun RecentActivityRow(
             .background(MaterialTheme.colorScheme.background)
             .clickable(role = Role.Button, onClick = onInspect)
             .semantics(mergeDescendants = true) {
-                customActions = listOf(
-                    CustomAccessibilityAction("Delete $title entry") {
-                        onDelete()
-                        true
-                    },
-                )
+                customActions = buildList {
+                    if (onArchive != null) {
+                        add(
+                            CustomAccessibilityAction("Archive $title entry") {
+                                onArchive()
+                                true
+                            },
+                        )
+                    }
+                    add(
+                        CustomAccessibilityAction("Delete $title entry") {
+                            onDelete()
+                            true
+                        },
+                    )
+                }
             }
             .heightIn(min = 64.dp)
             .padding(vertical = 10.dp),
@@ -2593,6 +2673,7 @@ private fun RecentEntryActionSheet(
     extended: PitakaExtendedColors,
     onDismiss: () -> Unit,
     onOpenHistory: () -> Unit,
+    onArchive: (() -> Unit)? = null,
     onDelete: () -> Unit,
 ) {
     val largeFont = LocalDensity.current.fontScale >= 1.35f
@@ -2721,6 +2802,24 @@ private fun RecentEntryActionSheet(
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 PrimaryButton(text = "View in Ledger", onClick = onOpenHistory)
+                if (onArchive != null) {
+                    OutlinedButton(
+                        onClick = onArchive,
+                        shape = MaterialTheme.shapes.medium,
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Inventory2,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(text = "Archive entry", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
                 OutlinedButton(
                     onClick = onDelete,
                     shape = MaterialTheme.shapes.medium,

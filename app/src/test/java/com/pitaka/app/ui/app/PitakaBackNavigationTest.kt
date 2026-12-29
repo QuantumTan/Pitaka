@@ -971,4 +971,27 @@ class PitakaBackNavigationTest {
         assertFalse(composeRule.activity.isFinishing)
         composeRule.onNodeWithText("Pitaka").assertIsDisplayed()
     }
+
+    @Test
+    fun backFromArchivedEntriesOpenedFromLedgerReturnsToLedgerWithoutExiting() {
+        launchPitakaApp()
+
+        // Home -> Ledger -> Archived entries
+        composeRule.onNodeWithContentDescription("Ledger").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Archived entries").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Archived entries").assertIsDisplayed()
+        composeRule.onNodeWithText("No archived entries").assertIsDisplayed()
+
+        // Back #1: Archived entries -> Ledger
+        pressSystemBack()
+        assertFalse("Back from Archived entries must not finish app", composeRule.activity.isFinishing)
+        composeRule.onNodeWithText("Search notes or categories").assertIsDisplayed()
+
+        // Back #2: Ledger -> Home
+        pressSystemBack()
+        assertFalse(composeRule.activity.isFinishing)
+        composeRule.onNodeWithText("Pitaka").assertIsDisplayed()
+    }
 }

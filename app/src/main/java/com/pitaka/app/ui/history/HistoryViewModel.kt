@@ -19,6 +19,7 @@ import com.pitaka.app.domain.model.TransactionType
 import com.pitaka.app.domain.usecase.ObserveHistoryUseCase
 import com.pitaka.app.domain.usecase.UndoAction
 import com.pitaka.app.ui.app.UiFeedbackBus
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -50,6 +51,7 @@ class HistoryViewModel(
     private val zoneId: ZoneId = ZoneId.systemDefault(),
     private val labelRepository: LabelRepository? = null,
     private val queryDebounceMs: Long = 150L,
+    private val workDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
 
     private val selectedMonth = MutableStateFlow(initialMonth)
@@ -133,11 +135,28 @@ class HistoryViewModel(
         MonthSnapshot(rawData.month, rawData.summary, entries, dateGroups)
     }
 
+    private val archivedEntriesFlow = combine(
+        transactionRepository.observeArchivedTransactions(),
+        txLabelsFlow,
+    ) { rawRecords, labelsByTxId ->
+        ObserveHistoryUseCase.transformAndFilter(
+            rows = rawRecords,
+            filter = HistoryFilter(),
+            zoneId = zoneId,
+            labelsByTransactionId = labelsByTxId,
+        )
+    }
+
+    private val archivedCountFlow = archivedEntriesFlow
+        .map { it.size }
+        .distinctUntilChanged()
+
     val uiState: StateFlow<HistoryUiState> = combine(
         monthDataFlow,
         filter,
         lookupFlow,
-    ) { snapshot, currentFilter, lookup ->
+        archivedCountFlow,
+    ) { snapshot, currentFilter, lookup, archivedCount ->
         HistoryUiState(
             selectedMonth = snapshot.month,
             filter = currentFilter,
@@ -149,15 +168,36 @@ class HistoryViewModel(
             expenseCategories = lookup.expCats,
             incomeCategories = lookup.incCats,
             labels = lookup.labels,
+            archivedCount = archivedCount,
             isLoading = false,
         )
     }
         .distinctUntilChanged()
-        .flowOn(Dispatchers.Default)
+        .flowOn(workDispatcher)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = HistoryUiState(selectedMonth = initialMonth, isLoading = true),
+        )
+
+    val archivedUiState: StateFlow<ArchivedEntriesUiState> = combine(
+        archivedEntriesFlow,
+        lookupFlow,
+    ) { archivedEntries, lookup ->
+        ArchivedEntriesUiState(
+            entries = archivedEntries,
+            dateGroups = buildHistoryDateGroups(archivedEntries, zoneId),
+            expenseCategories = lookup.expCats,
+            incomeCategories = lookup.incCats,
+            isLoading = false,
+        )
+    }
+        .distinctUntilChanged()
+        .flowOn(workDispatcher)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = ArchivedEntriesUiState(isLoading = true),
         )
 
     fun selectMonth(month: YearMonth) {
@@ -328,6 +368,76 @@ class HistoryViewModel(
         }
     }.onFailure { err ->
         feedbackBus.emit(err.message ?: "Could not delete transfer")
+    }
+
+    suspend fun archiveTransaction(transactionId: String): Result<Unit> = suspendRunCatching {
+        val archived = transactionRepository.archiveTransaction(transactionId)
+        if (archived) {
+            feedbackBus.emit(
+                message = "Entry archived",
+                undoAction = UndoAction.RestoreArchivedTransaction(transactionId),
+            )
+        }
+    }.onFailure { error ->
+        feedbackBus.emit(error.message ?: "Could not archive entry")
+    }
+
+    suspend fun archiveTransferGroup(transferGroupId: String): Result<Unit> = suspendRunCatching {
+        val archived = transactionRepository.archiveTransferGroup(transferGroupId)
+        if (archived) {
+            feedbackBus.emit(
+                message = "Transfer archived",
+                undoAction = UndoAction.RestoreArchivedTransferGroup(transferGroupId),
+            )
+        }
+    }.onFailure { error ->
+        feedbackBus.emit(error.message ?: "Could not archive transfer")
+    }
+
+    suspend fun restoreArchivedTransaction(transactionId: String): Result<Unit> = suspendRunCatching {
+        val restored = transactionRepository.restoreArchivedTransaction(transactionId)
+        if (restored) {
+            feedbackBus.emit("Entry restored")
+        }
+    }.onFailure { error ->
+        feedbackBus.emit(error.message ?: "Could not restore entry")
+    }
+
+    suspend fun restoreArchivedTransferGroup(transferGroupId: String): Result<Unit> = suspendRunCatching {
+        val restored = transactionRepository.restoreArchivedTransferGroup(transferGroupId)
+        if (restored) {
+            feedbackBus.emit("Transfer restored")
+        }
+    }.onFailure { error ->
+        feedbackBus.emit(error.message ?: "Could not restore transfer")
+    }
+
+    suspend fun permanentlyDeleteArchivedTransaction(transactionId: String): Result<Unit> = suspendRunCatching {
+        val deleted = transactionRepository.permanentlyDeleteArchivedTransaction(transactionId)
+        if (deleted) {
+            feedbackBus.emit("Entry permanently deleted")
+        }
+    }.onFailure { error ->
+        feedbackBus.emit(error.message ?: "Could not permanently delete entry")
+    }
+
+    suspend fun permanentlyDeleteArchivedTransferGroup(transferGroupId: String): Result<Unit> = suspendRunCatching {
+        val deleted = transactionRepository.permanentlyDeleteArchivedTransferGroup(transferGroupId)
+        if (deleted) {
+            feedbackBus.emit("Transfer permanently deleted")
+        }
+    }.onFailure { error ->
+        feedbackBus.emit(error.message ?: "Could not permanently delete transfer")
+    }
+
+    suspend fun permanentlyDeleteAllArchived(): Result<Unit> = suspendRunCatching {
+        val count = transactionRepository.permanentlyDeleteAllArchived()
+        if (count > 0) {
+            val label = if (count == 1) "Deleted 1 archived entry" else "Deleted $count archived entries"
+            feedbackBus.emit(label)
+        }
+    }.onFailure { error ->
+        feedbackBus.emit(error.message ?: "Could not clear archived entries")
     }
 
     private data class MonthSnapshot(

@@ -30,11 +30,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -42,6 +44,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -137,9 +140,12 @@ fun HistoryScreen(
     onClearFilters: () -> Unit,
     onUpdateTransaction: suspend (id: String, amountCentavos: Long, walletId: String, categoryId: String?, note: String, occurredAtMillis: Long) -> Result<Unit>,
     onUpdateTransactionReceipt: suspend (id: String, receiptFileName: String?) -> Result<Unit> = { _, _ -> Result.success(Unit) },
+    onArchiveTransaction: (suspend (id: String) -> Result<Unit>)? = null,
     onDeleteTransaction: suspend (id: String) -> Result<Unit>,
     onUpdateTransferGroup: suspend (groupId: String, amountCentavos: Long, feeCentavos: Long, note: String, occurredAtMillis: Long) -> Result<Unit>,
+    onArchiveTransferGroup: (suspend (groupId: String) -> Result<Unit>)? = null,
     onDeleteTransferGroup: suspend (groupId: String) -> Result<Unit>,
+    onOpenArchivedEntries: (() -> Unit)? = null,
     onOpenInsights: () -> Unit = {},
     onOpenQuickAdd: (() -> Unit)? = null,
     todayEpochDay: Long = LocalDate.now().toEpochDay(),
@@ -165,6 +171,8 @@ fun HistoryScreen(
     var showExtraFilters by rememberSaveable { mutableStateOf(false) }
     var editingSingleId by rememberSaveable { mutableStateOf<String?>(null) }
     var editingTransferGroupId by rememberSaveable { mutableStateOf<String?>(null) }
+    var removingSingleId by rememberSaveable { mutableStateOf<String?>(null) }
+    var removingTransferGroupId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteError by remember { mutableStateOf<String?>(null) }
 
     val categoryIconsById = remember(expenseCategories, incomeCategories) {
@@ -197,6 +205,43 @@ fun HistoryScreen(
             ScreenTitle(
                 title = "Ledger",
                 actions = {
+                    if (onOpenArchivedEntries != null) {
+                        val archivedCount = historyState.archivedCount
+                        val archiveDesc = if (archivedCount > 0) {
+                            "Archived entries, $archivedCount archived"
+                        } else {
+                            "Archived entries"
+                        }
+                        IconButton(onClick = onOpenArchivedEntries) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Inventory2,
+                                    contentDescription = archiveDesc,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                )
+                                if (archivedCount > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(start = 12.dp)
+                                            .widthIn(min = 16.dp)
+                                            .heightIn(min = 16.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary)
+                                            .padding(horizontal = 4.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = if (archivedCount > 99) "99+" else archivedCount.toString(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     IconButton(onClick = onOpenInsights) {
                         Icon(
                             imageVector = Icons.Outlined.BarChart,
@@ -725,32 +770,87 @@ fun HistoryScreen(
                 ) { index, entry ->
                     Column(modifier = Modifier.fillMaxWidth()) {
                         when (entry) {
-                            is HistoryEntry.Single -> SwipeableSingleHistoryRow(
-                                entry = entry,
-                                iconHint = entry.categoryId?.let { categoryIconsById[it] },
-                                onClick = { editingSingleId = entry.id },
-                                onDelete = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    deleteError = null
-                                    scope.launch {
-                                        onDeleteTransaction(entry.id).onFailure { err ->
-                                            deleteError = err.message ?: "Could not delete entry."
+                            is HistoryEntry.Single -> {
+                                val canArchiveRow = onArchiveTransaction != null && isSingleEntryArchivable(entry)
+                                SwipeableSingleHistoryRow(
+                                    entry = entry,
+                                    iconHint = entry.categoryId?.let { categoryIconsById[it] },
+                                    showArchiveChoiceOnSwipe = onArchiveTransaction != null,
+                                    canArchive = canArchiveRow,
+                                    onClick = { editingSingleId = entry.id },
+                                    onArchive = if (canArchiveRow) {
+                                        {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            deleteError = null
+                                            scope.launch {
+                                                onArchiveTransaction.invoke(entry.id).onFailure { err ->
+                                                    deleteError = err.message ?: "Could not archive entry."
+                                                }
+                                            }
                                         }
-                                    }
-                                },
-                                onSwipeDelete = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    deleteError = null
-                                    onDeleteTransaction(entry.id).onFailure { err ->
-                                        deleteError = err.message ?: "Could not delete entry."
-                                    }
-                                },
-                            )
+                                    } else {
+                                        null
+                                    },
+                                    onDelete = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        deleteError = null
+                                        scope.launch {
+                                            onDeleteTransaction(entry.id).onFailure { err ->
+                                                deleteError = err.message ?: "Could not delete entry."
+                                            }
+                                        }
+                                    },
+                                    onSwipeAction = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        deleteError = null
+                                        if (onArchiveTransaction != null) {
+                                            removingSingleId = entry.id
+                                            Result.success(Unit)
+                                        } else {
+                                            onDeleteTransaction(entry.id).onFailure { err ->
+                                                deleteError = err.message ?: "Could not delete entry."
+                                            }
+                                        }
+                                    },
+                                )
+                            }
 
-                            is HistoryEntry.Transfer -> TransferHistoryRow(
-                                entry = entry,
-                                onClick = { editingTransferGroupId = entry.transferGroupId },
-                            )
+                            is HistoryEntry.Transfer -> {
+                                if (onArchiveTransferGroup != null) {
+                                    SwipeableTransferHistoryRow(
+                                        entry = entry,
+                                        onClick = { editingTransferGroupId = entry.transferGroupId },
+                                        onArchive = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            deleteError = null
+                                            scope.launch {
+                                                onArchiveTransferGroup.invoke(entry.transferGroupId).onFailure { err ->
+                                                    deleteError = err.message ?: "Could not archive transfer."
+                                                }
+                                            }
+                                        },
+                                        onDelete = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            deleteError = null
+                                            scope.launch {
+                                                onDeleteTransferGroup(entry.transferGroupId).onFailure { err ->
+                                                    deleteError = err.message ?: "Could not delete transfer."
+                                                }
+                                            }
+                                        },
+                                        onSwipeChoose = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            deleteError = null
+                                            removingTransferGroupId = entry.transferGroupId
+                                        },
+                                    )
+                                } else {
+                                    TransferHistoryRow(
+                                        entry = entry,
+                                        onClick = { editingTransferGroupId = entry.transferGroupId },
+                                    )
+                                }
+                            }
                         }
                         if (index < dayEntries.lastIndex) {
                             PitakaDivider(startIndent = 54.dp)
@@ -773,6 +873,7 @@ fun HistoryScreen(
             onDismiss = { editingSingleId = null },
             onSave = onUpdateTransaction,
             onUpdateReceipt = onUpdateTransactionReceipt,
+            onArchive = onArchiveTransaction,
             onDelete = onDeleteTransaction,
         )
     }
@@ -785,7 +886,87 @@ fun HistoryScreen(
             entry = transferToEdit,
             onDismiss = { editingTransferGroupId = null },
             onSave = onUpdateTransferGroup,
+            onArchive = onArchiveTransferGroup,
             onDelete = onDeleteTransferGroup,
+        )
+    }
+
+    val singleToRemove = removingSingleId?.let { id ->
+        historyState.entries.filterIsInstance<HistoryEntry.Single>().firstOrNull { it.id == id }
+    }
+    if (singleToRemove != null && onArchiveTransaction != null) {
+        val entryTitle = singleEntryDisplayTitle(singleToRemove)
+        val canArchive = isSingleEntryArchivable(singleToRemove)
+        val nonArchivableReason = when {
+            singleToRemove.billOccurrenceId != null ->
+                "Paid bill entries cannot be archived. Delete it to reopen the bill."
+            singleToRemove.debtPaymentId != null ||
+                singleToRemove.type == TransactionType.DEBT_LENT ||
+                singleToRemove.type == TransactionType.DEBT_BORROWED ->
+                "Entries linked to Bills & Utang cannot be archived. Delete it to update the linked record."
+            else ->
+                "Part of a wallet transfer. Manage it from the transfer entry."
+        }
+        EntryRemoveChoiceSheet(
+            title = "Remove entry?",
+            summary = "$entryTitle, ${Money.formatPhp(singleToRemove.amountCentavos)}, ${singleToRemove.walletName}",
+            canArchive = canArchive,
+            nonArchivableReason = nonArchivableReason,
+            onDismiss = { removingSingleId = null },
+            onArchive = {
+                val id = singleToRemove.id
+                removingSingleId = null
+                deleteError = null
+                scope.launch {
+                    onArchiveTransaction.invoke(id).onFailure { err ->
+                        deleteError = err.message ?: "Could not archive entry."
+                    }
+                }
+            },
+            onDelete = {
+                val id = singleToRemove.id
+                removingSingleId = null
+                deleteError = null
+                scope.launch {
+                    onDeleteTransaction(id).onFailure { err ->
+                        deleteError = err.message ?: "Could not delete entry."
+                    }
+                }
+            },
+        )
+    }
+
+    val transferToRemove = removingTransferGroupId?.let { groupId ->
+        historyState.entries.filterIsInstance<HistoryEntry.Transfer>().firstOrNull { it.transferGroupId == groupId }
+    }
+    if (transferToRemove != null && onArchiveTransferGroup != null) {
+        EntryRemoveChoiceSheet(
+            title = "Remove transfer?",
+            summary = "From ${transferToRemove.fromWalletName} to ${transferToRemove.toWalletName}, ${Money.formatPhp(transferToRemove.amountCentavos)}",
+            canArchive = true,
+            archiveLabel = "Archive transfer",
+            deleteLabel = "Delete transfer",
+            onDismiss = { removingTransferGroupId = null },
+            onArchive = {
+                val groupId = transferToRemove.transferGroupId
+                removingTransferGroupId = null
+                deleteError = null
+                scope.launch {
+                    onArchiveTransferGroup.invoke(groupId).onFailure { err ->
+                        deleteError = err.message ?: "Could not archive transfer."
+                    }
+                }
+            },
+            onDelete = {
+                val groupId = transferToRemove.transferGroupId
+                removingTransferGroupId = null
+                deleteError = null
+                scope.launch {
+                    onDeleteTransferGroup(groupId).onFailure { err ->
+                        deleteError = err.message ?: "Could not delete transfer."
+                    }
+                }
+            },
         )
     }
 }
@@ -951,14 +1132,37 @@ private fun LedgerSummaryStrip(
     }
 }
 
+private fun isSingleEntryArchivable(entry: HistoryEntry.Single): Boolean {
+    return entry.transferGroupId == null &&
+        entry.billOccurrenceId == null &&
+        entry.debtPaymentId == null &&
+        entry.type != TransactionType.DEBT_LENT &&
+        entry.type != TransactionType.DEBT_BORROWED
+}
+
+internal fun singleEntryDisplayTitle(entry: HistoryEntry.Single): String = when (entry.type) {
+    TransactionType.EXPENSE -> entry.categoryName ?: "Expense"
+    TransactionType.INCOME -> entry.categoryName ?: "Income"
+    TransactionType.TRANSFER_OUT -> "Transfer out"
+    TransactionType.TRANSFER_IN -> "Transfer in"
+    TransactionType.DEBT_BORROWED -> "Borrowed utang"
+    TransactionType.DEBT_LENT -> "Lent utang"
+    TransactionType.DEBT_REPAYMENT_OUT -> "Utang paid"
+    TransactionType.DEBT_REPAYMENT_IN -> "Utang collected"
+    TransactionType.ADJUSTMENT_IN, TransactionType.ADJUSTMENT_OUT -> "Balance adjustment"
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SwipeableSingleHistoryRow(
     entry: HistoryEntry.Single,
     iconHint: String?,
+    showArchiveChoiceOnSwipe: Boolean,
+    canArchive: Boolean,
     onClick: () -> Unit,
+    onArchive: (() -> Unit)?,
     onDelete: () -> Unit,
-    onSwipeDelete: suspend () -> Result<Unit>,
+    onSwipeAction: suspend () -> Result<Unit>,
 ) {
     val extended = PitakaThemeDefaults.colors
     val density = LocalDensity.current
@@ -970,12 +1174,105 @@ private fun SwipeableSingleHistoryRow(
             },
         )
     }
-    val currentOnSwipeDelete by rememberUpdatedState(onSwipeDelete)
+    val currentOnSwipeAction by rememberUpdatedState(onSwipeAction)
 
     LaunchedEffect(dismissState, dismissState.settledValue) {
         when (dismissState.settledValue) {
             SwipeToDismissBoxValue.EndToStart -> {
-                currentOnSwipeDelete()
+                currentOnSwipeAction()
+                dismissState.reset()
+            }
+            SwipeToDismissBoxValue.StartToEnd -> {
+                dismissState.reset()
+            }
+            SwipeToDismissBoxValue.Settled -> Unit
+        }
+    }
+
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = false,
+        enableDismissFromEndToStart = true,
+        backgroundContent = {
+            val isRevealed = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart ||
+                dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart
+            val showNeutralChoice = showArchiveChoiceOnSwipe && canArchive
+            val bgColor = when {
+                !isRevealed -> Color.Transparent
+                showNeutralChoice -> extended.control
+                else -> extended.negativeContainer
+            }
+            val fgColor = if (showNeutralChoice) MaterialTheme.colorScheme.onSurface else extended.negative
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(MaterialTheme.shapes.small)
+                    .background(bgColor)
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                if (isRevealed) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = if (showNeutralChoice) Icons.Outlined.Inventory2 else Icons.Rounded.DeleteOutline,
+                            contentDescription = null,
+                            tint = fgColor,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = if (showNeutralChoice) "Archive or delete" else "Delete",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = fgColor,
+                        )
+                    }
+                }
+            }
+        },
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.background),
+        ) {
+            SingleHistoryRow(
+                entry = entry,
+                iconHint = iconHint,
+                onClick = onClick,
+                onArchive = onArchive,
+                onDelete = onDelete,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SwipeableTransferHistoryRow(
+    entry: HistoryEntry.Transfer,
+    onClick: () -> Unit,
+    onArchive: () -> Unit,
+    onDelete: () -> Unit,
+    onSwipeChoose: () -> Unit,
+) {
+    val extended = PitakaThemeDefaults.colors
+    val density = LocalDensity.current
+    val dismissState = remember(entry.transferGroupId, density) {
+        SwipeToDismissBoxState(
+            initialValue = SwipeToDismissBoxValue.Settled,
+            positionalThreshold = { totalDistance ->
+                maxOf(totalDistance * 0.35f, with(density) { 112.dp.toPx() })
+            },
+        )
+    }
+    val currentOnSwipeChoose by rememberUpdatedState(onSwipeChoose)
+
+    LaunchedEffect(dismissState, dismissState.settledValue) {
+        when (dismissState.settledValue) {
+            SwipeToDismissBoxValue.EndToStart -> {
+                currentOnSwipeChoose()
                 dismissState.reset()
             }
             SwipeToDismissBoxValue.StartToEnd -> {
@@ -996,7 +1293,7 @@ private fun SwipeableSingleHistoryRow(
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(MaterialTheme.shapes.small)
-                    .background(if (isRevealed) extended.negativeContainer else Color.Transparent)
+                    .background(if (isRevealed) extended.control else Color.Transparent)
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.CenterEnd,
             ) {
@@ -1006,15 +1303,15 @@ private fun SwipeableSingleHistoryRow(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
+                            imageVector = Icons.Outlined.Inventory2,
                             contentDescription = null,
-                            tint = extended.negative,
+                            tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
-                            text = "Delete",
+                            text = "Archive or delete",
                             style = MaterialTheme.typography.labelLarge,
-                            color = extended.negative,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
                 }
@@ -1026,10 +1323,10 @@ private fun SwipeableSingleHistoryRow(
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.background),
         ) {
-            SingleHistoryRow(
+            TransferHistoryRow(
                 entry = entry,
-                iconHint = iconHint,
                 onClick = onClick,
+                onArchive = onArchive,
                 onDelete = onDelete,
             )
         }
@@ -1041,20 +1338,11 @@ private fun SingleHistoryRow(
     entry: HistoryEntry.Single,
     iconHint: String?,
     onClick: () -> Unit,
+    onArchive: (() -> Unit)? = null,
     onDelete: () -> Unit,
 ) {
     val extended = PitakaThemeDefaults.colors
-    val title = when (entry.type) {
-        TransactionType.EXPENSE -> entry.categoryName ?: "Expense"
-        TransactionType.INCOME -> entry.categoryName ?: "Income"
-        TransactionType.TRANSFER_OUT -> "Transfer out"
-        TransactionType.TRANSFER_IN -> "Transfer in"
-        TransactionType.DEBT_BORROWED -> "Borrowed utang"
-        TransactionType.DEBT_LENT -> "Lent utang"
-        TransactionType.DEBT_REPAYMENT_OUT -> "Utang paid"
-        TransactionType.DEBT_REPAYMENT_IN -> "Utang collected"
-        TransactionType.ADJUSTMENT_IN, TransactionType.ADJUSTMENT_OUT -> "Balance adjustment"
-    }
+    val title = singleEntryDisplayTitle(entry)
 
     val signedAmount = when (entry.type) {
         TransactionType.INCOME,
@@ -1090,12 +1378,22 @@ private fun SingleHistoryRow(
         subtitle = subtitle,
         onClick = onClick,
         modifier = Modifier.semantics {
-            customActions = listOf(
-                CustomAccessibilityAction(label = "Delete $title entry") {
-                    onDelete()
-                    true
-                },
-            )
+            customActions = buildList {
+                if (onArchive != null) {
+                    add(
+                        CustomAccessibilityAction(label = "Archive $title entry") {
+                            onArchive()
+                            true
+                        },
+                    )
+                }
+                add(
+                    CustomAccessibilityAction(label = "Delete $title entry") {
+                        onDelete()
+                        true
+                    },
+                )
+            }
         },
         leading = {
             CategoryIcon(
@@ -1134,6 +1432,8 @@ private fun SingleHistoryRow(
 private fun TransferHistoryRow(
     entry: HistoryEntry.Transfer,
     onClick: () -> Unit,
+    onArchive: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
 ) {
     val largeFont = LocalDensity.current.fontScale >= 1.35f
     val transferSpoken = buildString {
@@ -1151,6 +1451,27 @@ private fun TransferHistoryRow(
             .clickable(role = Role.Button, onClickLabel = "Edit transfer", onClick = onClick)
             .semantics(mergeDescendants = true) {
                 contentDescription = transferSpoken
+                val actions = buildList {
+                    if (onArchive != null) {
+                        add(
+                            CustomAccessibilityAction(label = "Archive transfer") {
+                                onArchive()
+                                true
+                            },
+                        )
+                    }
+                    if (onDelete != null) {
+                        add(
+                            CustomAccessibilityAction(label = "Delete transfer") {
+                                onDelete()
+                                true
+                            },
+                        )
+                    }
+                }
+                if (actions.isNotEmpty()) {
+                    customActions = actions
+                }
             }
             .heightIn(min = 64.dp)
             .padding(vertical = 10.dp),
@@ -1260,7 +1581,7 @@ private fun TransferHistoryRow(
 private val HistoryShortDateFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.US)
 private val HistoryFullDateFormatter = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.US)
 
-private fun formatDayHeader(date: LocalDate, today: LocalDate = LocalDate.now()): String {
+internal fun formatDayHeader(date: LocalDate, today: LocalDate = LocalDate.now()): String {
     return when (date) {
         today -> "Today, ${date.format(HistoryShortDateFormatter)}"
         today.minusDays(1) -> "Yesterday, ${date.format(HistoryShortDateFormatter)}"

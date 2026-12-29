@@ -238,4 +238,28 @@ class QuickAddViewModelTest {
         val attachedNames = labelRepository.observeLabelsByTransactionId().first()[savedTx.id].orEmpty().map { it.name }.toSet()
         assertEquals(setOf("barkada"), attachedNames)
     }
+
+    @Test
+    fun saveExpenseWithKkbSplit_usesDedicatedSplitNoteWhenProvided() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_GCASH_ID, 100_000L)
+
+        val result = quickAddViewModel.saveExpenseWithKkbSplit(
+            walletId = StarterDataSeeder.WALLET_GCASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 60_000L,
+            note = "Team dinner",
+            occurredAtMillis = dec14Millis,
+            splitPersonName = "Marco",
+            splitShareCentavos = 25_000L,
+            splitNote = "Marco's ramen + iced tea",
+        )
+        assertTrue(result.isSuccess)
+
+        val savedTx = transactionRepository.observeAllTransactions().first().single()
+        assertEquals("Team dinner", savedTx.note)
+
+        val debt = debtRepository.observeDebtsWithBalances().first().single()
+        assertEquals("Marco's ramen + iced tea", debt.debt.note)
+    }
 }

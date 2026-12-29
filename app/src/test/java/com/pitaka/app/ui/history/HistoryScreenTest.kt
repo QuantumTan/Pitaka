@@ -1046,4 +1046,209 @@ class HistoryScreenTest {
         assertEquals(1, clearCalls)
         assertTrue(filter.isActive)
     }
+
+    @Test
+    fun historyScreen_headerArchiveButtonShowsCountAndOpensArchive() {
+        var archiveOpened = 0
+        composeRule.setContent {
+            PitakaTheme {
+                HistoryScreen(
+                    historyState = HistoryUiState(selectedMonth = dec2026, archivedCount = 3),
+                    wallets = emptyList(),
+                    expenseCategories = emptyList(),
+                    incomeCategories = emptyList(),
+                    contentPadding = PaddingValues(),
+                    onPreviousMonth = {},
+                    onNextMonth = {},
+                    onQueryChange = {},
+                    onTypeFilterChange = {},
+                    onWalletFilterChange = {},
+                    onToggleCategoryFilter = {},
+                    onClearFilters = {},
+                    onUpdateTransaction = { _, _, _, _, _, _ -> Result.success(Unit) },
+                    onDeleteTransaction = { Result.success(Unit) },
+                    onUpdateTransferGroup = { _, _, _, _, _ -> Result.success(Unit) },
+                    onDeleteTransferGroup = { Result.success(Unit) },
+                    onOpenArchivedEntries = { archiveOpened++ },
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Archived entries, 3 archived").assertIsDisplayed().performClick()
+        assertEquals(1, archiveOpened)
+    }
+
+    @Test
+    fun historyScreen_swipeLeftWithArchiveEnabled_opensArchiveOrDeleteChoiceAndResetsRow() {
+        val archivedIds = mutableListOf<String>()
+        val deletedIds = mutableListOf<String>()
+        val entry = HistoryEntry.Single(
+            id = "tx_choice_1",
+            type = TransactionType.EXPENSE,
+            amountCentavos = 15_000L,
+            walletId = StarterIds.WALLET_CASH_ID,
+            walletName = "Cash",
+            categoryId = StarterIds.CAT_EXPENSE_FOOD_ID,
+            categoryName = "Coffee",
+            transferGroupId = null,
+            billOccurrenceId = null,
+            debtPaymentId = null,
+            note = "Americano",
+            occurredAtMillis = dec14Millis,
+        )
+
+        composeRule.setContent {
+            PitakaTheme {
+                HistoryScreen(
+                    historyState = HistoryUiState(selectedMonth = dec2026, entries = listOf(entry)),
+                    wallets = emptyList(),
+                    expenseCategories = emptyList(),
+                    incomeCategories = emptyList(),
+                    contentPadding = PaddingValues(),
+                    onPreviousMonth = {},
+                    onNextMonth = {},
+                    onQueryChange = {},
+                    onTypeFilterChange = {},
+                    onWalletFilterChange = {},
+                    onToggleCategoryFilter = {},
+                    onClearFilters = {},
+                    onUpdateTransaction = { _, _, _, _, _, _ -> Result.success(Unit) },
+                    onArchiveTransaction = { id ->
+                        archivedIds += id
+                        Result.success(Unit)
+                    },
+                    onDeleteTransaction = { id ->
+                        deletedIds += id
+                        Result.success(Unit)
+                    },
+                    onUpdateTransferGroup = { _, _, _, _, _ -> Result.success(Unit) },
+                    onDeleteTransferGroup = { Result.success(Unit) },
+                )
+            }
+        }
+
+        val initialLeft = composeRule.onNodeWithText("Coffee").fetchSemanticsNode().boundsInRoot.left
+        composeRule.onNodeWithText("Coffee").performTouchInput {
+            swipeLeft(startX = right * 0.9f, endX = right * 0.1f, durationMillis = 350L)
+        }
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitForIdle()
+
+        // Choice sheet opens without immediately deleting or archiving
+        assertTrue(archivedIds.isEmpty())
+        assertTrue(deletedIds.isEmpty())
+        composeRule.onNodeWithText("Remove entry?").assertIsDisplayed()
+        composeRule.onNodeWithText("Archive entry").assertIsDisplayed()
+        composeRule.onNodeWithText("Delete entry").assertIsDisplayed()
+
+        // Cancelling keeps entry untouched and row settled
+        composeRule.onNodeWithText("Cancel").performClick()
+        composeRule.waitForIdle()
+        assertTrue(archivedIds.isEmpty())
+        assertTrue(deletedIds.isEmpty())
+        val settledLeft = composeRule.onNodeWithText("Coffee").fetchSemanticsNode().boundsInRoot.left
+        assertEquals(initialLeft, settledLeft, 2f)
+
+        // Swiping again and choosing Archive archives the entry
+        composeRule.onNodeWithText("Coffee").performTouchInput {
+            swipeLeft(startX = right * 0.9f, endX = right * 0.1f, durationMillis = 350L)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Archive entry").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("tx_choice_1"), archivedIds)
+        assertTrue(deletedIds.isEmpty())
+    }
+
+    @Test
+    fun editSheets_showArchiveForStandaloneAndTransfer_andHideArchiveForLinkedBill() {
+        var archivedSingleId: String? = null
+        var archivedTransferId: String? = null
+        val standalone = HistoryEntry.Single(
+            id = "tx_std",
+            type = TransactionType.EXPENSE,
+            amountCentavos = 10_000L,
+            walletId = StarterIds.WALLET_CASH_ID,
+            walletName = "Cash",
+            categoryId = StarterIds.CAT_EXPENSE_FOOD_ID,
+            categoryName = "Food",
+            transferGroupId = null,
+            billOccurrenceId = null,
+            debtPaymentId = null,
+            note = "Snack",
+            occurredAtMillis = dec14Millis,
+        )
+        val paidBill = standalone.copy(id = "tx_bill", billOccurrenceId = "occ_1")
+        val transfer = HistoryEntry.Transfer(
+            transferGroupId = "tg_arc",
+            fromWalletId = StarterIds.WALLET_GCASH_ID,
+            fromWalletName = "GCash",
+            toWalletId = StarterIds.WALLET_CASH_ID,
+            toWalletName = "Cash",
+            amountCentavos = 50_000L,
+            feeCentavos = 0L,
+            note = "ATM",
+            occurredAtMillis = dec14Millis,
+        )
+        var mode by mutableStateOf(0)
+
+        composeRule.setContent {
+            PitakaTheme {
+                when (mode) {
+                    0 -> EditTransactionSheet(
+                        entry = standalone,
+                        wallets = emptyList(),
+                        expenseCategories = emptyList(),
+                        incomeCategories = emptyList(),
+                        onDismiss = {},
+                        onSave = { _, _, _, _, _, _ -> Result.success(Unit) },
+                        onArchive = { id ->
+                            archivedSingleId = id
+                            Result.success(Unit)
+                        },
+                        onDelete = { Result.success(Unit) },
+                    )
+                    1 -> EditTransactionSheet(
+                        entry = paidBill,
+                        wallets = emptyList(),
+                        expenseCategories = emptyList(),
+                        incomeCategories = emptyList(),
+                        onDismiss = {},
+                        onSave = { _, _, _, _, _, _ -> Result.success(Unit) },
+                        onArchive = { Result.success(Unit) },
+                        onDelete = { Result.success(Unit) },
+                    )
+                    else -> EditTransferSheet(
+                        entry = transfer,
+                        onDismiss = {},
+                        onSave = { _, _, _, _, _ -> Result.success(Unit) },
+                        onArchive = { groupId ->
+                            archivedTransferId = groupId
+                            Result.success(Unit)
+                        },
+                        onDelete = { Result.success(Unit) },
+                    )
+                }
+            }
+        }
+
+        // Standalone entry shows Archive entry and invokes callback
+        composeRule.onNodeWithText("Archive entry").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals("tx_std", archivedSingleId)
+
+        // Paid bill entry hides Archive entry and explains why
+        mode = 1
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Archive entry").assertDoesNotExist()
+        composeRule.onNodeWithText("Paid bill entries can be edited or deleted, not archived.").performScrollTo().assertIsDisplayed()
+
+        // Transfer sheet shows Archive transfer and invokes callback
+        mode = 2
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Archive transfer").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals("tg_arc", archivedTransferId)
+    }
 }

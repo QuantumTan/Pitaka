@@ -1129,6 +1129,287 @@ class TransactionRepositoryTest {
         assertEquals(setOf(oldDay.toEpochDay(), today.toEpochDay()), loggedDays)
     }
 
+    @Test
+    fun archiveAndRestoreSingleTransaction_excludesFromBalancesTotalsRecentAndRestoresCleanly() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_CASH_ID, 100_000L)
+        val deletedReceipts = mutableListOf<String>()
+        val repo = TransactionRepository(database, onDeleteReceiptFile = { deletedReceipts += it })
+
+        val txId = repo.recordExpense(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 25_000L,
+            note = "Ramen",
+            occurredAtMillis = dec14Millis,
+            receiptFileName = "receipt_ramen.jpg",
+        )
+        assertEquals(75_000L, database.walletDao().getBalanceCentavos(StarterDataSeeder.WALLET_CASH_ID))
+
+        assertTrue(repo.archiveTransaction(txId))
+        // Archiving must not delete receipt files
+        assertTrue(deletedReceipts.isEmpty())
+        // Excluded from balances, active month list, monthly totals, recent, and logged streak days
+        assertEquals(100_000L, database.walletDao().getBalanceCentavos(StarterDataSeeder.WALLET_CASH_ID))
+        assertEquals(0, repo.observeTransactionsInMonth(dec2026, ZoneOffset.UTC).first().size)
+        assertEquals(0L, repo.observeMonthlySummary(dec2026, ZoneOffset.UTC).first().expenseCentavos)
+        assertEquals(0, repo.observeRecentTransactions(10).first().size)
+        assertEquals(
+            emptySet<Long>(),
+            repo.observeLoggedEpochDaysThrough(LocalDate.of(2026, 12, 14).toEpochDay(), ZoneOffset.UTC).first(),
+        )
+        // Present in archived stream
+        val archived = repo.observeArchivedTransactions().first()
+        assertEquals(1, archived.size)
+        assertEquals(txId, archived.first().id)
+
+        // Restore brings it back completely
+        assertTrue(repo.restoreArchivedTransaction(txId))
+        assertEquals(75_000L, database.walletDao().getBalanceCentavos(StarterDataSeeder.WALLET_CASH_ID))
+        assertEquals(1, repo.observeTransactionsInMonth(dec2026, ZoneOffset.UTC).first().size)
+        assertEquals(25_000L, repo.observeMonthlySummary(dec2026, ZoneOffset.UTC).first().expenseCentavos)
+        assertEquals(1, repo.observeRecentTransactions(10).first().size)
+        assertEquals(0, repo.observeArchivedTransactions().first().size)
+    }
+
+    @Test
+    fun archiveAndRestoreTransferGroup_archivesBothLegsAndFeeAtomically() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_GCASH_ID, 200_000L)
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_CASH_ID, 50_000L)
+
+        val groupId = transactionRepository.recordTransfer(
+            fromWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+            toWalletId = StarterDataSeeder.WALLET_CASH_ID,
+            amountCentavos = 50_000L,
+            feeCentavos = 1_500L,
+            note = "Cash out",
+            occurredAtMillis = dec14Millis,
+        )
+        assertEquals(148_500L, database.walletDao().getBalanceCentavos(StarterDataSeeder.WALLET_GCASH_ID))
+        assertEquals(100_000L, database.walletDao().getBalanceCentavos(StarterDataSeeder.WALLET_CASH_ID))
+
+        assertTrue(transactionRepository.archiveTransferGroup(groupId))
+        assertEquals(200_000L, database.walletDao().getBalanceCentavos(StarterDataSeeder.WALLET_GCASH_ID))
+        assertEquals(50_000L, database.walletDao().getBalanceCentavos(StarterDataSeeder.WALLET_CASH_ID))
+        assertEquals(0L, transactionRepository.observeMonthlySummary(dec2026, ZoneOffset.UTC).first().expenseCentavos)
+        assertEquals(3, transactionRepository.observeArchivedTransactions().first().size)
+
+        assertTrue(transactionRepository.restoreArchivedTransferGroup(groupId))
+        assertEquals(148_500L, database.walletDao().getBalanceCentavos(StarterDataSeeder.WALLET_GCASH_ID))
+        assertEquals(100_000L, database.walletDao().getBalanceCentavos(StarterDataSeeder.WALLET_CASH_ID))
+        assertEquals(1_500L, transactionRepository.observeMonthlySummary(dec2026, ZoneOffset.UTC).first().expenseCentavos)
+        assertEquals(0, transactionRepository.observeArchivedTransactions().first().size)
+    }
+
+    @Test
+    fun archiveTransaction_rejectsLinkedBillUtangRoutineAndAllocatedTransfer() = runTest {
+        seedSavingsWithAllocatedGoal(openingCentavos = 100_000L, allocatedCentavos = 50_000L)
+        walletRepository.updateOpeningBalance(StarterDataSeeder.WALLET_CASH_ID, 200_000L)
+        val billRepository = BillRepository(database)
+        val debtRepository = DebtRepository(database)
+        val routineRepository = RoutineRepository(database)
+
+        // 1. Paid bill transaction
+        billRepository.createBill(
+            title = "Internet",
+            amountCentavos = 150_000L,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_BILLS_ID,
+            defaultWalletId = StarterDataSeeder.WALLET_CASH_ID,
+            recurrence = com.pitaka.app.domain.model.BillRecurrence.ONE_TIME,
+            dueEpochDay = LocalDate.of(2026, 12, 14).toEpochDay(),
+        )
+        val billOccId = billRepository.observeBillOccurrences().first().single().occurrence.id
+        val billTxId = billRepository.payBillOccurrence(
+            occurrenceId = billOccId,
+            actualAmountCentavos = 150_000L,
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            paidAtMillis = dec14Millis,
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking { transactionRepository.archiveTransaction(billTxId) }
+        }
+        assertEquals(false, database.transactionDao().getById(billTxId)!!.isArchived)
+
+        // 2. Utang origin & payment transactions
+        val debtId = debtRepository.recordDebt(
+            personName = "Marco",
+            direction = DebtDirection.OWED_TO_ME,
+            principalCentavos = 30_000L,
+            dueEpochDay = null,
+            note = "Dinner",
+            updateWalletBalance = true,
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            occurredAtMillis = dec14Millis,
+        )
+        val debtOriginTxId = database.debtDao().getDebtById(debtId)!!.originTransactionId!!
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking { transactionRepository.archiveTransaction(debtOriginTxId) }
+        }
+        val paymentId = debtRepository.recordDebtPayment(
+            debtId = debtId,
+            amountCentavos = 10_000L,
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            note = "Partial",
+            paidAtMillis = dec14Millis + 1_000L,
+        )
+        val paymentTxId = database.transactionDao().getByDebtPaymentId(paymentId).first().id
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking { transactionRepository.archiveTransaction(paymentTxId) }
+        }
+
+        // 3. Routine occurrence transaction
+        val monday = java.time.ZonedDateTime.of(2026, 12, 14, 8, 0, 0, 0, ZoneOffset.UTC)
+        routineRepository.createRoutine(
+            title = "Commute",
+            direction = com.pitaka.app.domain.model.PlannedFlowDirection.EXPENSE,
+            amountCentavos = 2_000L,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FARE_ID,
+            defaultWalletId = StarterDataSeeder.WALLET_CASH_ID,
+            note = "Jeep",
+            daysOfWeekMask = com.pitaka.app.domain.calculator.RoutineScheduleCalculator.DAYS_EVERY_DAY,
+            triggerMinuteOfDay = 7 * 60,
+            includeTodayIfPassed = true,
+            now = monday,
+        )
+        val routineOccId = routineRepository.observePendingOccurrences().first().single().occurrence.id
+        val routineTxId = routineRepository.confirmOccurrence(
+            occurrenceId = routineOccId,
+            actualAmountCentavos = 2_000L,
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            nowMillis = dec14Millis + 2_000L,
+            zoneId = ZoneOffset.UTC,
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking { transactionRepository.archiveTransaction(routineTxId) }
+        }
+
+        // 4. Transfer linked to savings goal allocation
+        val allocatedTransferGroupId = transactionRepository.recordTransfer(
+            fromWalletId = StarterDataSeeder.WALLET_CASH_ID,
+            toWalletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+            amountCentavos = 20_000L,
+            feeCentavos = 0L,
+            note = "Top up laptop",
+            occurredAtMillis = dec14Millis + 3_000L,
+            targetGoalId = "goal_laptop",
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking { transactionRepository.archiveTransferGroup(allocatedTransferGroupId) }
+        }
+    }
+
+    @Test
+    fun archiveAndRestore_enforcesSavingsAllocationGuard() = runTest {
+        // Savings wallet starts at ₱500, plus ₱500 income = ₱1,000 balance, ₱800 allocated to Laptop
+        seedSavingsWithAllocatedGoal(openingCentavos = 50_000L, allocatedCentavos = 50_000L)
+        val savingsIncomeId = transactionRepository.recordIncome(
+            walletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+            categoryId = StarterDataSeeder.CAT_INCOME_GIFT_ID,
+            amountCentavos = 50_000L,
+            note = "Bonus",
+            occurredAtMillis = dec14Millis,
+        )
+        savingsRepository.allocateWithinSavings(
+            goalId = "goal_laptop",
+            amountCentavos = 30_000L,
+            direction = GoalAllocationDirection.ALLOCATE,
+            note = "Allocate bonus",
+            occurredAtMillis = dec14Millis + 1_000L,
+        )
+        // Archiving ₱500 income would drop Savings balance to ₱500 < ₱800 allocated -> rejected
+        assertThrows(SavingsGoalOverAllocatedException::class.java) {
+            kotlinx.coroutines.runBlocking { transactionRepository.archiveTransaction(savingsIncomeId) }
+        }
+        assertEquals(false, database.transactionDao().getById(savingsIncomeId)!!.isArchived)
+
+        // Now record a ₱200 expense from Savings (balance ₱1,000 -> ₱800), archive it (balance ₱1,000),
+        // allocate the extra ₱200 (allocated ₱1,000), then try to restore the ₱200 expense -> rejected
+        val savingsExpenseId = transactionRepository.recordExpense(
+            walletId = StarterDataSeeder.WALLET_SAVINGS_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_OTHER_ID,
+            amountCentavos = 20_000L,
+            note = "Small withdrawal",
+            occurredAtMillis = dec14Millis + 2_000L,
+        )
+        assertTrue(transactionRepository.archiveTransaction(savingsExpenseId))
+        savingsRepository.allocateWithinSavings(
+            goalId = "goal_laptop",
+            amountCentavos = 20_000L,
+            direction = GoalAllocationDirection.ALLOCATE,
+            note = "Use full balance",
+            occurredAtMillis = dec14Millis + 3_000L,
+        )
+        assertThrows(SavingsGoalOverAllocatedException::class.java) {
+            kotlinx.coroutines.runBlocking { transactionRepository.restoreArchivedTransaction(savingsExpenseId) }
+        }
+        assertEquals(true, database.transactionDao().getById(savingsExpenseId)!!.isArchived)
+    }
+
+    @Test
+    fun permanentlyDeleteArchivedTransactionAndAll_deletesOnlyArchivedRowsAndReceiptsWithoutUndo() = runTest {
+        StarterDataSeeder.seedIfNeeded(database)
+        val deletedReceipts = mutableListOf<String>()
+        val repo = TransactionRepository(database, onDeleteReceiptFile = { deletedReceipts += it })
+
+        val activeId = repo.recordExpense(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 10_000L,
+            note = "Active meal",
+            occurredAtMillis = dec14Millis,
+            receiptFileName = "active_receipt.jpg",
+        )
+        val archivedSingleId = repo.recordExpense(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FOOD_ID,
+            amountCentavos = 15_000L,
+            note = "Archived meal",
+            occurredAtMillis = dec14Millis + 1_000L,
+            receiptFileName = "archived_receipt.jpg",
+        )
+        val archivedSingle2Id = repo.recordExpense(
+            walletId = StarterDataSeeder.WALLET_CASH_ID,
+            categoryId = StarterDataSeeder.CAT_EXPENSE_FARE_ID,
+            amountCentavos = 5_000L,
+            note = "Archived fare",
+            occurredAtMillis = dec14Millis + 2_000L,
+            receiptFileName = "archived_fare.jpg",
+        )
+        val archivedGroupId = repo.recordTransfer(
+            fromWalletId = StarterDataSeeder.WALLET_GCASH_ID,
+            toWalletId = StarterDataSeeder.WALLET_CASH_ID,
+            amountCentavos = 30_000L,
+            feeCentavos = 1_500L,
+            note = "Archived transfer",
+            occurredAtMillis = dec14Millis + 3_000L,
+        )
+
+        // Permanently deleting an active transaction must refuse and leave it untouched
+        assertEquals(false, repo.permanentlyDeleteArchivedTransaction(activeId))
+        assertTrue(database.transactionDao().getById(activeId) != null)
+        assertTrue(deletedReceipts.isEmpty())
+
+        // Archive single + transfer + single2
+        assertTrue(repo.archiveTransaction(archivedSingleId))
+        assertTrue(repo.archiveTransaction(archivedSingle2Id))
+        assertTrue(repo.archiveTransferGroup(archivedGroupId))
+
+        // Permanently delete single archived entry -> removes row + its receipt only
+        assertTrue(repo.permanentlyDeleteArchivedTransaction(archivedSingleId))
+        assertEquals(null, database.transactionDao().getById(archivedSingleId))
+        assertEquals(listOf("archived_receipt.jpg"), deletedReceipts)
+
+        // Permanently delete all remaining archived entries -> counts 1 single + 1 transfer = 2 entries
+        val deletedEntryCount = repo.permanentlyDeleteAllArchived()
+        assertEquals(2, deletedEntryCount)
+        assertEquals(0, repo.observeArchivedTransactions().first().size)
+        assertEquals(listOf("archived_receipt.jpg", "archived_fare.jpg"), deletedReceipts)
+        // Active transaction and its receipt remain intact
+        assertTrue(database.transactionDao().getById(activeId) != null)
+        assertEquals(1, repo.observeAllTransactions().first().size)
+    }
+
     private suspend fun seedSavingsWithAllocatedGoal(
         openingCentavos: Long,
         allocatedCentavos: Long,

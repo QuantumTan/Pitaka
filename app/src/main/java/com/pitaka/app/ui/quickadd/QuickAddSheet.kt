@@ -85,7 +85,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -118,6 +117,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -177,6 +177,49 @@ enum class QuickAddMode(val label: String) {
     TRANSFER("Transfer"),
 }
 
+internal enum class KkbSplitMode(val label: String, val divisor: Int?) {
+    HALF("Half (50%)", 2),
+    TWO_THIRDS("2/3 share", 3),
+    THREE_FOURTHS("3/4 share", 4),
+    MANUAL("Manual amount", null),
+}
+
+internal sealed interface KkbSplitResolution {
+    data class Valid(val shareCentavos: Long) : KkbSplitResolution
+    data object PendingTotal : KkbSplitResolution
+    data class Invalid(val message: String) : KkbSplitResolution
+}
+
+internal fun resolveKkbSplitShare(
+    totalCentavos: Long,
+    mode: KkbSplitMode,
+    manualAmountInput: String,
+): KkbSplitResolution {
+    val divisor = mode.divisor
+    if (divisor != null) {
+        if (totalCentavos <= 0L) return KkbSplitResolution.PendingTotal
+        val rawShare = if (totalCentavos <= Long.MAX_VALUE / (divisor - 1)) {
+            (totalCentavos * (divisor - 1)) / divisor
+        } else {
+            totalCentavos - (totalCentavos / divisor)
+        }
+        return KkbSplitResolution.Valid(rawShare.coerceIn(1L, totalCentavos))
+    }
+
+    val trimmed = manualAmountInput.trim()
+    if (trimmed.isEmpty()) {
+        return KkbSplitResolution.Invalid("Enter how much they owe.")
+    }
+    val parsed = Money.parsePesosToCentavos(trimmed)
+    if (parsed == null || parsed <= 0L) {
+        return KkbSplitResolution.Invalid("Enter a split amount greater than ₱0.00.")
+    }
+    if (totalCentavos > 0L && parsed > totalCentavos) {
+        return KkbSplitResolution.Invalid("Can't exceed total (${Money.formatPhp(totalCentavos)}).")
+    }
+    return KkbSplitResolution.Valid(parsed)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuickAddSheet(
@@ -190,7 +233,7 @@ fun QuickAddSheet(
     budgetsByCategoryId: Map<String, CategoryBudgetProgress> = emptyMap(),
     onDismiss: () -> Unit,
     onSaveExpense: suspend (walletId: String, categoryId: String, amountCentavos: Long, note: String, occurredAtMillis: Long) -> Result<Unit>,
-    onSaveExpenseWithKkbSplit: (suspend (walletId: String, categoryId: String, amountCentavos: Long, note: String, occurredAtMillis: Long, splitPersonName: String, splitShareCentavos: Long) -> Result<Unit>)? = null,
+    onSaveExpenseWithKkbSplit: (suspend (walletId: String, categoryId: String, amountCentavos: Long, note: String, occurredAtMillis: Long, splitPersonName: String, splitShareCentavos: Long, splitNote: String) -> Result<Unit>)? = null,
     onSaveIncome: suspend (walletId: String, categoryId: String, amountCentavos: Long, note: String, occurredAtMillis: Long) -> Result<Unit>,
     onSaveTransfer: suspend (fromWalletId: String, toWalletId: String, amountCentavos: Long, feeCentavos: Long, note: String, occurredAtMillis: Long) -> Result<Unit>,
     onCreateCategory: (suspend (name: String, direction: CategoryDirection, iconKey: String) -> Result<String>)? = null,
@@ -443,7 +486,7 @@ internal fun FastEntryForm(
     budgetsByCategoryId: Map<String, CategoryBudgetProgress> = emptyMap(),
     onDismiss: () -> Unit,
     onSave: suspend (walletId: String, categoryId: String, amountCentavos: Long, note: String, occurredAtMillis: Long) -> Result<Unit>,
-    onSaveWithKkbSplit: (suspend (walletId: String, categoryId: String, amountCentavos: Long, note: String, occurredAtMillis: Long, splitPersonName: String, splitShareCentavos: Long) -> Result<Unit>)? = null,
+    onSaveWithKkbSplit: (suspend (walletId: String, categoryId: String, amountCentavos: Long, note: String, occurredAtMillis: Long, splitPersonName: String, splitShareCentavos: Long, splitNote: String) -> Result<Unit>)? = null,
     onCreateCategory: (suspend (name: String, iconKey: String) -> Result<String>)? = null,
     onSaveTemplate: suspend (title: String, amountCentavos: Long, walletId: String?, categoryId: String, note: String) -> Result<Unit> = { _, _, _, _, _ -> Result.success(Unit) },
     onDeleteTemplate: suspend (templateId: String) -> Result<Unit> = { Result.success(Unit) },
@@ -454,6 +497,7 @@ internal fun FastEntryForm(
     todayEpochDay: Long = LocalDate.now().toEpochDay(),
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val suppressNextAppLock = LocalSuppressNextAppLock.current
     val scope = rememberCoroutineScope()
     val extended = PitakaThemeDefaults.colors
@@ -530,7 +574,10 @@ internal fun FastEntryForm(
     var isCreatingCategory by remember { mutableStateOf(false) }
     var showKkbSplit by rememberSaveable(isExpense) { mutableStateOf(false) }
     var kkbPersonName by rememberSaveable(isExpense) { mutableStateOf("") }
-    var kkbDivisor by rememberSaveable(isExpense) { mutableIntStateOf(2) }
+    var kkbSplitMode by rememberSaveable(isExpense) { mutableStateOf(KkbSplitMode.HALF) }
+    var kkbManualAmountInput by rememberSaveable(isExpense) { mutableStateOf("") }
+    var kkbManualAmountError by remember { mutableStateOf<String?>(null) }
+    var kkbNote by rememberSaveable(isExpense) { mutableStateOf("") }
     val selectedDate = LocalDate.ofEpochDay(selectedEpochDay)
 
     LaunchedEffect(wallets, defaultWalletId) {
@@ -548,6 +595,8 @@ internal fun FastEntryForm(
         note.isNotBlank() ||
         textLogInput.isNotBlank() ||
         kkbPersonName.isNotBlank() ||
+        (showKkbSplit && kkbSplitMode == KkbSplitMode.MANUAL && kkbManualAmountInput.isNotBlank()) ||
+        (showKkbSplit && kkbNote.isNotBlank()) ||
         receiptFileName != null
     LaunchedEffect(formHasDraft) {
         onDraftChanged(formHasDraft)
@@ -590,6 +639,7 @@ internal fun FastEntryForm(
     fun appendKey(key: String) {
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         errorMessage = null
+        kkbManualAmountError = null
         expression = applyKeypadInput(expression, key)
     }
 
@@ -658,6 +708,7 @@ internal fun FastEntryForm(
                         leadingIcon = if (useTextLogging) Icons.Outlined.Dialpad else Icons.Outlined.Keyboard,
                         onClick = {
                             useTextLogging = !useTextLogging
+                            kkbManualAmountError = null
                             errorMessage = null
                         },
                         reducedMotion = reducedMotion,
@@ -913,7 +964,11 @@ internal fun FastEntryForm(
                         active = showKkbSplit,
                         stateLabel = if (showKkbSplit) "On" else null,
                         reducedMotion = reducedMotion,
-                        onClick = { showKkbSplit = !showKkbSplit },
+                        onClick = {
+                            showKkbSplit = !showKkbSplit
+                            kkbManualAmountError = null
+                            errorMessage = null
+                        },
                         modifier = m,
                     )
                 }
@@ -992,6 +1047,7 @@ internal fun FastEntryForm(
                             }
                             note = template.note
                             activeTemplateId = template.id
+                            kkbManualAmountError = null
                             errorMessage = null
                         },
                         reducedMotion = reducedMotion,
@@ -1034,7 +1090,27 @@ internal fun FastEntryForm(
             } else {
                 evaluatedCentavos ?: 0L
             }
-            val computedShare = if (totalNow > 0L && kkbDivisor >= 2) (totalNow * (kkbDivisor - 1)) / kkbDivisor else 0L
+            val kkbResolution = resolveKkbSplitShare(
+                totalCentavos = totalNow,
+                mode = kkbSplitMode,
+                manualAmountInput = kkbManualAmountInput,
+            )
+            val liveManualError = if (kkbSplitMode == KkbSplitMode.MANUAL) {
+                val trimmed = kkbManualAmountInput.trim()
+                if (trimmed.isEmpty() || trimmed == ".") {
+                    null
+                } else {
+                    val parsed = Money.parsePesosToCentavos(trimmed)
+                    when {
+                        parsed == null -> "Enter a valid amount."
+                        totalNow > 0L && parsed > totalNow -> "Can't exceed total (${Money.formatPhp(totalNow)})."
+                        else -> null
+                    }
+                }
+            } else {
+                null
+            }
+            val displayedManualError = kkbManualAmountError ?: liveManualError
             Surface(
                 shape = MaterialTheme.shapes.medium,
                 color = extended.fill,
@@ -1059,29 +1135,102 @@ internal fun FastEntryForm(
                         label = { Text("Who owes you?") },
                         placeholder = { Text("e.g. Marco, Barkada") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Words,
+                            imeAction = ImeAction.Next,
+                        ),
                         shape = MaterialTheme.shapes.small,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Row(
+                    FlowRow(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                            .selectableGroup(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        listOf(2 to "Half (50%)", 3 to "2/3 share", 4 to "3/4 share").forEach { (div, lbl) ->
+                        KkbSplitMode.entries.forEach { splitMode ->
                             PitakaChip(
-                                label = lbl,
-                                selected = kkbDivisor == div,
-                                onClick = { kkbDivisor = div },
+                                label = splitMode.label,
+                                selected = kkbSplitMode == splitMode,
+                                onClick = {
+                                    kkbSplitMode = splitMode
+                                    kkbManualAmountError = null
+                                    errorMessage = null
+                                },
                                 reducedMotion = reducedMotion,
                             )
                         }
                     }
-                    if (computedShare > 0L) {
+                    AnimatedVisibility(
+                        visible = kkbSplitMode == KkbSplitMode.MANUAL,
+                        enter = if (reducedMotion) EnterTransition.None else expandVertically(tween(160)) + fadeIn(tween(120)),
+                        exit = if (reducedMotion) ExitTransition.None else shrinkVertically(tween(120)) + fadeOut(tween(90)),
+                    ) {
+                        OutlinedTextField(
+                            value = kkbManualAmountInput,
+                            onValueChange = {
+                                kkbManualAmountInput = it
+                                kkbManualAmountError = null
+                                errorMessage = null
+                            },
+                            label = { Text("Amount they owe") },
+                            placeholder = { Text("0.00") },
+                            prefix = { Text("₱ ") },
+                            isError = displayedManualError != null,
+                            supportingText = when {
+                                displayedManualError != null -> {
+                                    {
+                                        Text(
+                                            text = displayedManualError,
+                                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                        )
+                                    }
+                                }
+                                totalNow > 0L -> {
+                                    { Text("Up to ${Money.formatPhp(totalNow)}") }
+                                }
+                                else -> null
+                            },
+                            singleLine = true,
+                            shape = MaterialTheme.shapes.small,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Decimal,
+                                imeAction = ImeAction.Next,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    OutlinedTextField(
+                        value = kkbNote,
+                        onValueChange = {
+                            kkbNote = it
+                            errorMessage = null
+                        },
+                        label = { Text("Utang note (optional)") },
+                        placeholder = { Text("e.g. Samgyup, grab share") },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (kkbResolution is KkbSplitResolution.Valid) {
+                        val share = kkbResolution.shareCentavos
+                        val yourShare = (totalNow - share).takeIf { totalNow > 0L && it > 0L }
+                        val summaryText = if (yourShare != null) {
+                            "Logs ${Money.formatPhp(share)} as Owed to me in Utang (your share: ${Money.formatPhp(yourShare)})"
+                        } else {
+                            "Logs ${Money.formatPhp(share)} as Owed to me in Utang"
+                        }
                         Text(
-                            text = "Logs ${Money.formatPhp(computedShare)} as Owed to me in Utang",
+                            text = summaryText,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
                 }
@@ -1232,7 +1381,6 @@ internal fun FastEntryForm(
             val effectiveCategoryId = parsed.categoryId ?: selectedCategoryId
             val parsedWalletName = wallets.firstOrNull { it.wallet.id == effectiveWalletId }?.wallet?.name ?: "Wallet"
             val parsedCatName = categories.firstOrNull { it.id == effectiveCategoryId }?.name
-            val focusManager = LocalFocusManager.current
 
             fun submitTextLog() {
                 val centavos = parsed.amountCentavos
@@ -1255,6 +1403,18 @@ internal fun FastEntryForm(
                     errorMessage = "Enter who owes you for the KKB split."
                     return
                 }
+                val kkbShareCentavos = if (useKkb) {
+                    when (val resolved = resolveKkbSplitShare(centavos, kkbSplitMode, kkbManualAmountInput)) {
+                        is KkbSplitResolution.Valid -> resolved.shareCentavos
+                        is KkbSplitResolution.Invalid -> {
+                            kkbManualAmountError = resolved.message
+                            return
+                        }
+                        KkbSplitResolution.PendingTotal -> return
+                    }
+                } else {
+                    null
+                }
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 val occurredAt = dateToOccurredAtMillis(
                     date = effectiveDate,
@@ -1262,8 +1422,7 @@ internal fun FastEntryForm(
                 )
                 isSaving = true
                 scope.launch {
-                    val result = if (useKkb) {
-                        val share = ((centavos * (kkbDivisor - 1)) / kkbDivisor).coerceAtLeast(1L)
+                    val result = if (useKkb && kkbShareCentavos != null) {
                         onSaveWithKkbSplit!!.invoke(
                             walletId,
                             categoryId,
@@ -1271,7 +1430,8 @@ internal fun FastEntryForm(
                             effectiveNote,
                             occurredAt,
                             kkbPersonName.trim(),
-                            share,
+                            kkbShareCentavos,
+                            kkbNote.trim(),
                         )
                     } else {
                         onSave(walletId, categoryId, centavos, effectiveNote, occurredAt)
@@ -1293,6 +1453,7 @@ internal fun FastEntryForm(
                     value = textLogInput,
                     onValueChange = {
                         textLogInput = it
+                        kkbManualAmountError = null
                         errorMessage = null
                     },
                     label = { Text("Quick type (offline)") },
@@ -1358,6 +1519,7 @@ internal fun FastEntryForm(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         errorMessage = null
+                        kkbManualAmountError = null
                         val currentCentavos = AmountExpressionEvaluator.evaluateCentavos(expression) ?: 0L
                         val updated = currentCentavos + pesos * 100L
                         expression = formatCentavosForKeypad(updated)
@@ -1442,12 +1604,14 @@ internal fun FastEntryForm(
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 errorMessage = null
+                                kkbManualAmountError = null
                                 if (expression.isNotEmpty()) expression = expression.dropLast(1)
                             },
                             onLongClick = {
                                 if (expression.isNotEmpty()) {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     errorMessage = null
+                                    kkbManualAmountError = null
                                     expression = ""
                                 }
                             },
@@ -1459,6 +1623,7 @@ internal fun FastEntryForm(
                                     if (expression.isNotEmpty()) {
                                         expression = ""
                                         errorMessage = null
+                                        kkbManualAmountError = null
                                     }
                                     true
                                 },
@@ -1550,6 +1715,18 @@ internal fun FastEntryForm(
                             errorMessage = "Enter who owes you for the KKB split."
                             return@Button
                         }
+                        val kkbShareCentavos = if (useKkb) {
+                            when (val resolved = resolveKkbSplitShare(centavos, kkbSplitMode, kkbManualAmountInput)) {
+                                is KkbSplitResolution.Valid -> resolved.shareCentavos
+                                is KkbSplitResolution.Invalid -> {
+                                    kkbManualAmountError = resolved.message
+                                    return@Button
+                                }
+                                KkbSplitResolution.PendingTotal -> return@Button
+                            }
+                        } else {
+                            null
+                        }
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         val occurredAt = dateToOccurredAtMillis(
                             date = selectedDate,
@@ -1558,8 +1735,7 @@ internal fun FastEntryForm(
                         isSaving = true
                         val usedTemplateId = activeTemplateId
                         scope.launch {
-                            val result = if (useKkb) {
-                                val share = ((centavos * (kkbDivisor - 1)) / kkbDivisor).coerceAtLeast(1L)
+                            val result = if (useKkb && kkbShareCentavos != null) {
                                 onSaveWithKkbSplit!!.invoke(
                                     walletId,
                                     categoryId,
@@ -1567,7 +1743,8 @@ internal fun FastEntryForm(
                                     note,
                                     occurredAt,
                                     kkbPersonName.trim(),
-                                    share,
+                                    kkbShareCentavos,
+                                    kkbNote.trim(),
                                 )
                             } else {
                                 onSave(walletId, categoryId, centavos, note, occurredAt)

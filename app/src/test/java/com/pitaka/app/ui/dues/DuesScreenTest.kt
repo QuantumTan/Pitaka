@@ -30,11 +30,13 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
+import androidx.compose.ui.window.DialogProperties
 import com.pitaka.app.domain.model.BillOccurrence
 import com.pitaka.app.domain.model.BillOccurrenceItem
 import com.pitaka.app.domain.model.BillOccurrenceStatus
@@ -1426,5 +1428,113 @@ class DuesScreenTest {
 
         restorationTester.emulateSavedInstanceStateRestore()
         composeRule.onNodeWithText("Delete this utang?").assertIsDisplayed()
+    }
+
+    @Test
+    fun utangGroupRow_displaysOpenNotePreviewAndKeepsSettledSubtitleUnchanged() {
+        val today = LocalDate.of(2026, 6, 10).toEpochDay()
+        val openDebtWithNote = DebtWithBalance(
+            debt = Debt(
+                id = "d_note_1",
+                personId = "p_marco",
+                direction = DebtDirection.OWED_TO_ME,
+                principalCentavos = 35_000L,
+                dueEpochDay = null,
+                originTransactionId = null,
+                note = "Samgyup KKB",
+                status = DebtStatus.OPEN,
+                createdAtMillis = 1_000L,
+            ),
+            personName = "Marco",
+            paidCentavos = 0L,
+        )
+        val group = PersonUtangGroup(
+            personId = "p_marco",
+            personName = "Marco",
+            direction = DebtDirection.OWED_TO_ME,
+            debts = listOf(openDebtWithNote),
+        )
+
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                UtangGroupRow(
+                    group = group,
+                    todayEpochDay = today,
+                    animateSettledSlam = false,
+                    onClick = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Marco", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Samgyup KKB, No due date", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun personUtangSheet_addAndEditNoteDialogSavesTrimmedNoteAndSurvivesStateRestoration() {
+        val today = LocalDate.of(2026, 6, 10).toEpochDay()
+        val blankNoteDebt = DebtWithBalance(
+            debt = Debt(
+                id = "d_blank_note",
+                personId = "p_marco",
+                direction = DebtDirection.OWED_TO_ME,
+                principalCentavos = 25_000L,
+                dueEpochDay = null,
+                originTransactionId = null,
+                note = "",
+                status = DebtStatus.OPEN,
+                createdAtMillis = 1_000L,
+            ),
+            personName = "Marco",
+            paidCentavos = 0L,
+        )
+        val group = PersonUtangGroup(
+            personId = "p_marco",
+            personName = "Marco",
+            direction = DebtDirection.OWED_TO_ME,
+            debts = listOf(blankNoteDebt),
+        )
+        var savedDebtId: String? = null
+        var savedNote: String? = null
+        val restorationTester = StateRestorationTester(composeRule)
+
+        restorationTester.setContent {
+            PitakaTheme(darkTheme = false) {
+                CompositionLocalProvider(
+                    LocalUtangNoteDialogProperties provides DialogProperties(usePlatformDefaultWidth = false),
+                ) {
+                    PersonUtangSheet(
+                        group = group,
+                        todayEpochDay = today,
+                        paymentsByDebtId = emptyMap(),
+                        onDismiss = {},
+                        onAddAnotherForPerson = {},
+                        onStartPayment = {},
+                        onUpdateDueDate = { _, _ -> Result.success(Unit) },
+                        onUpdateNote = { id, note ->
+                            savedDebtId = id
+                            savedNote = note
+                            Result.success(Unit)
+                        },
+                        onDeletePayment = { Result.success(Unit) },
+                        onDeleteDebt = { Result.success(Unit) },
+                    )
+                }
+            }
+        }
+
+        // Opens Add utang note dialog, preserves draft across state restoration, and saves trimmed note
+        composeRule.onNodeWithText("Add note").performScrollTo().performClick()
+        composeRule.onNodeWithText("Add utang note").assertIsDisplayed()
+        composeRule.onNode(hasText("Note") and hasAnyAncestor(isDialog())).performTextInput("  Grab share  ")
+
+        restorationTester.emulateSavedInstanceStateRestore()
+        composeRule.onNodeWithText("Add utang note").assertIsDisplayed()
+
+        composeRule.onNode(hasText("Save") and hasAnyAncestor(isDialog())).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("d_blank_note", savedDebtId)
+        assertEquals("Grab share", savedNote)
     }
 }

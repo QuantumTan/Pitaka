@@ -70,7 +70,7 @@ abstract class PitakaDatabase : RoomDatabase() {
 
     companion object {
         const val DATABASE_NAME: String = "pitaka.db"
-        const val DATABASE_VERSION: Int = 8
+        const val DATABASE_VERSION: Int = 9
         const val ALLOW_DESTRUCTIVE_MIGRATION: Boolean = false
 
         fun create(context: Context): PitakaDatabase {

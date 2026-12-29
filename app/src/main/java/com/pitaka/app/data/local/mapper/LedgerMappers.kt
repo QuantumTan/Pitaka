@@ -137,6 +137,8 @@ fun RecentTransactionRow.toDomain(): RecentTransaction = RecentTransaction(
     note = note,
     occurredAtMillis = occurredAtMillis,
     categoryIconKey = categoryIconKey,
+    billOccurrenceId = billOccurrenceId,
+    debtPaymentId = debtPaymentId,
 )
 
 fun HistoryTransactionRow.toDomain(): TransactionRecord = TransactionRecord(

@@ -39,10 +39,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -151,6 +154,84 @@ private sealed interface ReceiptDecodeState {
     data object Missing : ReceiptDecodeState
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EntryRemoveChoiceSheet(
+    title: String,
+    summary: String,
+    canArchive: Boolean,
+    nonArchivableReason: String? = null,
+    archiveLabel: String = "Archive entry",
+    deleteLabel: String = "Delete entry",
+    onDismiss: () -> Unit,
+    onArchive: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val extended = PitakaThemeDefaults.colors
+    PitakaModalSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = ScreenPadding)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = if (canArchive) {
+                    "Archive hides this from Ledger and wallet balances so you can restore or permanently delete it later."
+                } else {
+                    nonArchivableReason ?: "This linked entry cannot be archived separately. Delete it to update the linked record."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (canArchive) {
+                PrimaryButton(
+                    text = archiveLabel,
+                    onClick = onArchive,
+                )
+            }
+            OutlinedButton(
+                onClick = onDelete,
+                shape = MaterialTheme.shapes.medium,
+                border = BorderStroke(1.dp, extended.negative),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = extended.negative),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(text = deleteLabel, style = MaterialTheme.typography.labelLarge)
+            }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+            ) {
+                Text("Cancel")
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun EditTransactionSheet(
@@ -161,6 +242,7 @@ internal fun EditTransactionSheet(
     onDismiss: () -> Unit,
     onSave: suspend (id: String, amountCentavos: Long, walletId: String, categoryId: String?, note: String, occurredAtMillis: Long) -> Result<Unit>,
     onUpdateReceipt: suspend (id: String, receiptFileName: String?) -> Result<Unit> = { _, _ -> Result.success(Unit) },
+    onArchive: (suspend (id: String) -> Result<Unit>)? = null,
     onDelete: suspend (id: String) -> Result<Unit>,
 ) {
     val context = LocalContext.current
@@ -775,6 +857,43 @@ internal fun EditTransactionSheet(
                 )
             }
 
+            val canArchiveEntry = onArchive != null && !isLinked && entry.billOccurrenceId == null
+            if (canArchiveEntry) {
+                OutlinedButton(
+                    enabled = !isSaving && !isReceiptBusy,
+                    onClick = {
+                        isSaving = true
+                        errorMessage = null
+                        scope.launch {
+                            onArchive.invoke(entry.id)
+                                .onSuccess { onDismiss() }
+                                .onFailure { err ->
+                                    errorMessage = err.message ?: "Could not archive entry."
+                                    isSaving = false
+                                }
+                        }
+                    },
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Inventory2,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Archive entry")
+                }
+            } else if (onArchive != null && entry.billOccurrenceId != null) {
+                Text(
+                    text = "Paid bill entries can be edited or deleted, not archived.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
             TextButton(
                 enabled = !isSaving,
                 onClick = { showDeleteConfirm = true },
@@ -1019,6 +1138,7 @@ internal fun EditTransferSheet(
     entry: HistoryEntry.Transfer,
     onDismiss: () -> Unit,
     onSave: suspend (groupId: String, amountCentavos: Long, feeCentavos: Long, note: String, occurredAtMillis: Long) -> Result<Unit>,
+    onArchive: (suspend (groupId: String) -> Result<Unit>)? = null,
     onDelete: suspend (groupId: String) -> Result<Unit>,
 ) {
     val scope = rememberCoroutineScope()
@@ -1347,6 +1467,36 @@ internal fun EditTransferSheet(
                     }
                 },
             )
+
+            if (onArchive != null) {
+                OutlinedButton(
+                    enabled = !isSaving,
+                    onClick = {
+                        isSaving = true
+                        errorMessage = null
+                        scope.launch {
+                            onArchive(entry.transferGroupId)
+                                .onSuccess { onDismiss() }
+                                .onFailure { err ->
+                                    errorMessage = err.message ?: "Could not archive transfer."
+                                    isSaving = false
+                                }
+                        }
+                    },
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Inventory2,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Archive transfer")
+                }
+            }
 
             TextButton(
                 enabled = !isSaving,

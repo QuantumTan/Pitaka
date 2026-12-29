@@ -1,5 +1,6 @@
 package com.pitaka.app.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -41,6 +42,7 @@ import com.pitaka.app.domain.model.TransactionType
         Index(value = ["billOccurrenceId"]),
         Index(value = ["debtPaymentId"]),
         Index(value = ["occurredAtMillis"]),
+        Index(value = ["isArchived", "occurredAtMillis"]),
     ],
 )
 data class TransactionEntity(
@@ -56,4 +58,6 @@ data class TransactionEntity(
     val occurredAtMillis: Long,
     val createdAtMillis: Long,
     val receiptFileName: String? = null,
+    @ColumnInfo(defaultValue = "0")
+    val isArchived: Boolean = false,
 )

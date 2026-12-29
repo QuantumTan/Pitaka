@@ -90,7 +90,7 @@ interface WalletDao {
                 END
             ), 0) AS balanceCentavos
         FROM wallets w
-        LEFT JOIN transactions t ON t.walletId = w.id
+        LEFT JOIN transactions t ON t.walletId = w.id AND t.isArchived = 0
         WHERE w.isArchived = 0
         GROUP BY w.id
         ORDER BY w.sortOrder ASC, w.name ASC
@@ -111,7 +111,7 @@ interface WalletDao {
                 END
             ), 0) AS balanceCentavos
         FROM wallets w
-        LEFT JOIN transactions t ON t.walletId = w.id
+        LEFT JOIN transactions t ON t.walletId = w.id AND t.isArchived = 0
         WHERE w.isArchived = 1
         GROUP BY w.id
         ORDER BY w.sortOrder ASC, w.name ASC
@@ -131,7 +131,7 @@ interface WalletDao {
             END
         ), 0)
         FROM wallets w
-        LEFT JOIN transactions t ON t.walletId = w.id
+        LEFT JOIN transactions t ON t.walletId = w.id AND t.isArchived = 0
         WHERE w.id = :walletId
         GROUP BY w.id
         """,

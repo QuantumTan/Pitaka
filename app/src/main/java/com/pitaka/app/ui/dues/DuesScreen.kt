@@ -205,6 +205,7 @@ fun BillsUtangScreen(
         note: String,
     ) -> Result<Unit>,
     onUpdateDebtDueDate: suspend (debtId: String, dueEpochDay: Long?) -> Result<Unit>,
+    onUpdateDebtNote: suspend (debtId: String, note: String) -> Result<Unit> = { _, _ -> Result.success(Unit) },
     onDeleteDebtPayment: suspend (paymentId: String) -> Result<Unit>,
     onDeleteDebt: suspend (debtId: String) -> Result<Unit>,
     onNotify: (String) -> Unit = {},
@@ -1350,6 +1351,7 @@ fun BillsUtangScreen(
                 res
             },
             onUpdateDueDate = onUpdateDebtDueDate,
+            onUpdateNote = onUpdateDebtNote,
             onDeletePayment = onDeleteDebtPayment,
             onDeleteDebt = onDeleteDebt,
             onNotify = onNotify,
@@ -2034,14 +2036,26 @@ internal fun UtangGroupRow(
     val openCount = group.debts.count { it.remainingCentavos > 0L }
     val earliestDue = group.earliestOpenDueEpochDay
     val diff = earliestDue?.let { it - todayEpochDay }
-
-    val subtitle = when {
-        group.allSettled -> "Paid ${Money.formatPhp(group.totalPrincipalCentavos)}"
+    val openNotes = group.debts
+        .asSequence()
+        .filter { it.remainingCentavos > 0L }
+        .map { it.debt.note.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+        .toList()
+    val dueStatus = when {
         earliestDue != null -> {
             val due = formatDueBadge(earliestDue, todayEpochDay)
             if (openCount > 1) "$due ($openCount items)" else due
         }
         else -> if (openCount > 1) "No due date ($openCount items)" else "No due date"
+    }
+
+    val subtitle = when {
+        group.allSettled -> "Paid ${Money.formatPhp(group.totalPrincipalCentavos)}"
+        openNotes.isEmpty() -> dueStatus
+        openNotes.size == 1 -> "${openNotes.first()}, $dueStatus"
+        else -> "${openNotes.first()} (+${openNotes.size - 1}), $dueStatus"
     }
     val subtitleColor = when {
         group.allSettled -> MaterialTheme.colorScheme.onSurfaceVariant

@@ -253,6 +253,7 @@ data class TransactionBackupDto(
     val occurredAtMillis: Long,
     val createdAtMillis: Long,
     val receiptFileName: String? = null,
+    val isArchived: Boolean = false,
 )
 
 data class ValidatedBackupEntities(
@@ -407,6 +408,7 @@ class PitakaBackupManager(
                         occurredAtMillis = it.occurredAtMillis,
                         createdAtMillis = it.createdAtMillis,
                         receiptFileName = it.receiptFileName,
+                        isArchived = it.isArchived,
                     )
                 },
                 entryTemplates = database.entryTemplateDao().getAll().map {
@@ -695,6 +697,7 @@ class PitakaBackupManager(
                     occurredAtMillis = it.occurredAtMillis,
                     createdAtMillis = it.createdAtMillis,
                     receiptFileName = it.receiptFileName,
+                    isArchived = it.isArchived,
                 )
             }
         } catch (e: BackupValidationException) {

@@ -411,6 +411,69 @@ class LedgerSnapshotMergerTest {
     }
 
     @Test
+    fun mergeThreeWay_preservesArchivedFlagAndNormalizesMixedTransferGroupArchiveState() = runTest {
+        val gcash = WalletBackupDto("wallet_gcash", "GCash", "EWALLET", 0L, false, 1)
+        val txOut = TransactionBackupDto(
+            id = "tx_out",
+            type = "TRANSFER_OUT",
+            amountCentavos = 25_000L,
+            walletId = "wallet_cash",
+            categoryId = null,
+            transferGroupId = "tr_mix",
+            billOccurrenceId = null,
+            debtPaymentId = null,
+            note = "Move to GCash",
+            occurredAtMillis = 1_700_000_000_000L,
+            createdAtMillis = 1_700_000_000_000L,
+            isArchived = false,
+        )
+        val txIn = TransactionBackupDto(
+            id = "tx_in",
+            type = "TRANSFER_IN",
+            amountCentavos = 25_000L,
+            walletId = "wallet_gcash",
+            categoryId = null,
+            transferGroupId = "tr_mix",
+            billOccurrenceId = null,
+            debtPaymentId = null,
+            note = "Move to GCash",
+            occurredAtMillis = 1_700_000_000_000L,
+            createdAtMillis = 1_700_000_000_000L,
+            isArchived = false,
+        )
+        val base = SyncPayload(
+            exportedAtMillis = 1_000L,
+            ledgerData = baseLedger(
+                extraWallets = listOf(gcash),
+                transactions = listOf(txOut, txIn),
+            ),
+            preferences = defaultPrefs(),
+        )
+        // Local (newer) attaches a receipt to txOut while keeping it active
+        val local = base.copy(
+            exportedAtMillis = 3_000L,
+            ledgerData = base.ledgerData.copy(
+                transactions = listOf(txOut.copy(receiptFileName = "r1.jpg", isArchived = false), txIn),
+            ),
+        )
+        // Remote (older) archives both legs
+        val remote = base.copy(
+            exportedAtMillis = 2_000L,
+            ledgerData = base.ledgerData.copy(
+                transactions = listOf(txOut.copy(isArchived = true), txIn.copy(isArchived = true)),
+            ),
+        )
+
+        val merged = LedgerSnapshotMerger.mergeThreeWay(base = base, local = local, remote = remote)
+        val mergedGroup = merged.ledgerData.transactions.filter { it.transferGroupId == "tr_mix" }
+        assertEquals(2, mergedGroup.size)
+        assertEquals(1, mergedGroup.map { it.isArchived }.distinct().size)
+        assertEquals(false, mergedGroup.first { it.id == "tx_out" }.isArchived)
+        assertEquals(false, mergedGroup.first { it.id == "tx_in" }.isArchived)
+        backupManager.restoreFromBackupData(merged.ledgerData)
+    }
+
+    @Test
     fun mergeSavingsAllocationConflictPicksLaterOccurredAtEvenWhenRemoteExportIsNewer() = runTest {
         val goal = SavingsGoalBackupDto("goal_1", "wallet_cash", "Emergency", 100_000L, null, false, 0)
         val baseAlloc = SavingsGoalAllocationBackupDto(

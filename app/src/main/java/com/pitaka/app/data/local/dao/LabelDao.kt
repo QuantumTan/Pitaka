@@ -68,9 +68,10 @@ interface LabelDao {
 
     @Query(
         """
-        SELECT l.*, COUNT(tl.transactionId) AS usageCount
+        SELECT l.*, COUNT(t.id) AS usageCount
         FROM labels l
         LEFT JOIN transaction_labels tl ON tl.labelId = l.id
+        LEFT JOIN transactions t ON t.id = tl.transactionId AND t.isArchived = 0
         GROUP BY l.id
         ORDER BY usageCount DESC, LOWER(l.name) ASC
         """,

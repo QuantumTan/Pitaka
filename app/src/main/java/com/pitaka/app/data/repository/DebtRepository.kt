@@ -231,6 +231,20 @@ class DebtRepository(
         }
     }
 
+    suspend fun updateDebtNote(debtId: String, note: String) {
+        val cleanedNote = note.trim()
+        database.withTransaction {
+            val debt = requireNotNull(debtDao.getDebtById(debtId)) { "Debt not found" }
+            debtDao.updateDebtNote(debtId, cleanedNote)
+            val originTxn = debt.originTransactionId?.let { transactionDao.getById(it) }
+            if (originTxn != null &&
+                (originTxn.type == TransactionType.DEBT_LENT || originTxn.type == TransactionType.DEBT_BORROWED)
+            ) {
+                transactionDao.updateNote(originTxn.id, cleanedNote)
+            }
+        }
+    }
+
     suspend fun deleteDebt(debtId: String) {
         database.withTransaction {
             val debt = debtDao.getDebtById(debtId) ?: return@withTransaction

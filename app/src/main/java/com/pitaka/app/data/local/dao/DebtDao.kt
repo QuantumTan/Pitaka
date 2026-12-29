@@ -74,6 +74,9 @@ interface DebtDao {
     @Query("UPDATE debts SET dueEpochDay = :dueEpochDay WHERE id = :debtId")
     suspend fun updateDebtDueDate(debtId: String, dueEpochDay: Long?)
 
+    @Query("UPDATE debts SET note = :note WHERE id = :debtId")
+    suspend fun updateDebtNote(debtId: String, note: String)
+
     @Query("SELECT id FROM debts WHERE originTransactionId = :transactionId")
     suspend fun getDebtIdsByOriginTransactionId(transactionId: String): List<String>
 

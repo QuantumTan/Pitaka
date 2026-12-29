@@ -7,6 +7,8 @@ sealed interface UndoAction {
     data class DeleteKkbExpense(val transactionId: String, val debtId: String) : UndoAction
     data class DeleteTransferGroup(val transferGroupId: String) : UndoAction
     data class RestoreDeletedEntry(val snapshotId: String) : UndoAction
+    data class RestoreArchivedTransaction(val transactionId: String) : UndoAction
+    data class RestoreArchivedTransferGroup(val transferGroupId: String) : UndoAction
 }
 
 class PerformUndoUseCase(
@@ -21,6 +23,8 @@ class PerformUndoUseCase(
             )
             is UndoAction.DeleteTransferGroup -> transactionRepository.deleteTransferGroup(action.transferGroupId)
             is UndoAction.RestoreDeletedEntry -> transactionRepository.restoreDeletedEntry(action.snapshotId)
+            is UndoAction.RestoreArchivedTransaction -> transactionRepository.restoreArchivedTransaction(action.transactionId)
+            is UndoAction.RestoreArchivedTransferGroup -> transactionRepository.restoreArchivedTransferGroup(action.transferGroupId)
         }
     }
 }

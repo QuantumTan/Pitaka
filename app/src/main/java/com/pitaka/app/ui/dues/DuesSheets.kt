@@ -61,6 +61,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,6 +76,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.pitaka.app.domain.model.StarterIds
 import com.pitaka.app.domain.model.Category
 import com.pitaka.app.domain.model.DebtPayment
@@ -934,6 +936,7 @@ internal fun AddUtangSheet(
                 value = note,
                 onValueChange = { note = it },
                 label = { Text("Note (optional)") },
+                placeholder = { Text("e.g. Samgyup, shared bills, grocery") },
                 singleLine = true,
                 shape = MaterialTheme.shapes.small,
                 keyboardOptions = KeyboardOptions(
@@ -1062,6 +1065,8 @@ internal fun AddUtangSheet(
     }
 }
 
+internal val LocalUtangNoteDialogProperties = staticCompositionLocalOf { DialogProperties() }
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun PersonUtangSheet(
@@ -1076,6 +1081,7 @@ internal fun PersonUtangSheet(
     onStartPayment: (DebtWithBalance) -> Unit,
     onQuickSettleFull: (suspend (DebtWithBalance, String) -> Result<Unit>)? = null,
     onUpdateDueDate: suspend (debtId: String, dueEpochDay: Long?) -> Result<Unit>,
+    onUpdateNote: suspend (debtId: String, note: String) -> Result<Unit> = { _, _ -> Result.success(Unit) },
     onDeletePayment: suspend (paymentId: String) -> Result<Unit>,
     onDeleteDebt: suspend (debtId: String) -> Result<Unit>,
     onNotify: (String) -> Unit = {},
@@ -1088,6 +1094,8 @@ internal fun PersonUtangSheet(
     val sheetKey = "${group.personId}_${group.direction.name}"
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var datePickerDebtId by rememberSaveable(sheetKey) { mutableStateOf<String?>(null) }
+    var editingNoteDebtId by rememberSaveable(sheetKey) { mutableStateOf<String?>(null) }
+    var editingNoteDraft by rememberSaveable(sheetKey) { mutableStateOf("") }
     var confirmQuickSettleDebtId by rememberSaveable(sheetKey) { mutableStateOf<String?>(null) }
     var confirmClearDueDateDebtId by rememberSaveable(sheetKey) { mutableStateOf<String?>(null) }
     var confirmDeleteDebtId by rememberSaveable(sheetKey) { mutableStateOf<String?>(null) }
@@ -1097,6 +1105,9 @@ internal fun PersonUtangSheet(
 
     val datePickerDebt = remember(group.debts, datePickerDebtId) {
         datePickerDebtId?.let { id -> group.debts.firstOrNull { it.debt.id == id } }
+    }
+    val editingNoteDebt = remember(group.debts, editingNoteDebtId) {
+        editingNoteDebtId?.let { id -> group.debts.firstOrNull { it.debt.id == id } }
     }
     val confirmQuickSettleDebt = remember(group.debts, confirmQuickSettleDebtId) {
         confirmQuickSettleDebtId?.let { id -> group.debts.firstOrNull { it.debt.id == id } }
@@ -1258,7 +1269,7 @@ internal fun PersonUtangSheet(
                                 text = debt.debt.note.ifBlank { "Utang" },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 2,
+                                maxLines = 3,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
@@ -1295,7 +1306,7 @@ internal fun PersonUtangSheet(
                                     text = debt.debt.note.ifBlank { "Utang" },
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 2,
+                                    maxLines = 3,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
@@ -1422,6 +1433,20 @@ internal fun PersonUtangSheet(
                                         )
                                     }
                                 }
+                            }
+                            TextButton(
+                                enabled = !isBusy && isSettlingId == null,
+                                onClick = {
+                                    editingNoteDebtId = debt.debt.id
+                                    editingNoteDraft = debt.debt.note
+                                    errorMessage = null
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(
+                                    text = if (debt.debt.note.isBlank()) "Add note" else "Edit note",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
                         IconButton(
@@ -1618,6 +1643,75 @@ internal fun PersonUtangSheet(
                 }
             },
             onDismiss = { datePickerDebtId = null },
+        )
+    }
+
+    editingNoteDebt?.let { debt ->
+        AlertDialog(
+            onDismissRequest = { if (!isBusy && isSettlingId == null) editingNoteDebtId = null },
+            properties = LocalUtangNoteDialogProperties.current,
+            shape = MaterialTheme.shapes.large,
+            title = {
+                Text(
+                    text = if (debt.debt.note.isBlank()) "Add utang note" else "Edit utang note",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    OutlinedTextField(
+                        value = editingNoteDraft,
+                        onValueChange = { editingNoteDraft = it },
+                        label = { Text("Note") },
+                        placeholder = { Text("e.g. Samgyup, shared bills, grocery") },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = clearFocusOnDone(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isBusy && isSettlingId == null,
+                    onClick = { editingNoteDebtId = null },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Cancel")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isBusy && isSettlingId == null,
+                    onClick = {
+                        if (isBusy || isSettlingId != null) return@TextButton
+                        val trimmed = editingNoteDraft.trim()
+                        isBusy = true
+                        editingNoteDebtId = null
+                        scope.launch {
+                            try {
+                                val res = onUpdateNote(debt.debt.id, trimmed)
+                                if (res.isFailure) {
+                                    errorMessage = res.exceptionOrNull()?.message ?: "Could not update note."
+                                }
+                            } finally {
+                                isBusy = false
+                            }
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Save")
+                }
+            },
         )
     }
 
@@ -1845,6 +1939,7 @@ internal fun RecordDebtPaymentSheet(
                 value = note,
                 onValueChange = { note = it },
                 label = { Text("Note (optional)") },
+                placeholder = { Text("e.g. GCash transfer, partial cash") },
                 singleLine = true,
                 shape = MaterialTheme.shapes.small,
                 keyboardOptions = KeyboardOptions(

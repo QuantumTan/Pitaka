@@ -11,6 +11,8 @@ data class RecentTransaction(
     val note: String,
     val occurredAtMillis: Long,
     val categoryIconKey: String? = null,
+    val billOccurrenceId: String? = null,
+    val debtPaymentId: String? = null,
 )
 
 data class TransactionRecord(
