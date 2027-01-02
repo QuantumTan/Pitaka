@@ -2,12 +2,14 @@ package com.pitaka.app.ui.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.pitaka.app.data.repository.ChallengeRepository
 import com.pitaka.app.data.repository.RoutineRepository
 import com.pitaka.app.data.repository.SettingsRepository
 import com.pitaka.app.data.repository.TransactionRepository
 import com.pitaka.app.domain.calculator.Money
 import com.pitaka.app.domain.calculator.suspendRunCatching
 import com.pitaka.app.domain.model.BudgetOverview
+import com.pitaka.app.domain.model.ChallengeHomeSummary
 import com.pitaka.app.domain.model.HomeLayoutPreferences
 import com.pitaka.app.domain.model.PendingRoutineItem
 import com.pitaka.app.domain.model.PlannedFlowDirection
@@ -51,6 +53,7 @@ class HomeViewModel(
     private val observeBudgetOverview: ObserveBudgetOverviewUseCase? = null,
     private val routineRepository: RoutineRepository? = null,
     private val observeRoutineSuggestions: ObserveRoutineSuggestionsUseCase? = null,
+    private val challengeRepository: ChallengeRepository? = null,
 ) : ViewModel() {
 
     private val receiptIdSeq = AtomicLong(10_000L)
@@ -74,6 +77,7 @@ class HomeViewModel(
         val avatarTone: Int,
         val routineSnap: RoutineHomeSnapshot,
         val homeLayout: HomeLayoutPreferences,
+        val activeChallenge: ChallengeHomeSummary? = null,
     )
 
     val uiState: StateFlow<HomeUiState> = dateAnchor
@@ -98,8 +102,9 @@ class HomeViewModel(
                 settingsRepository.profileAvatarToneIndex,
                 routineHomeFlow,
                 settingsRepository.homeLayoutPreferences,
-            ) { name, tone, routineSnap, homeLayout ->
-                ProfileHomeSnapshot(name, tone, routineSnap, homeLayout)
+                challengeRepository?.observePrimaryChallengeHomeSummary() ?: flowOf(null),
+            ) { name, tone, routineSnap, homeLayout, activeChallenge ->
+                ProfileHomeSnapshot(name, tone, routineSnap, homeLayout, activeChallenge)
             }
 
             combine(
@@ -145,6 +150,7 @@ class HomeViewModel(
                     activeRoutineCount = routineSnap.activeRuleCount,
                     defaultWalletId = defaultWalletId,
                     homeLayout = profileSnap.homeLayout,
+                    activeChallenge = profileSnap.activeChallenge,
                     isLoading = false,
                 )
             }

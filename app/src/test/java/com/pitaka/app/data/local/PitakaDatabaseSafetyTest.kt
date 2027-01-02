@@ -60,6 +60,13 @@ class PitakaDatabaseSafetyTest {
             "Expected transactions isArchived index in 9.json",
             jsonV9.contains("index_transactions_isArchived_occurredAtMillis"),
         )
+
+        val schemaV10 = findSchemaFile(10)
+        val jsonV10 = schemaV10.readText()
+        assertTrue("Expected schema version 10 in 10.json", jsonV10.contains("\"version\": 10"))
+        assertTrue("Expected challenges table in 10.json", jsonV10.contains("\"tableName\": \"challenges\""))
+        assertTrue("Expected challenge_rules table in 10.json", jsonV10.contains("\"tableName\": \"challenge_rules\""))
+        assertTrue("Expected challenge_slips table in 10.json", jsonV10.contains("\"tableName\": \"challenge_slips\""))
     }
 
     @Test
@@ -69,13 +76,15 @@ class PitakaDatabaseSafetyTest {
             PitakaDatabase.ALLOW_DESTRUCTIVE_MIGRATION,
         )
         assertEquals("pitaka.db", PitakaDatabase.DATABASE_NAME)
-        assertEquals(8, PitakaMigrations.ALL.size)
+        assertEquals(9, PitakaMigrations.ALL.size)
         assertEquals(6, PitakaMigrations.MIGRATION_6_7.startVersion)
         assertEquals(7, PitakaMigrations.MIGRATION_6_7.endVersion)
         assertEquals(7, PitakaMigrations.MIGRATION_7_8.startVersion)
         assertEquals(8, PitakaMigrations.MIGRATION_7_8.endVersion)
         assertEquals(8, PitakaMigrations.MIGRATION_8_9.startVersion)
         assertEquals(9, PitakaMigrations.MIGRATION_8_9.endVersion)
+        assertEquals(9, PitakaMigrations.MIGRATION_9_10.startVersion)
+        assertEquals(10, PitakaMigrations.MIGRATION_9_10.endVersion)
     }
 
     private fun findSchemaFile(version: Int): File {

@@ -189,6 +189,7 @@ fun PlanScreen(
     onOpenBudgetCategoryInLedger: ((YearMonth, String) -> Unit)? = null,
     // Savings callbacks
     onOpenWallets: () -> Unit,
+    onOpenChallenge: () -> Unit = {},
     onCreateGoal: suspend (String, String, Long?, Long?) -> Result<Unit>,
     onUpdateGoal: suspend (String, String, Long?, Long?) -> Result<Unit>,
     onDeleteGoal: suspend (String, String) -> Result<Unit>,
@@ -458,6 +459,8 @@ fun PlanScreen(
                         onDeleteGoal = onDeleteGoal,
                         onAllocateWithinSavings = onAllocateWithinSavings,
                         onTransferForSavings = onTransferForSavings,
+                        activeChallenge = savingsState.activeChallenge,
+                        onOpenChallenge = onOpenChallenge,
                         isLoading = savingsState.isLoading,
                         listState = savingsListState,
                         embedded = true,

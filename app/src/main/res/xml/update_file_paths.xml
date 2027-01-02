@@ -3,4 +3,7 @@
     <cache-path
         name="pitaka_updates"
         path="updates/" />
+    <cache-path
+        name="pitaka_camera"
+        path="camera/" />
 </paths>

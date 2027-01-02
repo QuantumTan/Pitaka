@@ -259,7 +259,9 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         appViewModel.checkDeferredAutoLock()
-        (application as PitakaApplication).container.cloudSyncManager.onAppForegrounded()
+        val container = (application as PitakaApplication).container
+        container.cloudSyncManager.onAppForegrounded()
+        container.challengeSyncManager.onForeground()
     }
 
     override fun onResume() {
@@ -271,7 +273,9 @@ class MainActivity : FragmentActivity() {
         super.onStop()
         PitakaQuickWidgetProvider.requestUpdate(this)
         if (!isChangingConfigurations) {
-            (application as PitakaApplication).container.cloudSyncManager.onAppBackgrounded()
+            val container = (application as PitakaApplication).container
+            container.cloudSyncManager.onAppBackgrounded()
+            container.challengeSyncManager.onBackground()
             appViewModel.lockSessionIfEnabled()
             lockError = null
         }

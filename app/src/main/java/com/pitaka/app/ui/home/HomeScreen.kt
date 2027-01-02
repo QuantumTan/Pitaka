@@ -122,6 +122,7 @@ import com.pitaka.app.ui.components.PitakaLoadingState
 import com.pitaka.app.domain.calculator.LoggingStreakSummary
 import com.pitaka.app.domain.calculator.Money
 import com.pitaka.app.domain.model.BudgetOverview
+import com.pitaka.app.domain.model.ChallengeHomeSummary
 import com.pitaka.app.domain.model.DailySpendPoint
 import com.pitaka.app.domain.model.HomeLayoutPreferences
 import com.pitaka.app.domain.model.PaydayForecast
@@ -149,6 +150,9 @@ import com.pitaka.app.ui.components.tactilePress
 import com.pitaka.app.ui.components.walletKindIcon
 import com.pitaka.app.ui.components.walletMaterialCraft
 import androidx.compose.material.icons.outlined.Inventory2
+import com.pitaka.app.ui.challenge.ChallengeQuickLaunchAction
+import com.pitaka.app.ui.challenge.HomeChallengeDiscoverCard
+import com.pitaka.app.ui.challenge.HomeChallengeJarShortcutCard
 import com.pitaka.app.ui.history.EntryRemoveChoiceSheet
 import com.pitaka.app.ui.routines.ConfirmRoutineSheet
 import com.pitaka.app.ui.theme.CategoryTone
@@ -205,6 +209,8 @@ fun HomeScreen(
     onUpdateHomeLayout: (HomeLayoutPreferences) -> Unit = {},
     onToggleShowLoggingStreak: (Boolean) -> Unit = {},
     onOpenWalletDetail: ((String) -> Unit)? = null,
+    onOpenChallenge: () -> Unit = {},
+    onQuickLogChallengeSlip: ((ChallengeQuickLaunchAction) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val extended = PitakaThemeDefaults.colors
@@ -517,6 +523,34 @@ fun HomeScreen(
                 }
             }
 
+            if (state.homeLayout.showChallengeCard && state.activeChallenge != null) {
+                item(key = "home_challenge_shortcut", contentType = "challenge_shortcut") {
+                    Column(modifier = Modifier.padding(sectionPadding)) {
+                        Spacer(modifier = Modifier.height(18.dp))
+                        HomeChallengeJarShortcutCard(
+                            summary = state.activeChallenge,
+                            maskBalances = maskBalances,
+                            extended = extended,
+                            onOpenChallenge = onOpenChallenge,
+                            onQuickLogMine = {
+                                if (onQuickLogChallengeSlip != null) {
+                                    onQuickLogChallengeSlip(ChallengeQuickLaunchAction.LOG_MINE)
+                                } else {
+                                    onOpenChallenge()
+                                }
+                            },
+                            onQuickCallOut = {
+                                if (onQuickLogChallengeSlip != null) {
+                                    onQuickLogChallengeSlip(ChallengeQuickLaunchAction.CALL_OUT_PARTNER)
+                                } else {
+                                    onOpenChallenge()
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+
             if (state.homeLayout.showBudgetsCard && state.budgetOverview.budgetedCategories.isNotEmpty()) {
                 item(key = "home_budgets_glance", contentType = "budgets_glance") {
                     Column(modifier = Modifier.padding(sectionPadding)) {
@@ -688,6 +722,20 @@ fun HomeScreen(
                     )
                     if (index < recentPreview.lastIndex) {
                         PitakaDivider(startIndent = 54.dp)
+                    }
+                }
+            }
+
+            if (state.homeLayout.showChallengeCard && state.activeChallenge == null && !state.isFirstTimeEmpty) {
+                item(key = "home_challenge_discover", contentType = "challenge_discover") {
+                    Column(modifier = Modifier.padding(sectionPadding)) {
+                        Spacer(modifier = Modifier.height(20.dp))
+                        PitakaDivider()
+                        Spacer(modifier = Modifier.height(14.dp))
+                        HomeChallengeDiscoverCard(
+                            extended = extended,
+                            onOpenChallenge = onOpenChallenge,
+                        )
                     }
                 }
             }
@@ -1460,6 +1508,13 @@ private fun HomeCustomizeSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(modifier = Modifier.height(4.dp))
+            HomeCustomizeToggleRow(
+                title = "Challenge Jar shortcut",
+                subtitle = "Quick access to your shared Bad-for-Good Jar",
+                checked = layout.showChallengeCard,
+                onCheckedChange = { onUpdateLayout(layout.copy(showChallengeCard = it)) },
+            )
+            PitakaDivider()
             HomeCustomizeToggleRow(
                 title = "Upcoming bills & utang",
                 subtitle = "Preview next 3 due items when scheduled",

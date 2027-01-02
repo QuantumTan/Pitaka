@@ -6,6 +6,9 @@ import com.pitaka.app.data.local.entity.BillOccurrenceEntity
 import com.pitaka.app.data.local.entity.BillRuleEntity
 import com.pitaka.app.data.local.entity.CategoryBudgetEntity
 import com.pitaka.app.data.local.entity.CategoryEntity
+import com.pitaka.app.data.local.entity.ChallengeEntity
+import com.pitaka.app.data.local.entity.ChallengeRuleEntity
+import com.pitaka.app.data.local.entity.ChallengeSlipEntity
 import com.pitaka.app.data.local.entity.DebtEntity
 import com.pitaka.app.data.local.entity.DebtPaymentEntity
 import com.pitaka.app.data.local.entity.EntryTemplateEntity
@@ -22,6 +25,9 @@ import com.pitaka.app.domain.model.BillOccurrenceStatus
 import com.pitaka.app.domain.model.BillRecurrence
 import com.pitaka.app.domain.model.BudgetPeriod
 import com.pitaka.app.domain.model.CategoryDirection
+import com.pitaka.app.domain.model.ChallengeDepositStatus
+import com.pitaka.app.domain.model.ChallengeProofSyncState
+import com.pitaka.app.domain.model.ChallengeSyncState
 import com.pitaka.app.domain.model.DebtDirection
 import com.pitaka.app.domain.model.DebtStatus
 import com.pitaka.app.domain.model.GoalAllocationDirection
@@ -70,6 +76,63 @@ data class PitakaBackupData(
     val routineOccurrences: List<RoutineOccurrenceBackupDto> = emptyList(),
     val labels: List<LabelBackupDto> = emptyList(),
     val transactionLabels: List<TransactionLabelBackupDto> = emptyList(),
+    val challenges: List<ChallengeBackupDto> = emptyList(),
+    val challengeRules: List<ChallengeRuleBackupDto> = emptyList(),
+    val challengeSlips: List<ChallengeSlipBackupDto> = emptyList(),
+)
+
+@Serializable
+data class ChallengeBackupDto(
+    val id: String,
+    val title: String,
+    val purposeNote: String = "",
+    val targetCentavos: Long? = null,
+    val selfDisplayName: String = "You",
+    val partnerDisplayName: String = "Best Friend",
+    val localUserIsCreator: Boolean = true,
+    val creatorUid: String? = null,
+    val partnerUid: String? = null,
+    val inviteCode: String? = null,
+    val isShared: Boolean = false,
+    val linkedSavingsWalletId: String? = null,
+    val linkedSavingsGoalId: String? = null,
+    val isArchived: Boolean = false,
+    val syncState: String = ChallengeSyncState.LOCAL_ONLY.name,
+    val createdAtMillis: Long,
+    val updatedAtMillis: Long,
+)
+
+@Serializable
+data class ChallengeRuleBackupDto(
+    val id: String,
+    val challengeId: String,
+    val title: String,
+    val penaltyCentavos: Long,
+    val sortOrder: Int = 0,
+    val isDeleted: Boolean = false,
+    val updatedAtMillis: Long,
+)
+
+@Serializable
+data class ChallengeSlipBackupDto(
+    val id: String,
+    val challengeId: String,
+    val ruleId: String? = null,
+    val ruleTitle: String,
+    val amountCentavos: Long,
+    val note: String,
+    val offenderIsCreator: Boolean,
+    val loggedByCreator: Boolean,
+    val depositStatus: String = ChallengeDepositStatus.PENDING.name,
+    val depositedAtMillis: Long? = null,
+    val linkedTransferGroupId: String? = null,
+    val proofFileName: String? = null,
+    val proofSha256: String,
+    val proofSyncState: String = ChallengeProofSyncState.SYNCED.name,
+    val syncState: String = ChallengeSyncState.LOCAL_ONLY.name,
+    val isDeleted: Boolean = false,
+    val occurredAtMillis: Long,
+    val updatedAtMillis: Long,
 )
 
 @Serializable
@@ -273,6 +336,9 @@ data class ValidatedBackupEntities(
     val routineOccurrences: List<RoutineOccurrenceEntity>,
     val labels: List<LabelEntity> = emptyList(),
     val transactionLabels: List<TransactionLabelCrossRef> = emptyList(),
+    val challenges: List<ChallengeEntity> = emptyList(),
+    val challengeRules: List<ChallengeRuleEntity> = emptyList(),
+    val challengeSlips: List<ChallengeSlipEntity> = emptyList(),
 )
 
 class PitakaBackupManager(
@@ -474,6 +540,60 @@ class PitakaBackupManager(
                     TransactionLabelBackupDto(
                         transactionId = it.transactionId,
                         labelId = it.labelId,
+                    )
+                },
+                challenges = database.challengeDao().getAllChallenges().map {
+                    ChallengeBackupDto(
+                        id = it.id,
+                        title = it.title,
+                        purposeNote = it.purposeNote,
+                        targetCentavos = it.targetCentavos,
+                        selfDisplayName = it.selfDisplayName,
+                        partnerDisplayName = it.partnerDisplayName,
+                        localUserIsCreator = it.localUserIsCreator,
+                        creatorUid = it.creatorUid,
+                        partnerUid = it.partnerUid,
+                        inviteCode = it.inviteCode,
+                        isShared = it.isShared,
+                        linkedSavingsWalletId = it.linkedSavingsWalletId,
+                        linkedSavingsGoalId = it.linkedSavingsGoalId,
+                        isArchived = it.isArchived,
+                        syncState = it.syncState.name,
+                        createdAtMillis = it.createdAtMillis,
+                        updatedAtMillis = it.updatedAtMillis,
+                    )
+                },
+                challengeRules = database.challengeDao().getAllRules().map {
+                    ChallengeRuleBackupDto(
+                        id = it.id,
+                        challengeId = it.challengeId,
+                        title = it.title,
+                        penaltyCentavos = it.penaltyCentavos,
+                        sortOrder = it.sortOrder,
+                        isDeleted = it.isDeleted,
+                        updatedAtMillis = it.updatedAtMillis,
+                    )
+                },
+                challengeSlips = database.challengeDao().getAllSlips().map {
+                    ChallengeSlipBackupDto(
+                        id = it.id,
+                        challengeId = it.challengeId,
+                        ruleId = it.ruleId,
+                        ruleTitle = it.ruleTitle,
+                        amountCentavos = it.amountCentavos,
+                        note = it.note,
+                        offenderIsCreator = it.offenderIsCreator,
+                        loggedByCreator = it.loggedByCreator,
+                        depositStatus = it.depositStatus.name,
+                        depositedAtMillis = it.depositedAtMillis,
+                        linkedTransferGroupId = it.linkedTransferGroupId,
+                        proofFileName = it.proofFileName,
+                        proofSha256 = it.proofSha256,
+                        proofSyncState = it.proofSyncState.name,
+                        syncState = it.syncState.name,
+                        isDeleted = it.isDeleted,
+                        occurredAtMillis = it.occurredAtMillis,
+                        updatedAtMillis = it.updatedAtMillis,
                     )
                 },
             )
@@ -876,6 +996,74 @@ class PitakaBackupManager(
             )
         }
 
+        val challenges = data.challenges.map {
+            val validWalletId = it.linkedSavingsWalletId?.takeIf { wid -> wid in walletIds }
+            val validGoalId = it.linkedSavingsGoalId?.takeIf { gid -> gid in goalIds }
+            ChallengeEntity(
+                id = it.id,
+                title = it.title,
+                purposeNote = it.purposeNote,
+                targetCentavos = it.targetCentavos,
+                selfDisplayName = it.selfDisplayName,
+                partnerDisplayName = it.partnerDisplayName,
+                localUserIsCreator = it.localUserIsCreator,
+                creatorUid = it.creatorUid,
+                partnerUid = it.partnerUid,
+                inviteCode = it.inviteCode,
+                isShared = it.isShared,
+                linkedSavingsWalletId = validWalletId,
+                linkedSavingsGoalId = validGoalId,
+                isArchived = it.isArchived,
+                syncState = runCatching { ChallengeSyncState.valueOf(it.syncState) }
+                    .getOrDefault(ChallengeSyncState.LOCAL_ONLY),
+                createdAtMillis = it.createdAtMillis,
+                updatedAtMillis = it.updatedAtMillis,
+            )
+        }
+        val challengeIds = challenges.map { it.id }.toSet()
+        val challengeRules = data.challengeRules.map {
+            if (it.challengeId !in challengeIds) {
+                throw BackupValidationException("Backup challenge rule references missing challenge")
+            }
+            ChallengeRuleEntity(
+                id = it.id,
+                challengeId = it.challengeId,
+                title = it.title,
+                penaltyCentavos = it.penaltyCentavos,
+                sortOrder = it.sortOrder,
+                isDeleted = it.isDeleted,
+                updatedAtMillis = it.updatedAtMillis,
+            )
+        }
+        val challengeSlips = data.challengeSlips.map {
+            if (it.challengeId !in challengeIds) {
+                throw BackupValidationException("Backup challenge slip references missing challenge")
+            }
+            ChallengeSlipEntity(
+                id = it.id,
+                challengeId = it.challengeId,
+                ruleId = it.ruleId,
+                ruleTitle = it.ruleTitle,
+                amountCentavos = it.amountCentavos,
+                note = it.note,
+                offenderIsCreator = it.offenderIsCreator,
+                loggedByCreator = it.loggedByCreator,
+                depositStatus = runCatching { ChallengeDepositStatus.valueOf(it.depositStatus) }
+                    .getOrDefault(ChallengeDepositStatus.PENDING),
+                depositedAtMillis = it.depositedAtMillis,
+                linkedTransferGroupId = it.linkedTransferGroupId,
+                proofFileName = it.proofFileName,
+                proofSha256 = it.proofSha256,
+                proofSyncState = runCatching { ChallengeProofSyncState.valueOf(it.proofSyncState) }
+                    .getOrDefault(ChallengeProofSyncState.PENDING_DOWNLOAD),
+                syncState = runCatching { ChallengeSyncState.valueOf(it.syncState) }
+                    .getOrDefault(ChallengeSyncState.LOCAL_ONLY),
+                isDeleted = it.isDeleted,
+                occurredAtMillis = it.occurredAtMillis,
+                updatedAtMillis = it.updatedAtMillis,
+            )
+        }
+
         return ValidatedBackupEntities(
             wallets = wallets,
             categories = categories,
@@ -893,6 +1081,9 @@ class PitakaBackupManager(
             routineOccurrences = routineOccurrences,
             labels = labels,
             transactionLabels = transactionLabels,
+            challenges = challenges,
+            challengeRules = challengeRules,
+            challengeSlips = challengeSlips,
         )
     }
 
@@ -902,6 +1093,9 @@ class PitakaBackupManager(
 
         database.withTransaction {
             // Clear children before parents
+            database.challengeDao().deleteAllSlips()
+            database.challengeDao().deleteAllRules()
+            database.challengeDao().deleteAllChallenges()
             database.labelDao().deleteAllCrossRefs()
             database.labelDao().deleteAllLabels()
             database.routineDao().deleteAllOccurrences()
@@ -948,6 +1142,15 @@ class PitakaBackupManager(
             }
             if (validated.transactionLabels.isNotEmpty()) {
                 database.labelDao().insertCrossRefs(validated.transactionLabels)
+            }
+            if (validated.challenges.isNotEmpty()) {
+                database.challengeDao().insertChallenges(validated.challenges)
+            }
+            if (validated.challengeRules.isNotEmpty()) {
+                database.challengeDao().insertRules(validated.challengeRules)
+            }
+            if (validated.challengeSlips.isNotEmpty()) {
+                database.challengeDao().insertSlips(validated.challengeSlips)
             }
         }
     }

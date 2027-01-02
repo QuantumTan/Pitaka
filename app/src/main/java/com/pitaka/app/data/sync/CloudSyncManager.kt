@@ -924,6 +924,9 @@ class CloudSyncManager(
             "routine_occurrences",
             "labels",
             "transaction_labels",
+            "challenges",
+            "challenge_rules",
+            "challenge_slips",
         )
     }
 }

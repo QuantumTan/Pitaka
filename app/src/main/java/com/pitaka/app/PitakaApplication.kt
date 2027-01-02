@@ -31,6 +31,9 @@ open class PitakaApplication : Application() {
                 runCatching {
                     container.cloudSyncManager.start()
                 }
+                runCatching {
+                    container.challengeSyncManager.start()
+                }
             } finally {
                 initializedDeferred.complete(Unit)
             }

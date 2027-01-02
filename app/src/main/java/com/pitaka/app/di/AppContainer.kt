@@ -10,6 +10,7 @@ import com.pitaka.app.data.auth.FirebaseAuthDataSource
 import com.pitaka.app.data.auth.NoOpAuthDataSource
 import com.pitaka.app.data.backup.PitakaBackupManager
 import com.pitaka.app.data.local.PitakaDatabase
+import com.pitaka.app.data.media.ChallengeProofStorageManager
 import com.pitaka.app.data.media.ReceiptStorageManager
 import com.pitaka.app.data.preferences.PitakaPreferences
 import com.pitaka.app.data.reminders.PitakaReminderScheduler
@@ -19,6 +20,7 @@ import com.pitaka.app.data.repository.AuthRepository
 import com.pitaka.app.data.repository.BackupRepository
 import com.pitaka.app.data.repository.BillRepository
 import com.pitaka.app.data.repository.BudgetRepository
+import com.pitaka.app.data.repository.ChallengeRepository
 import com.pitaka.app.data.repository.DebtRepository
 import com.pitaka.app.data.repository.LabelRepository
 import com.pitaka.app.data.repository.PreferencesUpdateStore
@@ -29,11 +31,15 @@ import com.pitaka.app.data.repository.TemplateRepository
 import com.pitaka.app.data.repository.TransactionRepository
 import com.pitaka.app.data.repository.WalletRepository
 import com.pitaka.app.data.sync.AndroidConnectivityMonitor
+import com.pitaka.app.data.sync.ChallengeRemoteDataSource
+import com.pitaka.app.data.sync.ChallengeSyncManager
 import com.pitaka.app.data.sync.CloudSyncManager
 import com.pitaka.app.data.sync.CloudSyncWorkScheduler
 import com.pitaka.app.data.sync.ConnectivityMonitor
 import com.pitaka.app.data.sync.FileSyncBaseSnapshotStore
+import com.pitaka.app.data.sync.FirestoreChallengeRemoteDataSource
 import com.pitaka.app.data.sync.FirestoreSyncRemoteDataSource
+import com.pitaka.app.data.sync.NoOpChallengeRemoteDataSource
 import com.pitaka.app.data.sync.NoOpCloudSyncWorkScheduler
 import com.pitaka.app.data.sync.NoOpSyncRemoteDataSource
 import com.pitaka.app.data.sync.StaticConnectivityMonitor
@@ -57,6 +63,7 @@ import com.pitaka.app.domain.usecase.PerformUndoUseCase
 import com.pitaka.app.ui.app.AppViewModel
 import com.pitaka.app.ui.app.UiFeedbackBus
 import com.pitaka.app.ui.auth.AuthViewModel
+import com.pitaka.app.ui.challenge.ChallengeViewModel
 import com.pitaka.app.ui.dues.DuesViewModel
 import com.pitaka.app.ui.history.HistoryViewModel
 import com.pitaka.app.ui.home.HomeViewModel
@@ -97,6 +104,15 @@ class AppContainer(
     val budgetRepository: BudgetRepository by lazy { BudgetRepository(database) }
     val routineRepository: RoutineRepository by lazy { RoutineRepository(database) }
     val labelRepository: LabelRepository by lazy { LabelRepository(database) }
+    val challengeRepository: ChallengeRepository by lazy {
+        ChallengeRepository(
+            database = database,
+            transactionRepository = transactionRepository,
+            onDeleteProofFile = { fileName ->
+                ChallengeProofStorageManager.deleteProof(appContext, fileName)
+            },
+        )
+    }
     val settingsRepository: SettingsRepository by lazy { SettingsRepository(preferences) }
     val authDataSource: AuthDataSource by lazy {
         if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
@@ -124,6 +140,22 @@ class AppContainer(
         } else {
             FirestoreSyncRemoteDataSource(appContext)
         }
+    }
+    val challengeRemoteDataSource: ChallengeRemoteDataSource by lazy {
+        if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+            NoOpChallengeRemoteDataSource()
+        } else {
+            FirestoreChallengeRemoteDataSource(appContext)
+        }
+    }
+    val challengeSyncManager: ChallengeSyncManager by lazy {
+        ChallengeSyncManager(
+            context = appContext,
+            database = database,
+            authRepository = authRepository,
+            remoteDataSource = challengeRemoteDataSource,
+            connectivityMonitor = connectivityMonitor,
+        )
     }
     val syncBaseSnapshotStore: SyncBaseSnapshotStore by lazy {
         FileSyncBaseSnapshotStore(File(appContext.filesDir, "sync"))
@@ -210,7 +242,10 @@ class AppContainer(
     }
 
     val performUndo: PerformUndoUseCase by lazy {
-        PerformUndoUseCase(transactionRepository = transactionRepository)
+        PerformUndoUseCase(
+            transactionRepository = transactionRepository,
+            challengeRepository = challengeRepository,
+        )
     }
 
     val feedbackBus: UiFeedbackBus by lazy { UiFeedbackBus() }
@@ -289,6 +324,7 @@ class AppContainer(
         if (database.entryTemplateDao().getAll().isNotEmpty()) return true
         if (database.categoryBudgetDao().getAll().isNotEmpty()) return true
         if (database.labelDao().getAllLabels().isNotEmpty()) return true
+        if (database.challengeDao().getAllChallenges().isNotEmpty()) return true
         return false
     }
 
@@ -319,6 +355,7 @@ class AppContainer(
                     observeBudgetOverview = observeBudgetOverview,
                     routineRepository = routineRepository,
                     observeRoutineSuggestions = observeRoutineSuggestions,
+                    challengeRepository = challengeRepository,
                 ) as T
 
                 modelClass.isAssignableFrom(HistoryViewModel::class.java) -> HistoryViewModel(
@@ -342,6 +379,18 @@ class AppContainer(
                     savingsRepository = savingsRepository,
                     walletRepository = walletRepository,
                     transactionRepository = transactionRepository,
+                    feedbackBus = feedbackBus,
+                    challengeRepository = challengeRepository,
+                ) as T
+
+                modelClass.isAssignableFrom(ChallengeViewModel::class.java) -> ChallengeViewModel(
+                    challengeRepository = challengeRepository,
+                    walletRepository = walletRepository,
+                    savingsRepository = savingsRepository,
+                    settingsRepository = settingsRepository,
+                    authRepository = authRepository,
+                    connectivityMonitor = connectivityMonitor,
+                    challengeSyncManager = challengeSyncManager,
                     feedbackBus = feedbackBus,
                 ) as T
 

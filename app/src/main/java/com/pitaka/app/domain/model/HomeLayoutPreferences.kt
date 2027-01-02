@@ -5,4 +5,5 @@ data class HomeLayoutPreferences(
     val showBudgetsCard: Boolean = false,
     val showAlkansyaCard: Boolean = false,
     val showRoutineSuggestions: Boolean = true,
+    val showChallengeCard: Boolean = true,
 )

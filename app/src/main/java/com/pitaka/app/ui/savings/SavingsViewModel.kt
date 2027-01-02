@@ -2,6 +2,7 @@ package com.pitaka.app.ui.savings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.pitaka.app.data.repository.ChallengeRepository
 import com.pitaka.app.data.repository.SavingsRepository
 import com.pitaka.app.data.repository.TransactionRepository
 import com.pitaka.app.data.repository.WalletRepository
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import java.time.YearMonth
@@ -36,6 +38,7 @@ class SavingsViewModel(
     private val feedbackBus: UiFeedbackBus,
     currentMonth: YearMonth = YearMonth.now(),
     private val zoneId: ZoneId = ZoneId.systemDefault(),
+    private val challengeRepository: ChallengeRepository? = null,
 ) : ViewModel() {
 
     private val activeMonth = MutableStateFlow(currentMonth)
@@ -45,11 +48,13 @@ class SavingsViewModel(
             combine(
                 observeSavingsOverview(month, zoneId),
                 walletRepository.observeWalletBalances(),
-            ) { overview, wallets ->
+                challengeRepository?.observePrimaryChallengeHomeSummary() ?: flowOf(null),
+            ) { overview, wallets, activeChallenge ->
                 SavingsUiState(
                     currentMonth = month,
                     savingsOverview = overview,
                     allWallets = wallets,
+                    activeChallenge = activeChallenge,
                     isLoading = false,
                 )
             }

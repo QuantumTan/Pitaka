@@ -32,6 +32,7 @@ data class SyncedHomeLayoutDto(
     val showBudgetsCard: Boolean = false,
     val showAlkansyaCard: Boolean = false,
     val showRoutineSuggestions: Boolean = true,
+    val showChallengeCard: Boolean = true,
 )
 
 @Serializable
@@ -210,6 +211,9 @@ object SyncPayloadCodec {
         transactionLabels = data.transactionLabels.sortedWith(
             compareBy({ it.transactionId }, { it.labelId }),
         ),
+        challenges = data.challenges.sortedBy { it.id },
+        challengeRules = data.challengeRules.sortedBy { it.id },
+        challengeSlips = data.challengeSlips.sortedBy { it.id },
     )
 
     fun canonicalizePreferences(prefs: SyncedPreferencesDto): SyncedPreferencesDto = prefs.copy(

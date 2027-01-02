@@ -1,5 +1,6 @@
 package com.pitaka.app.domain.usecase
 
+import com.pitaka.app.data.repository.ChallengeRepository
 import com.pitaka.app.data.repository.TransactionRepository
 
 sealed interface UndoAction {
@@ -9,10 +10,15 @@ sealed interface UndoAction {
     data class RestoreDeletedEntry(val snapshotId: String) : UndoAction
     data class RestoreArchivedTransaction(val transactionId: String) : UndoAction
     data class RestoreArchivedTransferGroup(val transferGroupId: String) : UndoAction
+    data class RevertChallengeSlip(
+        val slipId: String,
+        val linkedTransferGroupId: String?,
+    ) : UndoAction
 }
 
 class PerformUndoUseCase(
     private val transactionRepository: TransactionRepository,
+    private val challengeRepository: ChallengeRepository? = null,
 ) {
     suspend operator fun invoke(action: UndoAction) {
         when (action) {
@@ -25,6 +31,10 @@ class PerformUndoUseCase(
             is UndoAction.RestoreDeletedEntry -> transactionRepository.restoreDeletedEntry(action.snapshotId)
             is UndoAction.RestoreArchivedTransaction -> transactionRepository.restoreArchivedTransaction(action.transactionId)
             is UndoAction.RestoreArchivedTransferGroup -> transactionRepository.restoreArchivedTransferGroup(action.transferGroupId)
+            is UndoAction.RevertChallengeSlip -> challengeRepository?.revertLoggedSlip(
+                slipId = action.slipId,
+                linkedTransferGroupId = action.linkedTransferGroupId,
+            )
         }
     }
 }

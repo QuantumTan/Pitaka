@@ -346,6 +346,7 @@ class PitakaPreferences(
                 showBudgetsCard = layout.showBudgetsCard,
                 showAlkansyaCard = layout.showAlkansyaCard,
                 showRoutineSuggestions = layout.showRoutineSuggestions,
+                showChallengeCard = layout.showChallengeCard,
             )
         },
     )
@@ -378,6 +379,7 @@ class PitakaPreferences(
                 showBudgetsCard = it.showBudgetsCard,
                 showAlkansyaCard = it.showAlkansyaCard,
                 showRoutineSuggestions = it.showRoutineSuggestions,
+                showChallengeCard = it.showChallengeCard,
             )
         }
 
@@ -407,6 +409,7 @@ class PitakaPreferences(
                 putBoolean(KEY_HOME_SHOW_BUDGETS, homeLayout.showBudgetsCard)
                 putBoolean(KEY_HOME_SHOW_ALKANSYA, homeLayout.showAlkansyaCard)
                 putBoolean(KEY_HOME_SHOW_ROUTINE_SUGGESTIONS, homeLayout.showRoutineSuggestions)
+                putBoolean(KEY_HOME_SHOW_CHALLENGE, homeLayout.showChallengeCard)
             }
         }.apply()
 
@@ -520,6 +523,7 @@ class PitakaPreferences(
             .putBoolean(KEY_HOME_SHOW_BUDGETS, layout.showBudgetsCard)
             .putBoolean(KEY_HOME_SHOW_ALKANSYA, layout.showAlkansyaCard)
             .putBoolean(KEY_HOME_SHOW_ROUTINE_SUGGESTIONS, layout.showRoutineSuggestions)
+            .putBoolean(KEY_HOME_SHOW_CHALLENGE, layout.showChallengeCard)
             .apply()
         _homeLayoutPreferences.value = layout
         bumpSyncedPreferencesVersion()
@@ -541,6 +545,7 @@ class PitakaPreferences(
         showBudgetsCard = prefs.getBoolean(KEY_HOME_SHOW_BUDGETS, false),
         showAlkansyaCard = prefs.getBoolean(KEY_HOME_SHOW_ALKANSYA, false),
         showRoutineSuggestions = prefs.getBoolean(KEY_HOME_SHOW_ROUTINE_SUGGESTIONS, true),
+        showChallengeCard = prefs.getBoolean(KEY_HOME_SHOW_CHALLENGE, true),
     )
 
     private fun readInitialOnboardingCompleted(): Boolean {
@@ -641,6 +646,7 @@ class PitakaPreferences(
         private const val KEY_HOME_SHOW_BUDGETS = "home_show_budgets"
         private const val KEY_HOME_SHOW_ALKANSYA = "home_show_alkansya"
         private const val KEY_HOME_SHOW_ROUTINE_SUGGESTIONS = "home_show_routine_suggestions"
+        private const val KEY_HOME_SHOW_CHALLENGE = "home_show_challenge"
         private const val KEY_OVERALL_MONTHLY_BUDGET_CAP = "overall_monthly_budget_cap"
         private const val KEY_LAST_SCHEDULED_REMINDER_ZONE_ID = "last_scheduled_reminder_zone_id"
 

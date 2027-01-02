@@ -5,8 +5,13 @@ rules_version = '2';
 // ===============================================================
 //
 // Firebase Project: pitaka-effaa (Cloud Firestore Standard Edition, (default))
-// Application: Pitaka Android personal finance app (encrypted/chunked ledger sync)
+// Application: Pitaka Android personal finance app
+//   1. Private encrypted/chunked personal ledger sync (users/{userId}/sync/ledger)
+//   2. 2-person shared "Bad-for-Good Challenge Jar" (challenge_invites, challenges)
 //
+// ---------------------------------------------------------------
+// Personal Ledger Sync (Strictly Owner-Only)
+// ---------------------------------------------------------------
 // All user financial sync data is strictly private and accessible only to the
 // authenticated Firebase Auth owner whose UID matches {userId}.
 //
@@ -32,6 +37,85 @@ rules_version = '2';
 //   - index: int (required, 0..24) - zero-based chunk index
 //   - revision: int (required, >= 1) - ledger revision this chunk belongs to
 //   - data: string (required, length 1..700000) - encoded chunk payload
+//
+// ---------------------------------------------------------------
+// Bad-for-Good Challenge Jar (2-Person Shared)
+// ---------------------------------------------------------------
+// No PII (emails, phone numbers, financial accounts) is stored in Challenge Jar
+// collections; only user-chosen challenge labels and member UIDs are stored.
+//
+// Collection: challenge_invites/{inviteCode}
+// Document ID: 6-char unambiguous uppercase code matching ^[A-HJ-NP-Z2-9]{6}$
+// Access: authenticated point get only (list denied); creator creates/deletes/updates;
+//         joining partner may atomically close isOpen (true -> false) during join tx.
+// Fields (all 4 required; no extraneous fields permitted):
+//   - challengeId: string (required, length 1..128, immutable) - target challenge UUID
+//   - creatorUid: string (required, length 1..128, immutable) - Firebase Auth UID of creator
+//   - isOpen: bool (required; must be true on create) - whether invite accepts a partner
+//   - createdAtMillis: int (required, > 0, immutable) - creation epoch millis
+//
+// Collection: challenges/{challengeId}
+// Document ID: UUID string (length 1..128)
+// Access: member-only list (whereArrayContains('memberUids', uid)); point get for
+//         members, non-existent doc checks (upsertChallenge tx.get), or open-slot
+//         join tx (partnerUid == null && memberUids.size() == 1);
+//         creator creates/deletes; members update metadata; one-time partner join
+//         atomically claims partnerUid/memberUids while invite is open.
+// Fields (all 12 required; no extraneous fields permitted):
+//   - id: string (required, equals {challengeId}, length 1..128, immutable)
+//   - title: string (required, length 1..100; immutable during partner join)
+//   - purposeNote: string (required, length 0..240; immutable during partner join)
+//   - targetCentavos: int | null (required key; null or 1..100000000000; immutable during partner join)
+//   - creatorUid: string (required, length 1..128, immutable)
+//   - creatorName: string (required, length 1..80; immutable during partner join)
+//   - partnerUid: string | null (required key; null on create, immutable once joined)
+//   - partnerName: string (required, length 1..80)
+//   - memberUids: list<string> (required, [creatorUid] or [creatorUid, partnerUid])
+//   - inviteCode: string (required, ^[A-HJ-NP-Z2-9]{6}$, immutable)
+//   - createdAtMillis: int (required, > 0, immutable)
+//   - updatedAtMillis: int (required, > 0)
+//
+// Subcollection: challenges/{challengeId}/rules/{ruleId}
+// Document ID: string (length 1..128)
+// Access: challenge members only (read, create, update, delete).
+// Fields (all 7 required; no extraneous fields permitted):
+//   - id: string (required, equals {ruleId}, length 1..128, immutable)
+//   - title: string (required, length 1..80)
+//   - penaltyCentavos: int (required, 1..100000000000)
+//   - sortOrder: int (required, 0..10000)
+//   - isDeleted: bool (required)
+//   - updatedAtMillis: int (required, > 0)
+//   - updatedByUid: string (required, length 1..128, equals request.auth.uid on write)
+//
+// Subcollection: challenges/{challengeId}/slips/{slipId}
+// Document ID: string (length 1..128)
+// Access: challenge members only (read, create, update); hard delete denied (soft-delete via isDeleted).
+// Fields (all 14 required; no extraneous fields permitted):
+//   - id: string (required, equals {slipId}, length 1..128, immutable)
+//   - ruleId: string | null (required key; null or length 1..128)
+//   - ruleTitle: string (required, length 1..100)
+//   - amountCentavos: int (required, 1..100000000000)
+//   - note: string (required, length 1..500)
+//   - offenderIsCreator: bool (required, immutable)
+//   - loggedByCreator: bool (required, must match caller role on create, immutable)
+//   - depositStatus: string (required, "PENDING" or "DEPOSITED")
+//   - depositedAtMillis: int | null (required key; null or > 0)
+//   - proofSha256: string (required, 64-char SHA-256 hex)
+//   - isDeleted: bool (required)
+//   - occurredAtMillis: int (required, > 0, immutable)
+//   - updatedAtMillis: int (required, > 0)
+//   - updatedByUid: string (required, length 1..128, equals request.auth.uid on write)
+//
+// Subcollection: challenges/{challengeId}/proofs/{slipId}
+// Document ID: matches corresponding slipId (length 1..128)
+// Access: challenge members only (read, create, update, delete).
+// Fields (all 6 required; no extraneous fields permitted):
+//   - slipId: string (required, equals {slipId}, length 1..128, immutable)
+//   - mimeType: string (required, must equal "image/webp")
+//   - base64Data: string (required, length 1..460000)
+//   - sha256: string (required, 64-char SHA-256 hex)
+//   - uploadedByUid: string (required, length 1..128, equals request.auth.uid on write)
+//   - createdAtMillis: int (required, > 0, immutable)
 //
 // ===============================================================
 
@@ -67,6 +151,11 @@ service cloud.firestore {
       return hasOnlyAllowedFields(fields) && hasRequiredFields(fields);
     }
 
+    // Verify immutable fields are unchanged between existing and incoming document data
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
     // Validate string type and inclusive length bounds
     function isValidString(value, minLen, maxLen) {
       return value is string &&
@@ -74,11 +163,29 @@ service cloud.firestore {
         value.size() <= maxLen;
     }
 
+    // Validate single-segment Firestore document ID (blocks path separators and dot segments)
+    function isValidDocId(value) {
+      return isValidString(value, 1, 128) &&
+        value.matches('^[^/]+$') &&
+        value != '.' &&
+        value != '..';
+    }
+
+    // Validate positive 64-bit integer (e.g. epoch millis)
+    function isPositiveInt(value) {
+      return value is int && value > 0;
+    }
+
     // Validate integer type and inclusive range bounds
     function isValidIntRange(value, minVal, maxVal) {
       return value is int &&
         value >= minVal &&
         value <= maxVal;
+    }
+
+    // Validate positive monetary amount in centavos (1 centavo .. ₱1,000,000,000.00)
+    function isValidAmountCentavos(value) {
+      return isValidIntRange(value, 1, 100000000000);
     }
 
     // Validate a 64-character SHA-256 hex digest
@@ -93,11 +200,47 @@ service cloud.firestore {
       return chunkId.matches('^[0-9]{1,2}$');
     }
 
+    // Validate 6-character unambiguous Challenge Jar invite code
+    function isValidInviteCode(code) {
+      return code is string &&
+        code.size() == 6 &&
+        code.matches('^[A-HJ-NP-Z2-9]{6}$');
+    }
+
     // Enforce strictly monotonic compare-and-swap (CAS) revision increments on update
     function isMonotonicRevision(newData, existingData) {
       return existingData.revision is int &&
         newData.revision is int &&
         newData.revision > existingData.revision;
+    }
+
+    // Check if the authenticated user is a member of an existing challenge (pre-write state)
+    function isChallengeMember(challengeId) {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/challenges/$(challengeId)) &&
+        request.auth.uid in get(/databases/$(database)/documents/challenges/$(challengeId)).data.memberUids;
+    }
+
+    // Check if the authenticated user is a member of the challenge after the current write/batch
+    // Supports atomic batches that create a challenge alongside initial subcollection docs.
+    function isChallengeMemberAfter(challengeId) {
+      return isAuthenticated() &&
+        existsAfter(/databases/$(database)/documents/challenges/$(challengeId)) &&
+        request.auth.uid in getAfter(/databases/$(database)/documents/challenges/$(challengeId)).data.memberUids;
+    }
+
+    // Check if the authenticated user is the creator of the challenge after the current write/batch
+    function isChallengeCreatorAfter(challengeId) {
+      return existsAfter(/databases/$(database)/documents/challenges/$(challengeId)) &&
+        getAfter(/databases/$(database)/documents/challenges/$(challengeId)).data.creatorUid == request.auth.uid;
+    }
+
+    // Verify an open invite document currently exists and maps to this challenge
+    function hasOpenInviteForChallenge(inviteCode, challengeId) {
+      return isValidInviteCode(inviteCode) &&
+        exists(/databases/$(database)/documents/challenge_invites/$(inviteCode)) &&
+        get(/databases/$(database)/documents/challenge_invites/$(inviteCode)).data.challengeId == challengeId &&
+        get(/databases/$(database)/documents/challenge_invites/$(inviteCode)).data.isOpen == true;
     }
 
     // ===============================================================
@@ -140,6 +283,160 @@ service cloud.firestore {
         isValidString(data.data, 1, 700000);
     }
 
+    function isValidChallengeInvite(data) {
+      return hasExactFields([
+          'challengeId',
+          'creatorUid',
+          'isOpen',
+          'createdAtMillis'
+        ]) &&
+        isValidDocId(data.challengeId) &&
+        isValidString(data.creatorUid, 1, 128) &&
+        data.isOpen is bool &&
+        isPositiveInt(data.createdAtMillis);
+    }
+
+    function isValidChallenge(data, challengeId) {
+      return hasExactFields([
+          'id',
+          'title',
+          'purposeNote',
+          'targetCentavos',
+          'creatorUid',
+          'creatorName',
+          'partnerUid',
+          'partnerName',
+          'memberUids',
+          'inviteCode',
+          'createdAtMillis',
+          'updatedAtMillis'
+        ]) &&
+        isValidDocId(data.id) &&
+        data.id == challengeId &&
+        isValidString(data.title, 1, 100) &&
+        isValidString(data.purposeNote, 0, 240) &&
+        (data.targetCentavos == null || isValidAmountCentavos(data.targetCentavos)) &&
+        isValidString(data.creatorUid, 1, 128) &&
+        isValidString(data.creatorName, 1, 80) &&
+        (data.partnerUid == null || (isValidString(data.partnerUid, 1, 128) && data.partnerUid != data.creatorUid)) &&
+        isValidString(data.partnerName, 1, 80) &&
+        data.memberUids is list &&
+        (
+          (
+            data.partnerUid == null &&
+            data.memberUids.size() == 1 &&
+            data.memberUids[0] == data.creatorUid
+          ) ||
+          (
+            data.partnerUid != null &&
+            data.memberUids.size() == 2 &&
+            data.memberUids[0] == data.creatorUid &&
+            data.memberUids[1] == data.partnerUid
+          )
+        ) &&
+        isValidInviteCode(data.inviteCode) &&
+        isPositiveInt(data.createdAtMillis) &&
+        isPositiveInt(data.updatedAtMillis);
+    }
+
+    function isChallengeMemberUpdate(existing, next) {
+      return request.auth.uid in existing.memberUids &&
+        next.memberUids == existing.memberUids &&
+        next.partnerUid == existing.partnerUid;
+    }
+
+    function isChallengePartnerJoinUpdate(challengeId, existing, next) {
+      return existing.partnerUid == null &&
+        existing.memberUids.size() == 1 &&
+        request.auth.uid != existing.creatorUid &&
+        next.partnerUid == request.auth.uid &&
+        next.memberUids.size() == 2 &&
+        next.memberUids[0] == existing.creatorUid &&
+        next.memberUids[1] == request.auth.uid &&
+        next.title == existing.title &&
+        next.purposeNote == existing.purposeNote &&
+        next.targetCentavos == existing.targetCentavos &&
+        next.creatorName == existing.creatorName &&
+        hasOpenInviteForChallenge(existing.inviteCode, challengeId);
+    }
+
+    function isValidChallengeRule(data, ruleId) {
+      return hasExactFields([
+          'id',
+          'title',
+          'penaltyCentavos',
+          'sortOrder',
+          'isDeleted',
+          'updatedAtMillis',
+          'updatedByUid'
+        ]) &&
+        isValidDocId(data.id) &&
+        data.id == ruleId &&
+        isValidString(data.title, 1, 80) &&
+        isValidAmountCentavos(data.penaltyCentavos) &&
+        isValidIntRange(data.sortOrder, 0, 10000) &&
+        data.isDeleted is bool &&
+        isPositiveInt(data.updatedAtMillis) &&
+        isValidString(data.updatedByUid, 1, 128) &&
+        data.updatedByUid == request.auth.uid;
+    }
+
+    function isValidChallengeSlip(data, slipId) {
+      return hasExactFields([
+          'id',
+          'ruleId',
+          'ruleTitle',
+          'amountCentavos',
+          'note',
+          'offenderIsCreator',
+          'loggedByCreator',
+          'depositStatus',
+          'depositedAtMillis',
+          'proofSha256',
+          'isDeleted',
+          'occurredAtMillis',
+          'updatedAtMillis',
+          'updatedByUid'
+        ]) &&
+        isValidDocId(data.id) &&
+        data.id == slipId &&
+        (data.ruleId == null || isValidDocId(data.ruleId)) &&
+        isValidString(data.ruleTitle, 1, 100) &&
+        isValidAmountCentavos(data.amountCentavos) &&
+        isValidString(data.note, 1, 500) &&
+        data.offenderIsCreator is bool &&
+        data.loggedByCreator is bool &&
+        data.depositStatus is string &&
+        data.depositStatus in ['PENDING', 'DEPOSITED'] &&
+        (data.depositedAtMillis == null || isPositiveInt(data.depositedAtMillis)) &&
+        isValidSha256Hex(data.proofSha256) &&
+        data.isDeleted is bool &&
+        isPositiveInt(data.occurredAtMillis) &&
+        isPositiveInt(data.updatedAtMillis) &&
+        isValidString(data.updatedByUid, 1, 128) &&
+        data.updatedByUid == request.auth.uid;
+    }
+
+    function isValidChallengeProof(data, slipId) {
+      return hasExactFields([
+          'slipId',
+          'mimeType',
+          'base64Data',
+          'sha256',
+          'uploadedByUid',
+          'createdAtMillis'
+        ]) &&
+        isValidDocId(data.slipId) &&
+        data.slipId == slipId &&
+        data.mimeType is string &&
+        data.mimeType == 'image/webp' &&
+        isValidString(data.base64Data, 1, 460000) &&
+        isValidSha256Hex(data.sha256) &&
+        isValidString(data.uploadedByUid, 1, 128) &&
+        data.uploadedByUid == request.auth.uid &&
+        isPositiveInt(data.createdAtMillis);
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -166,6 +463,95 @@ service cloud.firestore {
           isValidLedgerChunk(request.resource.data);
         allow delete: if isOwner(userId) &&
           isValidChunkId(chunkId);
+      }
+    }
+
+    // Challenge Jar invite lookup documents (6-char code -> challengeId)
+    match /challenge_invites/{inviteCode} {
+      allow get: if isAuthenticated();
+      allow list: if false;
+      allow create: if isAuthenticated() &&
+        isValidInviteCode(inviteCode) &&
+        isValidChallengeInvite(request.resource.data) &&
+        request.resource.data.creatorUid == request.auth.uid &&
+        request.resource.data.isOpen == true;
+      allow update: if isAuthenticated() &&
+        isValidInviteCode(inviteCode) &&
+        isValidChallengeInvite(request.resource.data) &&
+        areImmutableFieldsUnchanged(['challengeId', 'creatorUid', 'createdAtMillis']) &&
+        (
+          resource.data.creatorUid == request.auth.uid ||
+          (
+            resource.data.isOpen == true &&
+            request.resource.data.isOpen == false &&
+            existsAfter(/databases/$(database)/documents/challenges/$(resource.data.challengeId)) &&
+            getAfter(/databases/$(database)/documents/challenges/$(resource.data.challengeId)).data.partnerUid == request.auth.uid
+          )
+        );
+      allow delete: if isAuthenticated() &&
+        resource.data.creatorUid == request.auth.uid;
+    }
+
+    // 2-person shared Bad-for-Good Challenge Jar documents
+    match /challenges/{challengeId} {
+      // Allow get when resource == null so upsertChallenge tx.get(challengeRef) on a new UUID
+      // and missing-doc checks return exists == false instead of PERMISSION_DENIED.
+      // Existing 2-member challenges are strictly restricted to members.
+      allow get: if isAuthenticated() && (
+        resource == null ||
+        request.auth.uid in resource.data.memberUids ||
+        (resource.data.partnerUid == null && resource.data.memberUids.size() == 1)
+      );
+      allow list: if isAuthenticated() &&
+        request.auth.uid in resource.data.memberUids;
+      allow create: if isAuthenticated() &&
+        isValidChallenge(request.resource.data, challengeId) &&
+        request.resource.data.creatorUid == request.auth.uid &&
+        request.resource.data.partnerUid == null &&
+        request.resource.data.memberUids.size() == 1 &&
+        request.resource.data.memberUids[0] == request.auth.uid;
+      allow update: if isAuthenticated() &&
+        isValidChallenge(request.resource.data, challengeId) &&
+        areImmutableFieldsUnchanged(['id', 'creatorUid', 'inviteCode', 'createdAtMillis']) &&
+        (
+          isChallengeMemberUpdate(resource.data, request.resource.data) ||
+          isChallengePartnerJoinUpdate(challengeId, resource.data, request.resource.data)
+        );
+      allow delete: if isAuthenticated() &&
+        resource.data.creatorUid == request.auth.uid;
+
+      // Challenge penalty rules subcollection
+      match /rules/{ruleId} {
+        allow read: if isChallengeMember(challengeId);
+        allow create: if isChallengeMemberAfter(challengeId) &&
+          isValidChallengeRule(request.resource.data, ruleId);
+        allow update: if isChallengeMember(challengeId) &&
+          isValidChallengeRule(request.resource.data, ruleId) &&
+          areImmutableFieldsUnchanged(['id']);
+        allow delete: if isChallengeMember(challengeId);
+      }
+
+      // Challenge slip log subcollection (soft-delete only via isDeleted)
+      match /slips/{slipId} {
+        allow read: if isChallengeMember(challengeId);
+        allow create: if isChallengeMemberAfter(challengeId) &&
+          isValidChallengeSlip(request.resource.data, slipId) &&
+          request.resource.data.loggedByCreator == isChallengeCreatorAfter(challengeId);
+        allow update: if isChallengeMember(challengeId) &&
+          isValidChallengeSlip(request.resource.data, slipId) &&
+          areImmutableFieldsUnchanged(['id', 'offenderIsCreator', 'loggedByCreator', 'occurredAtMillis']);
+        allow delete: if false;
+      }
+
+      // Challenge slip WebP proof image subcollection
+      match /proofs/{slipId} {
+        allow read: if isChallengeMember(challengeId);
+        allow create: if isChallengeMemberAfter(challengeId) &&
+          isValidChallengeProof(request.resource.data, slipId);
+        allow update: if isChallengeMember(challengeId) &&
+          isValidChallengeProof(request.resource.data, slipId) &&
+          areImmutableFieldsUnchanged(['slipId', 'createdAtMillis']);
+        allow delete: if isChallengeMember(challengeId);
       }
     }
 

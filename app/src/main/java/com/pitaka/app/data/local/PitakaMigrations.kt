@@ -188,6 +188,88 @@ object PitakaMigrations {
         }
     }
 
+    val MIGRATION_9_10: Migration = object : Migration(9, 10) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `challenges` (
+                    `id` TEXT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `purposeNote` TEXT NOT NULL,
+                    `targetCentavos` INTEGER,
+                    `selfDisplayName` TEXT NOT NULL,
+                    `partnerDisplayName` TEXT NOT NULL,
+                    `localUserIsCreator` INTEGER NOT NULL,
+                    `creatorUid` TEXT,
+                    `partnerUid` TEXT,
+                    `inviteCode` TEXT,
+                    `isShared` INTEGER NOT NULL,
+                    `linkedSavingsWalletId` TEXT,
+                    `linkedSavingsGoalId` TEXT,
+                    `isArchived` INTEGER NOT NULL,
+                    `syncState` TEXT NOT NULL,
+                    `createdAtMillis` INTEGER NOT NULL,
+                    `updatedAtMillis` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`),
+                    FOREIGN KEY(`linkedSavingsWalletId`) REFERENCES `wallets`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL,
+                    FOREIGN KEY(`linkedSavingsGoalId`) REFERENCES `savings_goals`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_challenges_inviteCode` ON `challenges` (`inviteCode`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_challenges_linkedSavingsWalletId` ON `challenges` (`linkedSavingsWalletId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_challenges_linkedSavingsGoalId` ON `challenges` (`linkedSavingsGoalId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_challenges_isArchived` ON `challenges` (`isArchived`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `challenge_rules` (
+                    `id` TEXT NOT NULL,
+                    `challengeId` TEXT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `penaltyCentavos` INTEGER NOT NULL,
+                    `sortOrder` INTEGER NOT NULL,
+                    `isDeleted` INTEGER NOT NULL,
+                    `updatedAtMillis` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`),
+                    FOREIGN KEY(`challengeId`) REFERENCES `challenges`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_challenge_rules_challengeId_isDeleted_sortOrder` ON `challenge_rules` (`challengeId`, `isDeleted`, `sortOrder`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `challenge_slips` (
+                    `id` TEXT NOT NULL,
+                    `challengeId` TEXT NOT NULL,
+                    `ruleId` TEXT,
+                    `ruleTitle` TEXT NOT NULL,
+                    `amountCentavos` INTEGER NOT NULL,
+                    `note` TEXT NOT NULL,
+                    `offenderIsCreator` INTEGER NOT NULL,
+                    `loggedByCreator` INTEGER NOT NULL,
+                    `depositStatus` TEXT NOT NULL,
+                    `depositedAtMillis` INTEGER,
+                    `linkedTransferGroupId` TEXT,
+                    `proofFileName` TEXT,
+                    `proofSha256` TEXT NOT NULL,
+                    `proofSyncState` TEXT NOT NULL,
+                    `syncState` TEXT NOT NULL,
+                    `isDeleted` INTEGER NOT NULL,
+                    `occurredAtMillis` INTEGER NOT NULL,
+                    `updatedAtMillis` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`),
+                    FOREIGN KEY(`challengeId`) REFERENCES `challenges`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_challenge_slips_challengeId_isDeleted_occurredAtMillis` ON `challenge_slips` (`challengeId`, `isDeleted`, `occurredAtMillis`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_challenge_slips_linkedTransferGroupId` ON `challenge_slips` (`linkedTransferGroupId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_challenge_slips_syncState` ON `challenge_slips` (`syncState`)")
+        }
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -197,5 +279,6 @@ object PitakaMigrations {
         MIGRATION_6_7,
         MIGRATION_7_8,
         MIGRATION_8_9,
+        MIGRATION_9_10,
     )
 }

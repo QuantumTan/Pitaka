@@ -85,6 +85,7 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.pitaka.app.domain.model.ChallengeHomeSummary
 import com.pitaka.app.domain.model.GoalAllocationDirection
 import com.pitaka.app.domain.model.WalletKind
 import com.pitaka.app.domain.calculator.Money
@@ -92,6 +93,7 @@ import com.pitaka.app.domain.model.SavingsGoalProgress
 import com.pitaka.app.domain.model.SavingsMonthPoint
 import com.pitaka.app.domain.model.SavingsOverview
 import com.pitaka.app.domain.model.WalletWithBalance
+import com.pitaka.app.ui.challenge.AlkansyaChallengeJarEntryCard
 import com.pitaka.app.ui.components.EmptyState
 import com.pitaka.app.ui.components.LabelValueRow
 import com.pitaka.app.ui.components.PitakaDivider
@@ -147,6 +149,8 @@ fun SavingsScreen(
         targetGoalId: String?,
         sourceGoalId: String?,
     ) -> Result<Unit>,
+    activeChallenge: ChallengeHomeSummary? = null,
+    onOpenChallenge: () -> Unit = {},
     isLoading: Boolean = false,
     listState: LazyListState = rememberLazyListState(),
     embedded: Boolean = false,
@@ -254,6 +258,13 @@ fun SavingsScreen(
                     icon = Icons.Rounded.Savings,
                     actionLabel = "Open Wallets",
                     onAction = onOpenWallets,
+                )
+            }
+            item(key = "savings_challenge_entry_empty", contentType = "challenge_entry") {
+                Spacer(modifier = Modifier.height(14.dp))
+                AlkansyaChallengeJarEntryCard(
+                    activeChallenge = activeChallenge,
+                    onOpenChallenge = onOpenChallenge,
                 )
             }
         } else {
@@ -503,6 +514,14 @@ fun SavingsScreen(
                         )
                     }
                 }
+            }
+
+            item(key = "savings_challenge_entry", contentType = "challenge_entry") {
+                Spacer(modifier = Modifier.height(14.dp))
+                AlkansyaChallengeJarEntryCard(
+                    activeChallenge = activeChallenge,
+                    onOpenChallenge = onOpenChallenge,
+                )
             }
 
             val isSingleWallet = savingsOverview.walletBreakdowns.size == 1

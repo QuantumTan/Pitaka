@@ -141,6 +141,9 @@ import com.pitaka.app.domain.model.SyncStatus
 import com.pitaka.app.domain.usecase.UndoAction
 import com.pitaka.app.ui.auth.AuthScreen
 import com.pitaka.app.ui.auth.AuthViewModel
+import com.pitaka.app.ui.challenge.ChallengeQuickLaunchAction
+import com.pitaka.app.ui.challenge.ChallengeScreen
+import com.pitaka.app.ui.challenge.ChallengeViewModel
 import com.pitaka.app.ui.sync.SyncConflictDialog
 import com.pitaka.app.ui.components.AdaptiveMaxContentWidth
 import com.pitaka.app.ui.components.PitakaDivider
@@ -205,6 +208,7 @@ private enum class RootDestination {
     WALLETS,
     WALLET_DETAIL,
     ARCHIVED_ENTRIES,
+    CHALLENGE_JAR,
     SETTINGS,
     AUTH,
 }
@@ -333,6 +337,7 @@ fun PitakaApp(
     var requestedHistoryWalletMonth by remember { mutableStateOf<YearMonth?>(null) }
     var showOpeningBalancesSheet by rememberSaveable { mutableStateOf(false) }
     var pendingRoutineDraft by remember { mutableStateOf<RoutineDraft?>(null) }
+    var pendingChallengeQuickAction by remember { mutableStateOf<ChallengeQuickLaunchAction?>(null) }
 
     var activeReceiptSlip by remember { mutableStateOf<PrintedReceiptSlip?>(null) }
     var activeReceiptUndo by remember { mutableStateOf<UndoAction?>(null) }
@@ -690,6 +695,33 @@ fun PitakaApp(
                     )
                 }
 
+                RootDestination.CHALLENGE_JAR -> {
+                    val challengeViewModel: ChallengeViewModel = viewModel(factory = factory)
+                    val challengeState by challengeViewModel.uiState.collectAsStateWithLifecycle()
+                    ChallengeScreen(
+                        state = challengeState,
+                        onBack = ::popDestination,
+                        onOpenAuth = { pushDestination(RootDestination.AUTH) },
+                        onSelectChallenge = challengeViewModel::selectChallenge,
+                        onSelectFilter = challengeViewModel::selectFilter,
+                        onSyncNow = challengeViewModel::syncNow,
+                        onRetryProofDownload = challengeViewModel::retryProofDownload,
+                        onCreateChallenge = challengeViewModel::createChallenge,
+                        onJoinChallengeByCode = challengeViewModel::joinChallengeByCode,
+                        onEnableSharing = challengeViewModel::enableSharing,
+                        onLogSlip = challengeViewModel::logSlip,
+                        onSettlePendingSlips = challengeViewModel::settlePendingSlips,
+                        onDeleteSlip = challengeViewModel::deleteSlip,
+                        onUpsertRule = challengeViewModel::upsertRule,
+                        onDeleteRule = challengeViewModel::deleteRule,
+                        onUpdateChallengeSettings = challengeViewModel::updateChallengeSettings,
+                        onArchiveChallenge = challengeViewModel::archiveChallenge,
+                        onNotify = challengeViewModel::notifyMessage,
+                        initialQuickAction = pendingChallengeQuickAction,
+                        onQuickActionConsumed = { pendingChallengeQuickAction = null },
+                    )
+                }
+
                 RootDestination.MAIN -> {
                     saveableStateHolder.SaveableStateProvider("root_main") {
                         MainTabShell(
@@ -776,6 +808,10 @@ fun PitakaApp(
                                 pushDestination(RootDestination.WALLET_DETAIL)
                             },
                             onOpenArchivedEntries = { pushDestination(RootDestination.ARCHIVED_ENTRIES) },
+                            onOpenChallenge = { action ->
+                                pendingChallengeQuickAction = action
+                                pushDestination(RootDestination.CHALLENGE_JAR)
+                            },
                             onOpenSettings = { pushDestination(RootDestination.SETTINGS) },
                             onOpenStats = { initialMonth, section ->
                                 requestedStatsSection = section
@@ -1032,6 +1068,7 @@ private fun MainTabShell(
     onOpenWallets: () -> Unit,
     onOpenWalletDetail: (String) -> Unit,
     onOpenArchivedEntries: () -> Unit,
+    onOpenChallenge: (ChallengeQuickLaunchAction?) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenStats: (YearMonth?, StatsSection) -> Unit,
     onSetUpRoutineSuggestion: (RoutineSuggestion) -> Unit,
@@ -1133,6 +1170,8 @@ private fun MainTabShell(
                             onUpdateHomeLayout = homeViewModel::updateHomeLayout,
                             onToggleShowLoggingStreak = homeViewModel::setShowLoggingStreak,
                             onOpenWalletDetail = onOpenWalletDetail,
+                            onOpenChallenge = { onOpenChallenge(null) },
+                            onQuickLogChallengeSlip = { action -> onOpenChallenge(action) },
                         )
                     }
 
@@ -1256,6 +1295,7 @@ private fun MainTabShell(
                             onRemoveCategoryBudget = insightsViewModel::removeCategoryBudget,
                             onOpenBudgetCategoryInLedger = onOpenHistoryForCategory,
                             onOpenWallets = onOpenWallets,
+                            onOpenChallenge = { onOpenChallenge(null) },
                             onCreateGoal = savingsViewModel::createSavingsGoal,
                             onUpdateGoal = savingsViewModel::updateSavingsGoal,
                             onDeleteGoal = savingsViewModel::deleteSavingsGoal,

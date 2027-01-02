@@ -5,6 +5,9 @@ import com.pitaka.app.domain.model.BillOccurrenceStatus
 import com.pitaka.app.domain.model.BillRecurrence
 import com.pitaka.app.domain.model.BudgetPeriod
 import com.pitaka.app.domain.model.CategoryDirection
+import com.pitaka.app.domain.model.ChallengeDepositStatus
+import com.pitaka.app.domain.model.ChallengeProofSyncState
+import com.pitaka.app.domain.model.ChallengeSyncState
 import com.pitaka.app.domain.model.DebtDirection
 import com.pitaka.app.domain.model.DebtStatus
 import com.pitaka.app.domain.model.GoalAllocationDirection
@@ -83,4 +86,25 @@ class LedgerTypeConverters {
     @TypeConverter
     fun toBudgetPeriod(value: String): BudgetPeriod =
         runCatching { BudgetPeriod.valueOf(value) }.getOrDefault(BudgetPeriod.MONTHLY)
+
+    @TypeConverter
+    fun fromChallengeDepositStatus(value: ChallengeDepositStatus): String = value.name
+
+    @TypeConverter
+    fun toChallengeDepositStatus(value: String): ChallengeDepositStatus =
+        runCatching { ChallengeDepositStatus.valueOf(value) }.getOrDefault(ChallengeDepositStatus.PENDING)
+
+    @TypeConverter
+    fun fromChallengeSyncState(value: ChallengeSyncState): String = value.name
+
+    @TypeConverter
+    fun toChallengeSyncState(value: String): ChallengeSyncState =
+        runCatching { ChallengeSyncState.valueOf(value) }.getOrDefault(ChallengeSyncState.LOCAL_ONLY)
+
+    @TypeConverter
+    fun fromChallengeProofSyncState(value: ChallengeProofSyncState): String = value.name
+
+    @TypeConverter
+    fun toChallengeProofSyncState(value: String): ChallengeProofSyncState =
+        runCatching { ChallengeProofSyncState.valueOf(value) }.getOrDefault(ChallengeProofSyncState.PENDING_UPLOAD)
 }

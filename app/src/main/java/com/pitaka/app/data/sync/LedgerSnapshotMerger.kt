@@ -632,6 +632,35 @@ object LedgerSnapshotMerger {
             (remote.categories.ifEmpty { local.categories }).forEach { categories[it.id] = it }
         }
 
+        val challenges = mergeList(
+            base = base?.challenges,
+            local = local.challenges,
+            remote = remote.challenges,
+            keyOf = { it.id },
+            resolveConflict = { l, r -> if (l.updatedAtMillis >= r.updatedAtMillis) l else r },
+        ).map { ch ->
+            ch.copy(
+                linkedSavingsWalletId = ch.linkedSavingsWalletId?.takeIf { it in wallets },
+                linkedSavingsGoalId = ch.linkedSavingsGoalId?.takeIf { it in savingsGoals },
+            )
+        }.associateBy { it.id }
+
+        val challengeRules = mergeList(
+            base = base?.challengeRules,
+            local = local.challengeRules,
+            remote = remote.challengeRules,
+            keyOf = { it.id },
+            resolveConflict = { l, r -> if (l.updatedAtMillis >= r.updatedAtMillis) l else r },
+        ).filter { it.challengeId in challenges }
+
+        val challengeSlips = mergeList(
+            base = base?.challengeSlips,
+            local = local.challengeSlips,
+            remote = remote.challengeSlips,
+            keyOf = { it.id },
+            resolveConflict = { l, r -> if (l.updatedAtMillis >= r.updatedAtMillis) l else r },
+        ).filter { it.challengeId in challenges }
+
         return PitakaBackupData(
             wallets = wallets.values.toList(),
             categories = categories.values.toList(),
@@ -649,6 +678,9 @@ object LedgerSnapshotMerger {
             routineOccurrences = routineOccurrences.values.toList(),
             labels = labels.values.toList(),
             transactionLabels = transactionLabels.values.toList(),
+            challenges = challenges.values.toList(),
+            challengeRules = challengeRules,
+            challengeSlips = challengeSlips,
         )
     }
 

@@ -8,6 +8,7 @@ import androidx.room.TypeConverters
 import com.pitaka.app.data.local.dao.BillDao
 import com.pitaka.app.data.local.dao.CategoryBudgetDao
 import com.pitaka.app.data.local.dao.CategoryDao
+import com.pitaka.app.data.local.dao.ChallengeDao
 import com.pitaka.app.data.local.dao.DebtDao
 import com.pitaka.app.data.local.dao.EntryTemplateDao
 import com.pitaka.app.data.local.dao.LabelDao
@@ -19,6 +20,9 @@ import com.pitaka.app.data.local.entity.BillOccurrenceEntity
 import com.pitaka.app.data.local.entity.BillRuleEntity
 import com.pitaka.app.data.local.entity.CategoryBudgetEntity
 import com.pitaka.app.data.local.entity.CategoryEntity
+import com.pitaka.app.data.local.entity.ChallengeEntity
+import com.pitaka.app.data.local.entity.ChallengeRuleEntity
+import com.pitaka.app.data.local.entity.ChallengeSlipEntity
 import com.pitaka.app.data.local.entity.DebtEntity
 import com.pitaka.app.data.local.entity.DebtPaymentEntity
 import com.pitaka.app.data.local.entity.EntryTemplateEntity
@@ -51,6 +55,9 @@ import com.pitaka.app.data.local.model.LedgerTypeConverters
         RoutineOccurrenceEntity::class,
         LabelEntity::class,
         TransactionLabelCrossRef::class,
+        ChallengeEntity::class,
+        ChallengeRuleEntity::class,
+        ChallengeSlipEntity::class,
     ],
     version = PitakaDatabase.DATABASE_VERSION,
     exportSchema = true,
@@ -67,10 +74,11 @@ abstract class PitakaDatabase : RoomDatabase() {
     abstract fun categoryBudgetDao(): CategoryBudgetDao
     abstract fun routineDao(): RoutineDao
     abstract fun labelDao(): LabelDao
+    abstract fun challengeDao(): ChallengeDao
 
     companion object {
         const val DATABASE_NAME: String = "pitaka.db"
-        const val DATABASE_VERSION: Int = 9
+        const val DATABASE_VERSION: Int = 10
         const val ALLOW_DESTRUCTIVE_MIGRATION: Boolean = false
 
         fun create(context: Context): PitakaDatabase {

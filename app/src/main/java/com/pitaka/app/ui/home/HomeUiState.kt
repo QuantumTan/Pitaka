@@ -2,6 +2,7 @@ package com.pitaka.app.ui.home
 
 import com.pitaka.app.domain.calculator.LoggingStreakSummary
 import com.pitaka.app.domain.model.BudgetOverview
+import com.pitaka.app.domain.model.ChallengeHomeSummary
 import com.pitaka.app.domain.model.DailySpendPoint
 import com.pitaka.app.domain.model.HomeLayoutPreferences
 import com.pitaka.app.domain.model.LedgerOverview
@@ -47,6 +48,7 @@ data class HomeUiState(
     val activeRoutineCount: Int = 0,
     val defaultWalletId: String? = null,
     val homeLayout: HomeLayoutPreferences = HomeLayoutPreferences(),
+    val activeChallenge: ChallengeHomeSummary? = null,
     val isLoading: Boolean = false,
 ) {
     val everydayWallets: List<WalletWithBalance>
