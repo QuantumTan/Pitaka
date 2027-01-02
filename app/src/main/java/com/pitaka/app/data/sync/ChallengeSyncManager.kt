@@ -7,10 +7,12 @@ import com.pitaka.app.data.local.entity.ChallengeEntity
 import com.pitaka.app.data.local.entity.ChallengeRuleEntity
 import com.pitaka.app.data.local.entity.ChallengeSlipEntity
 import com.pitaka.app.data.media.ChallengeProofStorageManager
+import com.pitaka.app.data.reminders.ChallengeActivityAlert
 import com.pitaka.app.data.repository.AuthRepository
 import com.pitaka.app.domain.calculator.ChallengeCalculator
 import com.pitaka.app.domain.model.AuthSessionState
 import com.pitaka.app.domain.model.AuthUser
+import com.pitaka.app.domain.model.ChallengeDepositStatus
 import com.pitaka.app.domain.model.ChallengeProofSyncState
 import com.pitaka.app.domain.model.ChallengeSyncState
 import com.pitaka.app.domain.model.WalletKind
@@ -50,6 +52,7 @@ class ChallengeSyncManager(
     private val encodeProofBase64: (String) -> String?,
     private val saveDownloadedProof: (slipId: String, base64Data: String, expectedSha256: String) -> String?,
     private val hasLocalProofFile: (String?) -> Boolean,
+    private val onPartnerActivity: (ChallengeActivityAlert) -> Unit = {},
     private val nowProvider: () -> Long = { System.currentTimeMillis() },
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
@@ -59,6 +62,7 @@ class ChallengeSyncManager(
         authRepository: AuthRepository,
         remoteDataSource: ChallengeRemoteDataSource,
         connectivityMonitor: ConnectivityMonitor,
+        onPartnerActivity: (ChallengeActivityAlert) -> Unit = {},
     ) : this(
         database = database,
         authRepository = authRepository,
@@ -74,6 +78,7 @@ class ChallengeSyncManager(
             )
         },
         hasLocalProofFile = { fileName -> ChallengeProofStorageManager.resolveFile(context, fileName) != null },
+        onPartnerActivity = onPartnerActivity,
     )
 
     private val challengeDao = database.challengeDao()
@@ -171,7 +176,7 @@ class ChallengeSyncManager(
             joiningDisplayName = joiningDisplayName.trim().ifBlank { user.displayName ?: "Friend" },
             nowMillis = now,
         )
-        applyRemoteBundle(bundle, currentUid = user.uid)
+        applyRemoteBundle(bundle, currentUid = user.uid, notifyOnChanges = false)
         downloadPendingProofsForChallenge(bundle.challenge.id)
         if (isForeground.get()) {
             attachListenerForChallenge(bundle.challenge.id, user.uid)
@@ -216,7 +221,7 @@ class ChallengeSyncManager(
             // 2. Pull challenges where this user is a member (handles new device recovery & missed updates).
             val remoteBundles = remoteDataSource.fetchChallengesForUser(user.uid)
             for (bundle in remoteBundles) {
-                applyRemoteBundle(bundle, currentUid = user.uid)
+                applyRemoteBundle(bundle, currentUid = user.uid, notifyOnChanges = true)
                 downloadPendingProofsForChallenge(bundle.challenge.id)
             }
 
@@ -351,19 +356,32 @@ class ChallengeSyncManager(
     private suspend fun applyRemoteBundle(
         bundle: JoinedChallengeBundle,
         currentUid: String,
+        notifyOnChanges: Boolean = false,
     ) {
-        mergeRemoteChallengeDoc(bundle.challenge, currentUid)
+        val existedBefore = challengeDao.getChallengeById(bundle.challenge.id) != null
+        mergeRemoteChallengeDoc(
+            remote = bundle.challenge,
+            currentUid = currentUid,
+            notifyOnChanges = notifyOnChanges && existedBefore,
+        )
         mergeRemoteRules(bundle.challenge.id, bundle.rules)
-        mergeRemoteSlips(bundle.challenge.id, bundle.slips)
+        mergeRemoteSlips(
+            challengeId = bundle.challenge.id,
+            remoteSlips = bundle.slips,
+            currentUid = currentUid,
+            notifyOnChanges = notifyOnChanges && existedBefore,
+        )
     }
 
     private suspend fun mergeRemoteChallengeDoc(
         remote: RemoteChallengeDoc,
         currentUid: String,
+        notifyOnChanges: Boolean = false,
     ) {
         val localIsCreator = remote.creatorUid == currentUid
         val selfName = if (localIsCreator) remote.creatorName else remote.partnerName
         val partnerName = if (localIsCreator) remote.partnerName else remote.creatorName
+        var partnerJoinedAlert: ChallengeActivityAlert.PartnerJoined? = null
 
         database.withTransaction {
             val existing = challengeDao.getChallengeById(remote.id)
@@ -396,14 +414,28 @@ class ChallengeSyncManager(
                 existing.syncState != ChallengeSyncState.PENDING_UPLOAD ||
                 remote.updatedAtMillis >= existing.updatedAtMillis
             ) {
+                val partnerJustJoined = notifyOnChanges &&
+                    !existing.isArchived &&
+                    existing.partnerUid.isNullOrBlank() &&
+                    !remote.partnerUid.isNullOrBlank() &&
+                    remote.partnerUid != currentUid
+                val resolvedTitle = if (remote.updatedAtMillis >= existing.updatedAtMillis) remote.title else existing.title
+                val resolvedPartnerName = partnerName.ifBlank { existing.partnerDisplayName }
+                if (partnerJustJoined) {
+                    partnerJoinedAlert = ChallengeActivityAlert.PartnerJoined(
+                        challengeId = existing.id,
+                        challengeTitle = resolvedTitle,
+                        partnerName = resolvedPartnerName,
+                    )
+                }
                 // Preserve local-only Alkansya linkage and local archive state!
                 challengeDao.upsertChallenge(
                     existing.copy(
-                        title = if (remote.updatedAtMillis >= existing.updatedAtMillis) remote.title else existing.title,
+                        title = resolvedTitle,
                         purposeNote = if (remote.updatedAtMillis >= existing.updatedAtMillis) remote.purposeNote else existing.purposeNote,
                         targetCentavos = if (remote.updatedAtMillis >= existing.updatedAtMillis) remote.targetCentavos else existing.targetCentavos,
                         selfDisplayName = selfName.ifBlank { existing.selfDisplayName },
-                        partnerDisplayName = partnerName.ifBlank { existing.partnerDisplayName },
+                        partnerDisplayName = resolvedPartnerName,
                         localUserIsCreator = localIsCreator,
                         creatorUid = remote.creatorUid,
                         partnerUid = remote.partnerUid ?: existing.partnerUid,
@@ -419,6 +451,7 @@ class ChallengeSyncManager(
                 )
             }
         }
+        partnerJoinedAlert?.let { alert -> runCatching { onPartnerActivity(alert) } }
     }
 
     private suspend fun mergeRemoteRules(
@@ -449,9 +482,14 @@ class ChallengeSyncManager(
     private suspend fun mergeRemoteSlips(
         challengeId: String,
         remoteSlips: List<RemoteChallengeSlipDoc>,
+        currentUid: String = "",
+        notifyOnChanges: Boolean = false,
     ) {
         if (remoteSlips.isEmpty()) return
+        val alerts = mutableListOf<ChallengeActivityAlert>()
         database.withTransaction {
+            val challenge = challengeDao.getChallengeById(challengeId)
+            val canNotify = notifyOnChanges && challenge != null && !challenge.isArchived
             for (remote in remoteSlips) {
                 val local = challengeDao.getSlipById(remote.id)
                 if (local == null) {
@@ -481,10 +519,47 @@ class ChallengeSyncManager(
                             updatedAtMillis = remote.updatedAtMillis,
                         ),
                     )
+                    if (
+                        canNotify &&
+                        !remote.isDeleted &&
+                        remote.updatedByUid != currentUid &&
+                        remote.loggedByCreator != challenge!!.localUserIsCreator
+                    ) {
+                        val offenderIsMe = remote.offenderIsCreator == challenge.localUserIsCreator
+                        if (offenderIsMe) {
+                            alerts.add(
+                                ChallengeActivityAlert.PartnerCalledYouOut(
+                                    challengeId = challenge.id,
+                                    challengeTitle = challenge.title,
+                                    partnerName = challenge.partnerDisplayName,
+                                    ruleTitle = remote.ruleTitle,
+                                    amountCentavos = remote.amountCentavos,
+                                    note = remote.note,
+                                ),
+                            )
+                        } else {
+                            alerts.add(
+                                ChallengeActivityAlert.PartnerLoggedSlip(
+                                    challengeId = challenge.id,
+                                    challengeTitle = challenge.title,
+                                    partnerName = challenge.partnerDisplayName,
+                                    ruleTitle = remote.ruleTitle,
+                                    amountCentavos = remote.amountCentavos,
+                                    isDeposited = remote.depositStatus == ChallengeDepositStatus.DEPOSITED,
+                                ),
+                            )
+                        }
+                    }
                 } else if (
                     local.syncState != ChallengeSyncState.PENDING_UPLOAD ||
                     remote.updatedAtMillis > local.updatedAtMillis
                 ) {
+                    val partnerJustDeposited = canNotify &&
+                        !remote.isDeleted &&
+                        local.depositStatus == ChallengeDepositStatus.PENDING &&
+                        remote.depositStatus == ChallengeDepositStatus.DEPOSITED &&
+                        remote.updatedByUid != currentUid &&
+                        remote.offenderIsCreator != challenge!!.localUserIsCreator
                     val keepLocalProof = local.proofSha256.equals(remote.proofSha256, ignoreCase = true) &&
                         hasLocalProofFile(local.proofFileName)
                     challengeDao.upsertSlip(
@@ -509,9 +584,23 @@ class ChallengeSyncManager(
                             updatedAtMillis = maxOf(local.updatedAtMillis, remote.updatedAtMillis),
                         ),
                     )
+                    if (partnerJustDeposited) {
+                        alerts.add(
+                            ChallengeActivityAlert.PartnerDepositedSlip(
+                                challengeId = challenge!!.id,
+                                challengeTitle = challenge.title,
+                                partnerName = challenge.partnerDisplayName,
+                                ruleTitle = remote.ruleTitle,
+                                amountCentavos = remote.amountCentavos,
+                            ),
+                        )
+                    }
                 }
             }
         }
+        val prioritized = alerts.firstOrNull { it is ChallengeActivityAlert.PartnerCalledYouOut }
+            ?: alerts.lastOrNull()
+        prioritized?.let { alert -> runCatching { onPartnerActivity(alert) } }
     }
 
     private suspend fun downloadPendingProofsForChallenge(challengeId: String) {
@@ -577,7 +666,7 @@ class ChallengeSyncManager(
                 launch {
                     remoteDataSource.observeChallenge(challengeId).collect { doc ->
                         if (doc != null) {
-                            runCatching { mergeRemoteChallengeDoc(doc, uid) }
+                            runCatching { mergeRemoteChallengeDoc(doc, uid, notifyOnChanges = true) }
                         }
                     }
                 }
@@ -589,7 +678,7 @@ class ChallengeSyncManager(
                 launch {
                     remoteDataSource.observeSlips(challengeId).collect { slips ->
                         runCatching {
-                            mergeRemoteSlips(challengeId, slips)
+                            mergeRemoteSlips(challengeId, slips, currentUid = uid, notifyOnChanges = true)
                             downloadPendingProofsForChallenge(challengeId)
                         }
                     }

@@ -278,6 +278,7 @@ fun SettingsScreen(
             ReminderKind.DAILY_NUDGE -> ReminderTimePickerSpec(kind, "Daily check-in time", reminders.dailyNudgeHour, DAILY_EVENING_PRESETS)
             ReminderKind.WEEKLY_RECAP -> ReminderTimePickerSpec(kind, "Weekly recap time", reminders.weeklyRecapHour, WEEKLY_SUNDAY_PRESETS)
             ReminderKind.SAVINGS_DEADLINE -> ReminderTimePickerSpec(kind, "Alkansya deadline time", reminders.savingsReminderHour, DAILY_MORNING_PRESETS)
+            ReminderKind.CHALLENGE_JAR -> ReminderTimePickerSpec(kind, "Challenge deposit reminder", reminders.challengeReminderHour, DAILY_EVENING_PRESETS)
         }
     }
 
@@ -715,7 +716,7 @@ private fun MainSettingsPage(
     val remindersSubtitle = when {
         showPermissionBanner -> "Permission needed to send reminders"
         activeReminderCount == 0 -> "All reminders off"
-        else -> "$activeReminderCount of 5 active"
+        else -> "$activeReminderCount of 6 active"
     }
     val lastBackupLabel = remember(lastBackupMillis) {
         lastBackupMillis?.let {
@@ -1487,6 +1488,25 @@ private fun NotificationsSettingsPage(
                         )
                     },
                 )
+                PitakaDivider()
+                ReminderRow(
+                    title = "Challenge Jar alerts",
+                    subtitle = "Friend joins, call-outs, slips, and pending deposits",
+                    enabled = reminders.challengeRemindersEnabled,
+                    scheduleLabel = formatPresetLabel(reminders.challengeReminderHour, DAILY_EVENING_PRESETS),
+                    switchColors = switchColors,
+                    onToggle = { onToggleReminder(ReminderKind.CHALLENGE_JAR, it) },
+                    onClickTime = {
+                        onPickReminderTime(
+                            ReminderTimePickerSpec(
+                                kind = ReminderKind.CHALLENGE_JAR,
+                                title = "Challenge deposit reminder",
+                                selectedHour = reminders.challengeReminderHour,
+                                presets = DAILY_EVENING_PRESETS,
+                            ),
+                        )
+                    },
+                )
             }
         }
 
@@ -1496,7 +1516,7 @@ private fun NotificationsSettingsPage(
             SettingsSectionCard {
                 PitakaListRow(
                     title = "Check due reminders now",
-                    subtitle = "Check bills, utang, and Alkansya deadlines",
+                    subtitle = "Check bills, utang, Alkansya, and Challenge deposits",
                     trailing = { SettingsChevron() },
                     onClick = onCheckRemindersNow,
                 )
@@ -1752,6 +1772,7 @@ private fun countActiveReminders(reminders: ReminderPreferences): Int = listOf(
     reminders.dailyNudgeEnabled,
     reminders.weeklyRecapEnabled,
     reminders.savingsRemindersEnabled,
+    reminders.challengeRemindersEnabled,
 ).count { it }
 
 private fun formatPresetLabel(hour: Int, presets: List<Pair<Int, String>>): String {

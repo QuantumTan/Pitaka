@@ -6,6 +6,7 @@ enum class ReminderKind {
     DAILY_NUDGE,
     WEEKLY_RECAP,
     SAVINGS_DEADLINE,
+    CHALLENGE_JAR,
 }
 
 data class ReminderPreferences(
@@ -19,13 +20,16 @@ data class ReminderPreferences(
     val weeklyRecapHour: Int = 18,
     val savingsRemindersEnabled: Boolean = true,
     val savingsReminderHour: Int = 9,
+    val challengeRemindersEnabled: Boolean = true,
+    val challengeReminderHour: Int = 19,
 ) {
     val anyEnabled: Boolean
         get() = billRemindersEnabled ||
             utangRemindersEnabled ||
             dailyNudgeEnabled ||
             weeklyRecapEnabled ||
-            savingsRemindersEnabled
+            savingsRemindersEnabled ||
+            challengeRemindersEnabled
 }
 
 data class WeeklySpendingSnapshot(

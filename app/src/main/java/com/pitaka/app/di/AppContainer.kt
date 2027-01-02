@@ -13,6 +13,7 @@ import com.pitaka.app.data.local.PitakaDatabase
 import com.pitaka.app.data.media.ChallengeProofStorageManager
 import com.pitaka.app.data.media.ReceiptStorageManager
 import com.pitaka.app.data.preferences.PitakaPreferences
+import com.pitaka.app.data.reminders.ChallengeNotificationHelper
 import com.pitaka.app.data.reminders.PitakaReminderScheduler
 import com.pitaka.app.data.reminders.ReminderCheckRunner
 import com.pitaka.app.data.repository.AppUpdateRepository
@@ -155,6 +156,11 @@ class AppContainer(
             authRepository = authRepository,
             remoteDataSource = challengeRemoteDataSource,
             connectivityMonitor = connectivityMonitor,
+            onPartnerActivity = { alert ->
+                if (settingsRepository.challengeRemindersEnabled.value) {
+                    ChallengeNotificationHelper.postActivityAlert(appContext, alert)
+                }
+            },
         )
     }
     val syncBaseSnapshotStore: SyncBaseSnapshotStore by lazy {
@@ -278,6 +284,7 @@ class AppContainer(
             debtRepository = debtRepository,
             savingsRepository = savingsRepository,
             settingsRepository = settingsRepository,
+            challengeRepository = challengeRepository,
         )
     }
 

@@ -350,8 +350,17 @@ class MainActivity : FragmentActivity() {
         }
         val openQuickAdd = intent.getBooleanExtra(EXTRA_OPEN_QUICK_ADD, false)
         val openInsights = intent.getBooleanExtra(EXTRA_OPEN_INSIGHTS, false)
+        val openChallengeJar = intent.getBooleanExtra(EXTRA_OPEN_CHALLENGE_JAR, false)
+        val challengeId = intent.getStringExtra(EXTRA_CHALLENGE_ID)?.takeIf { it.isNotBlank() }
 
-        if (tab == null && duesSection == null && derivedPlanSection == null && !openQuickAdd && !openInsights) {
+        if (
+            tab == null &&
+            duesSection == null &&
+            derivedPlanSection == null &&
+            !openQuickAdd &&
+            !openInsights &&
+            !openChallengeJar
+        ) {
             return null
         }
         return NotificationNavTarget(
@@ -362,6 +371,8 @@ class MainActivity : FragmentActivity() {
             debtDirection = debtDirection,
             openQuickAdd = openQuickAdd,
             openInsights = openInsights,
+            openChallengeJar = openChallengeJar,
+            challengeId = challengeId,
         )
     }
 
@@ -372,6 +383,8 @@ class MainActivity : FragmentActivity() {
         const val EXTRA_DUES_DEBT_DIRECTION = "com.pitaka.app.EXTRA_DUES_DEBT_DIRECTION"
         const val EXTRA_OPEN_QUICK_ADD = "com.pitaka.app.EXTRA_OPEN_QUICK_ADD"
         const val EXTRA_OPEN_INSIGHTS = "com.pitaka.app.EXTRA_OPEN_INSIGHTS"
+        const val EXTRA_OPEN_CHALLENGE_JAR = "com.pitaka.app.EXTRA_OPEN_CHALLENGE_JAR"
+        const val EXTRA_CHALLENGE_ID = "com.pitaka.app.EXTRA_CHALLENGE_ID"
 
         private val CONSUMED_NAV_EXTRAS = listOf(
             EXTRA_START_TAB,
@@ -380,6 +393,8 @@ class MainActivity : FragmentActivity() {
             EXTRA_DUES_DEBT_DIRECTION,
             EXTRA_OPEN_QUICK_ADD,
             EXTRA_OPEN_INSIGHTS,
+            EXTRA_OPEN_CHALLENGE_JAR,
+            EXTRA_CHALLENGE_ID,
         )
     }
 }

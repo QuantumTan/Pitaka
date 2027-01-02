@@ -8,6 +8,7 @@ import com.pitaka.app.data.auth.AuthDataSource
 import com.pitaka.app.data.local.PitakaDatabase
 import com.pitaka.app.data.local.entity.WalletEntity
 import com.pitaka.app.data.preferences.PitakaPreferences
+import com.pitaka.app.data.reminders.ChallengeActivityAlert
 import com.pitaka.app.data.repository.AuthRepository
 import com.pitaka.app.data.repository.ChallengeRepository
 import com.pitaka.app.data.repository.SettingsRepository
@@ -235,6 +236,152 @@ class ChallengeSyncManagerTest {
         val stored = creatorDb.challengeDao().getChallengeById(challengeId)!!
         assertEquals(ChallengeSyncState.SYNCED, stored.syncState)
         assertNotNull(stored.inviteCode)
+    }
+
+    @Test
+    fun partnerActivityAlerts_fireOnPartnerJoinCallOutSlipAndDeposit_andNeverSelfNotifyOrSpamInitialJoin() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settingsRepo = SettingsRepository(PitakaPreferences(context))
+        val creatorAuth = AuthRepository(
+            dataSource = StaticAuthDataSource(AuthUser("uid_creator", "c@example.com", "Jonard")),
+            settingsRepository = settingsRepo,
+        )
+        val partnerAuth = AuthRepository(
+            dataSource = StaticAuthDataSource(AuthUser("uid_partner", "p@example.com", "Melchor")),
+            settingsRepository = settingsRepo,
+        )
+        val creatorRepo = ChallengeRepository(creatorDb, TransactionRepository(creatorDb))
+        val partnerRepo = ChallengeRepository(partnerDb, TransactionRepository(partnerDb))
+        val creatorAlerts = mutableListOf<ChallengeActivityAlert>()
+        val partnerAlerts = mutableListOf<ChallengeActivityAlert>()
+
+        val fakeBytes = "webp-proof-payload".toByteArray()
+        val fakeB64 = Base64.getEncoder().encodeToString(fakeBytes)
+        val fakeSha = com.pitaka.app.data.media.ChallengeProofStorageManager.sha256Hex(fakeBytes)
+
+        creatorConnectivity.setOnline(true)
+        val creatorSync = ChallengeSyncManager(
+            database = creatorDb,
+            authRepository = creatorAuth,
+            remoteDataSource = sharedRemote,
+            connectivityMonitor = creatorConnectivity,
+            encodeProofBase64 = { creatorProofs[it] },
+            saveDownloadedProof = { slipId, b64, _ ->
+                creatorProofs["$slipId.webp"] = b64
+                "$slipId.webp"
+            },
+            hasLocalProofFile = { it != null && creatorProofs.containsKey(it) },
+            onPartnerActivity = { creatorAlerts.add(it) },
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+        )
+        val partnerSync = ChallengeSyncManager(
+            database = partnerDb,
+            authRepository = partnerAuth,
+            remoteDataSource = sharedRemote,
+            connectivityMonitor = partnerConnectivity,
+            encodeProofBase64 = { partnerProofs[it] },
+            saveDownloadedProof = { slipId, b64, _ ->
+                partnerProofs["$slipId.webp"] = b64
+                "$slipId.webp"
+            },
+            hasLocalProofFile = { it != null && partnerProofs.containsKey(it) },
+            onPartnerActivity = { partnerAlerts.add(it) },
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+        )
+
+        // 1. Creator creates shared jar and logs an initial slip -> zero self-alerts
+        val challengeId = creatorRepo.createChallenge(
+            title = "Melchor and Jonathan",
+            purposeNote = "Savings",
+            targetCentavos = 200_000L,
+            selfDisplayName = "Jonard",
+            partnerDisplayName = "Melchor",
+            linkedSavingsWalletId = "w_save",
+            linkedSavingsGoalId = null,
+            shareOnline = true,
+            creatorUid = "uid_creator",
+        )
+        creatorProofs["c1.webp"] = fakeB64
+        creatorRepo.logSlip(
+            challengeId = challengeId,
+            ruleId = null,
+            ruleTitle = "Initial slip",
+            amountCentavos = 500L,
+            note = "History",
+            offenderIsMine = true,
+            proofFileName = "c1.webp",
+            proofSha256 = fakeSha,
+            depositNow = false,
+        )
+        assertTrue(creatorSync.syncAllNow())
+        assertTrue("Creator must not self-notify", creatorAlerts.isEmpty())
+
+        // 2. Partner joins -> zero historical spam alerts on initial join
+        val inviteCode = creatorDb.challengeDao().getChallengeById(challengeId)!!.inviteCode!!
+        partnerSync.joinChallengeByCode(inviteCode, "Melchor")
+        assertTrue("Partner must not get historical slip alerts on initial join", partnerAlerts.isEmpty())
+
+        // 3. Creator syncs -> receives PartnerJoined once (and syncing again produces no duplicate)
+        assertTrue(creatorSync.syncAllNow())
+        assertEquals(1, creatorAlerts.size)
+        assertTrue(creatorAlerts.single() is ChallengeActivityAlert.PartnerJoined)
+        creatorAlerts.clear()
+        assertTrue(creatorSync.syncAllNow())
+        assertTrue("Second sync with no changes must not re-fire PartnerJoined", creatorAlerts.isEmpty())
+
+        // 4. Partner calls out creator -> creator gets PartnerCalledYouOut
+        partnerProofs["p1.webp"] = fakeB64
+        partnerRepo.logSlip(
+            challengeId = challengeId,
+            ruleId = null,
+            ruleTitle = "Bad Words",
+            amountCentavos = 500L,
+            note = "Caught on call",
+            offenderIsMine = false,
+            proofFileName = "p1.webp",
+            proofSha256 = fakeSha,
+            depositNow = false,
+        )
+        assertTrue(partnerSync.syncAllNow())
+        assertTrue("Partner must not self-notify on call-out", partnerAlerts.isEmpty())
+        assertTrue(creatorSync.syncAllNow())
+        assertEquals(1, creatorAlerts.size)
+        assertTrue(creatorAlerts.single() is ChallengeActivityAlert.PartnerCalledYouOut)
+        creatorAlerts.clear()
+
+        // 5. Partner logs own pending slip -> creator gets PartnerLoggedSlip(isDeposited = false)
+        partnerProofs["p2.webp"] = fakeB64
+        val partnerOwnSlip = partnerRepo.logSlip(
+            challengeId = challengeId,
+            ruleId = null,
+            ruleTitle = "Late sleep",
+            amountCentavos = 2_500L,
+            note = "2 AM",
+            offenderIsMine = true,
+            proofFileName = "p2.webp",
+            proofSha256 = fakeSha,
+            depositNow = false,
+        )
+        assertTrue(partnerSync.syncAllNow())
+        assertTrue(creatorSync.syncAllNow())
+        assertEquals(1, creatorAlerts.size)
+        val loggedAlert = creatorAlerts.single() as ChallengeActivityAlert.PartnerLoggedSlip
+        assertEquals(false, loggedAlert.isDeposited)
+        creatorAlerts.clear()
+
+        // 6. Partner settles own pending slip -> creator gets PartnerDepositedSlip
+        partnerRepo.settlePendingSlips(
+            challengeId = challengeId,
+            slipIds = listOf(partnerOwnSlip.slipId),
+            fromWalletId = "w_cash",
+            toSavingsWalletId = "w_save",
+            targetGoalId = null,
+        )
+        assertTrue(partnerSync.syncAllNow())
+        assertTrue(creatorSync.syncAllNow())
+        assertEquals(1, creatorAlerts.size)
+        assertTrue(creatorAlerts.single() is ChallengeActivityAlert.PartnerDepositedSlip)
+        assertTrue("Partner never self-notified across entire flow", partnerAlerts.isEmpty())
     }
 
     private class MutableConnectivityMonitor(initialOnline: Boolean) : ConnectivityMonitor {

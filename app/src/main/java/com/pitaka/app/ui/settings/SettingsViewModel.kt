@@ -117,9 +117,15 @@ class SettingsViewModel(
         ) { dailyEnabled, dailyHour, weeklyEnabled, weeklyHour ->
             ReminderPartB(dailyEnabled, dailyHour, weeklyEnabled, weeklyHour)
         },
-        settingsRepository.savingsRemindersEnabled,
-        settingsRepository.savingsReminderHour,
-    ) { partA, partB, savingsEnabled, savingsHour ->
+        combine(
+            settingsRepository.savingsRemindersEnabled,
+            settingsRepository.savingsReminderHour,
+            settingsRepository.challengeRemindersEnabled,
+            settingsRepository.challengeReminderHour,
+        ) { savingsEnabled, savingsHour, challengeEnabled, challengeHour ->
+            ReminderPartC(savingsEnabled, savingsHour, challengeEnabled, challengeHour)
+        },
+    ) { partA, partB, partC ->
         ReminderPreferences(
             billRemindersEnabled = partA.billEnabled,
             billReminderHour = partA.billHour,
@@ -129,8 +135,10 @@ class SettingsViewModel(
             dailyNudgeHour = partB.dailyHour,
             weeklyRecapEnabled = partB.weeklyEnabled,
             weeklyRecapHour = partB.weeklyHour,
-            savingsRemindersEnabled = savingsEnabled,
-            savingsReminderHour = savingsHour,
+            savingsRemindersEnabled = partC.savingsEnabled,
+            savingsReminderHour = partC.savingsHour,
+            challengeRemindersEnabled = partC.challengeEnabled,
+            challengeReminderHour = partC.challengeHour,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -294,6 +302,8 @@ class SettingsViewModel(
         weeklyRecapHour = settingsRepository.weeklyRecapHour.value,
         savingsRemindersEnabled = settingsRepository.savingsRemindersEnabled.value,
         savingsReminderHour = settingsRepository.savingsReminderHour.value,
+        challengeRemindersEnabled = settingsRepository.challengeRemindersEnabled.value,
+        challengeReminderHour = settingsRepository.challengeReminderHour.value,
     )
 
     fun refreshToday(nowDate: LocalDate = LocalDate.now(zoneId)) {
@@ -343,6 +353,7 @@ class SettingsViewModel(
             ReminderKind.DAILY_NUDGE -> settingsRepository.setDailyNudgeEnabled(enabled)
             ReminderKind.WEEKLY_RECAP -> settingsRepository.setWeeklyRecapEnabled(enabled)
             ReminderKind.SAVINGS_DEADLINE -> settingsRepository.setSavingsRemindersEnabled(enabled)
+            ReminderKind.CHALLENGE_JAR -> settingsRepository.setChallengeRemindersEnabled(enabled)
         }
     }
 
@@ -353,6 +364,7 @@ class SettingsViewModel(
             ReminderKind.DAILY_NUDGE -> settingsRepository.setDailyNudgeHour(hour)
             ReminderKind.WEEKLY_RECAP -> settingsRepository.setWeeklyRecapHour(hour)
             ReminderKind.SAVINGS_DEADLINE -> settingsRepository.setSavingsReminderHour(hour)
+            ReminderKind.CHALLENGE_JAR -> settingsRepository.setChallengeReminderHour(hour)
         }
     }
 
@@ -362,7 +374,7 @@ class SettingsViewModel(
             val result = runner.checkDueRemindersNow()
             val message = when {
                 result.permissionMissing -> "Allow notifications in Settings to receive reminders"
-                result.postedKinds.isEmpty() -> "No due bills, utang, or Alkansya deadlines right now"
+                result.postedKinds.isEmpty() -> "No due bills, utang, Alkansya deadlines, or Challenge deposits right now"
                 else -> {
                     val labels = result.postedKinds.joinToString(", ") { kind ->
                         when (kind) {
@@ -371,6 +383,7 @@ class SettingsViewModel(
                             ReminderKind.SAVINGS_DEADLINE -> "Alkansya"
                             ReminderKind.DAILY_NUDGE -> "Daily check-in"
                             ReminderKind.WEEKLY_RECAP -> "Weekly recap"
+                            ReminderKind.CHALLENGE_JAR -> "Challenge Jar"
                         }
                     }
                     "Sent reminders: $labels"
@@ -635,6 +648,13 @@ private data class ReminderPartB(
     val dailyHour: Int,
     val weeklyEnabled: Boolean,
     val weeklyHour: Int,
+)
+
+private data class ReminderPartC(
+    val savingsEnabled: Boolean,
+    val savingsHour: Int,
+    val challengeEnabled: Boolean,
+    val challengeHour: Int,
 )
 
 private data class GeneralSettingsPart(

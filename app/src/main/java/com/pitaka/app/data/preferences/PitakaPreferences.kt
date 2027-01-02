@@ -81,6 +81,12 @@ class PitakaPreferences(
     private val _savingsReminderHour = MutableStateFlow(prefs.getInt(KEY_SAVINGS_REMINDER_HOUR, DEFAULT_SAVINGS_REMINDER_HOUR).coerceIn(0, 23))
     val savingsReminderHour: StateFlow<Int> = _savingsReminderHour.asStateFlow()
 
+    private val _challengeRemindersEnabled = MutableStateFlow(prefs.getBoolean(KEY_CHALLENGE_REMINDERS_ENABLED, true))
+    val challengeRemindersEnabled: StateFlow<Boolean> = _challengeRemindersEnabled.asStateFlow()
+
+    private val _challengeReminderHour = MutableStateFlow(prefs.getInt(KEY_CHALLENGE_REMINDER_HOUR, DEFAULT_CHALLENGE_REMINDER_HOUR).coerceIn(0, 23))
+    val challengeReminderHour: StateFlow<Int> = _challengeReminderHour.asStateFlow()
+
     private val _lastBackupMillis = MutableStateFlow(readOptionalLong(KEY_LAST_BACKUP_MILLIS))
     val lastBackupMillis: StateFlow<Long?> = _lastBackupMillis.asStateFlow()
 
@@ -249,6 +255,21 @@ class PitakaPreferences(
         bumpSyncedPreferencesVersion()
     }
 
+    fun setChallengeRemindersEnabled(enabled: Boolean) {
+        if (_challengeRemindersEnabled.value == enabled) return
+        prefs.edit().putBoolean(KEY_CHALLENGE_REMINDERS_ENABLED, enabled).apply()
+        _challengeRemindersEnabled.value = enabled
+        bumpSyncedPreferencesVersion()
+    }
+
+    fun setChallengeReminderHour(hour: Int) {
+        val clamped = hour.coerceIn(0, 23)
+        if (_challengeReminderHour.value == clamped) return
+        prefs.edit().putInt(KEY_CHALLENGE_REMINDER_HOUR, clamped).apply()
+        _challengeReminderHour.value = clamped
+        bumpSyncedPreferencesVersion()
+    }
+
     fun recordBackupCompleted(timestampMillis: Long = System.currentTimeMillis()) {
         prefs.edit()
             .putLong(KEY_LAST_BACKUP_MILLIS, timestampMillis)
@@ -338,6 +359,8 @@ class PitakaPreferences(
         weeklyRecapHour = _weeklyRecapHour.value,
         savingsRemindersEnabled = _savingsRemindersEnabled.value,
         savingsReminderHour = _savingsReminderHour.value,
+        challengeRemindersEnabled = _challengeRemindersEnabled.value,
+        challengeReminderHour = _challengeReminderHour.value,
         dismissedRoutineSuggestions = _dismissedRoutineSuggestions.value.sorted(),
         overallMonthlyBudgetCapCentavos = _overallMonthlyBudgetCapCentavos.value,
         homeLayoutPreferences = _homeLayoutPreferences.value.let { layout ->
@@ -366,6 +389,7 @@ class PitakaPreferences(
         val dailyHour = dto.dailyNudgeHour.coerceIn(0, 23)
         val weeklyHour = dto.weeklyRecapHour.coerceIn(0, 23)
         val savingsHour = dto.savingsReminderHour.coerceIn(0, 23)
+        val challengeHour = dto.challengeReminderHour.coerceIn(0, 23)
         val noSpend = dto.noSpendEpochDays.toSet()
         val dismissedSuggestions = dto.dismissedRoutineSuggestions
             .map { it.trim() }
@@ -401,6 +425,8 @@ class PitakaPreferences(
             putInt(KEY_WEEKLY_RECAP_HOUR, weeklyHour)
             putBoolean(KEY_SAVINGS_REMINDERS_ENABLED, dto.savingsRemindersEnabled)
             putInt(KEY_SAVINGS_REMINDER_HOUR, savingsHour)
+            putBoolean(KEY_CHALLENGE_REMINDERS_ENABLED, dto.challengeRemindersEnabled)
+            putInt(KEY_CHALLENGE_REMINDER_HOUR, challengeHour)
             putStringSet(KEY_DISMISSED_ROUTINE_SUGGESTIONS, dismissedSuggestions)
             if (budgetCap == null) remove(KEY_OVERALL_MONTHLY_BUDGET_CAP)
             else putLong(KEY_OVERALL_MONTHLY_BUDGET_CAP, budgetCap)
@@ -430,6 +456,8 @@ class PitakaPreferences(
         _weeklyRecapHour.value = weeklyHour
         _savingsRemindersEnabled.value = dto.savingsRemindersEnabled
         _savingsReminderHour.value = savingsHour
+        _challengeRemindersEnabled.value = dto.challengeRemindersEnabled
+        _challengeReminderHour.value = challengeHour
         _dismissedRoutineSuggestions.value = dismissedSuggestions
         _overallMonthlyBudgetCapCentavos.value = budgetCap
         if (homeLayout != null) {
@@ -622,6 +650,9 @@ class PitakaPreferences(
         private const val KEY_SAVINGS_REMINDERS_ENABLED = "savings_reminders_enabled"
         private const val KEY_SAVINGS_REMINDER_HOUR = "savings_reminder_hour"
         private const val DEFAULT_SAVINGS_REMINDER_HOUR = 9
+        private const val KEY_CHALLENGE_REMINDERS_ENABLED = "challenge_reminders_enabled"
+        private const val KEY_CHALLENGE_REMINDER_HOUR = "challenge_reminder_hour"
+        private const val DEFAULT_CHALLENGE_REMINDER_HOUR = 19
         private const val KEY_LAST_BACKUP_MILLIS = "last_backup_millis"
         private const val KEY_BACKUP_REMINDER_DISMISSED_MILLIS = "backup_reminder_dismissed_millis"
         private const val KEY_FIRST_LAUNCH_MILLIS = "first_launch_millis"

@@ -338,6 +338,7 @@ fun PitakaApp(
     var showOpeningBalancesSheet by rememberSaveable { mutableStateOf(false) }
     var pendingRoutineDraft by remember { mutableStateOf<RoutineDraft?>(null) }
     var pendingChallengeQuickAction by remember { mutableStateOf<ChallengeQuickLaunchAction?>(null) }
+    var pendingChallengeTargetId by remember { mutableStateOf<String?>(null) }
 
     var activeReceiptSlip by remember { mutableStateOf<PrintedReceiptSlip?>(null) }
     var activeReceiptUndo by remember { mutableStateOf<UndoAction?>(null) }
@@ -380,7 +381,10 @@ fun PitakaApp(
     LaunchedEffect(requestedNavTarget) {
         val target = requestedNavTarget ?: return@LaunchedEffect
         pushedStackNames = emptyList()
-        if (target.openInsights) {
+        if (target.openChallengeJar) {
+            pendingChallengeTargetId = target.challengeId
+            pushDestination(RootDestination.CHALLENGE_JAR)
+        } else if (target.openInsights) {
             requestedStatsSection = StatsSection.CASHFLOW
             requestedStatsMonth = YearMonth.now()
             selectedTab = PitakaTab.STATS
@@ -537,6 +541,7 @@ fun PitakaApp(
                                     ReminderKind.DAILY_NUDGE -> settingsState.reminders.dailyNudgeHour
                                     ReminderKind.WEEKLY_RECAP -> settingsState.reminders.weeklyRecapHour
                                     ReminderKind.SAVINGS_DEADLINE -> settingsState.reminders.savingsReminderHour
+                                    ReminderKind.CHALLENGE_JAR -> settingsState.reminders.challengeReminderHour
                                 },
                             )
                         },
@@ -548,6 +553,7 @@ fun PitakaApp(
                                 ReminderKind.DAILY_NUDGE -> settingsState.reminders.dailyNudgeEnabled
                                 ReminderKind.WEEKLY_RECAP -> settingsState.reminders.weeklyRecapEnabled
                                 ReminderKind.SAVINGS_DEADLINE -> settingsState.reminders.savingsRemindersEnabled
+                                ReminderKind.CHALLENGE_JAR -> settingsState.reminders.challengeRemindersEnabled
                             }
                             scheduleReminder(
                                 context = context,
@@ -697,6 +703,13 @@ fun PitakaApp(
 
                 RootDestination.CHALLENGE_JAR -> {
                     val challengeViewModel: ChallengeViewModel = viewModel(factory = factory)
+                    val targetChallengeId = pendingChallengeTargetId
+                    LaunchedEffect(targetChallengeId) {
+                        if (!targetChallengeId.isNullOrBlank()) {
+                            challengeViewModel.selectChallenge(targetChallengeId)
+                            pendingChallengeTargetId = null
+                        }
+                    }
                     val challengeState by challengeViewModel.uiState.collectAsStateWithLifecycle()
                     ChallengeScreen(
                         state = challengeState,
@@ -1859,6 +1872,12 @@ private fun scheduleReminder(
                 replaceExisting = true,
             )
             ReminderKind.SAVINGS_DEADLINE -> PitakaReminderScheduler.scheduleSavingsReminders(
+                context = context,
+                enabled = enabled,
+                hourOfDay = hour,
+                replaceExisting = true,
+            )
+            ReminderKind.CHALLENGE_JAR -> PitakaReminderScheduler.scheduleChallengeReminders(
                 context = context,
                 enabled = enabled,
                 hourOfDay = hour,

@@ -2,6 +2,7 @@ package com.pitaka.app.data.reminders
 
 import android.content.Context
 import com.pitaka.app.data.repository.BillRepository
+import com.pitaka.app.data.repository.ChallengeRepository
 import com.pitaka.app.data.repository.DebtRepository
 import com.pitaka.app.data.repository.SavingsRepository
 import com.pitaka.app.data.repository.SettingsRepository
@@ -15,6 +16,7 @@ class ReminderCheckRunner(
     private val debtRepository: DebtRepository,
     private val savingsRepository: SavingsRepository,
     private val settingsRepository: SettingsRepository,
+    private val challengeRepository: ChallengeRepository? = null,
 ) {
     suspend fun checkDueRemindersNow(
         todayEpochDay: Long = LocalDate.now().toEpochDay(),
@@ -32,6 +34,11 @@ class ReminderCheckRunner(
             }
             if (SavingsDeadlineWorker.checkAndNotify(context, savingsRepository, settingsRepository, todayEpochDay)) {
                 add(ReminderKind.SAVINGS_DEADLINE)
+            }
+            if (challengeRepository != null &&
+                ChallengePendingReminderWorker.checkAndNotify(context, challengeRepository, settingsRepository)
+            ) {
+                add(ReminderKind.CHALLENGE_JAR)
             }
         }
 

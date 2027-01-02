@@ -6,6 +6,9 @@ import android.graphics.Color
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -19,6 +22,7 @@ import com.pitaka.app.domain.model.AuthSessionState
 import com.pitaka.app.domain.model.AuthUser
 import com.pitaka.app.domain.model.ChallengeDepositStatus
 import com.pitaka.app.domain.model.ChallengeDetail
+import com.pitaka.app.domain.model.ChallengeFilter
 import com.pitaka.app.domain.model.ChallengeJar
 import com.pitaka.app.domain.model.ChallengeProofSyncState
 import com.pitaka.app.domain.model.ChallengeRule
@@ -340,5 +344,111 @@ class ChallengeScreenTest {
         composeRule.onNodeWithText("Could not reach Pitaka cloud right now.").assertIsDisplayed()
         composeRule.onNodeWithText("Retry").performClick()
         assertTrue(retried)
+    }
+
+    @Test
+    fun membersSheet_showsWhoJoinedRolesAndFiltersOnMemberTap() {
+        var selectedFilter: ChallengeFilter? = null
+        val base = sampleState()
+        val updatedJar = base.activeDetail!!.jar.copy(
+            selfDisplayName = "Jonard",
+            partnerDisplayName = "Melchor Dimco",
+        )
+        val detail = base.activeDetail!!.copy(
+            summary = ChallengeCalculator.computeProgress(updatedJar, base.activeDetail!!.slips),
+        )
+        val state = base.copy(
+            challenges = listOf(detail.summary),
+            activeDetail = detail,
+            authSessionState = AuthSessionState.SignedIn(AuthUser("u1", "j@example.com", "Jonard")),
+        )
+
+        composeRule.setContent {
+            PitakaTheme(darkTheme = true) {
+                ChallengeScreen(
+                    state = state,
+                    onBack = {},
+                    onOpenAuth = {},
+                    onSelectChallenge = {},
+                    onSelectFilter = { selectedFilter = it },
+                    onSyncNow = {},
+                    onRetryProofDownload = { _, _ -> },
+                    onCreateChallenge = { _, _, _, _, _, _, _, _, _ -> Result.success("ch") },
+                    onJoinChallengeByCode = { _, _ -> Result.success("ch") },
+                    onEnableSharing = { Result.success("A7K2P9") },
+                    onLogSlip = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onSettlePendingSlips = { _, _, _, _, _, _ -> Result.success(Unit) },
+                    onDeleteSlip = { _, _ -> Result.success(Unit) },
+                    onUpsertRule = { _, _, _, _ -> Result.success(Unit) },
+                    onDeleteRule = { _, _ -> Result.success(Unit) },
+                    onUpdateChallengeSettings = { _, _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onArchiveChallenge = { Result.success(Unit) },
+                    onNotify = {},
+                )
+            }
+        }
+
+        // Compact single-line Call out uses first name for balanced equal-height buttons
+        composeRule.onNodeWithText("Call out Melchor").assertIsDisplayed()
+        composeRule.onNodeWithText("2 of 2 joined").assertIsDisplayed()
+
+        // Open Members sheet from Hero roster bar
+        composeRule.onNodeWithText("2 of 2 joined").performClick()
+        composeRule.onNodeWithText("Challenge members").assertIsDisplayed()
+        composeRule.onNodeWithText("Jonard (You)").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Melchor Dimco").onFirst().assertIsDisplayed()
+        composeRule.onNodeWithText("2 of 2 members joined and syncing live").assertIsDisplayed()
+
+        // Tap partner row filters timeline to PARTNER
+        composeRule.onNodeWithText("Invited friend, 0 slips").performClick()
+        assertEquals(ChallengeFilter.PARTNER, selectedFilter)
+    }
+
+    @Test
+    fun membersSheet_showsInvitePendingWhenPartnerHasNotJoinedYet() {
+        val base = sampleState()
+        val waitingJar = base.activeDetail!!.jar.copy(
+            partnerUid = null,
+            selfDisplayName = "Jonard",
+            partnerDisplayName = "Melchor Dimco",
+        )
+        val detail = base.activeDetail!!.copy(
+            summary = ChallengeCalculator.computeProgress(waitingJar, emptyList()),
+            slips = emptyList(),
+        )
+        val state = base.copy(
+            challenges = listOf(detail.summary),
+            activeDetail = detail,
+            authSessionState = AuthSessionState.SignedIn(AuthUser("u1", "j@example.com", "Jonard")),
+        )
+
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                ChallengeScreen(
+                    state = state,
+                    onBack = {},
+                    onOpenAuth = {},
+                    onSelectChallenge = {},
+                    onSelectFilter = {},
+                    onSyncNow = {},
+                    onRetryProofDownload = { _, _ -> },
+                    onCreateChallenge = { _, _, _, _, _, _, _, _, _ -> Result.success("ch") },
+                    onJoinChallengeByCode = { _, _ -> Result.success("ch") },
+                    onEnableSharing = { Result.success("A7K2P9") },
+                    onLogSlip = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onSettlePendingSlips = { _, _, _, _, _, _ -> Result.success(Unit) },
+                    onDeleteSlip = { _, _ -> Result.success(Unit) },
+                    onUpsertRule = { _, _, _, _ -> Result.success(Unit) },
+                    onDeleteRule = { _, _ -> Result.success(Unit) },
+                    onUpdateChallengeSettings = { _, _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onArchiveChallenge = { Result.success(Unit) },
+                    onNotify = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Challenge members").performClick()
+        composeRule.onNodeWithText("Invite pending").assertIsDisplayed()
+        composeRule.onNodeWithText("Share invite").assertIsDisplayed()
     }
 }

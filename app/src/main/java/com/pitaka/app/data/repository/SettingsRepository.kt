@@ -25,6 +25,8 @@ class SettingsRepository(
     val weeklyRecapHour: StateFlow<Int> get() = preferences.weeklyRecapHour
     val savingsRemindersEnabled: StateFlow<Boolean> get() = preferences.savingsRemindersEnabled
     val savingsReminderHour: StateFlow<Int> get() = preferences.savingsReminderHour
+    val challengeRemindersEnabled: StateFlow<Boolean> get() = preferences.challengeRemindersEnabled
+    val challengeReminderHour: StateFlow<Int> get() = preferences.challengeReminderHour
     val lastBackupMillis: StateFlow<Long?> get() = preferences.lastBackupMillis
     val backupReminderDismissedAtMillis: StateFlow<Long?> get() = preferences.backupReminderDismissedAtMillis
     val showLoggingStreak: StateFlow<Boolean> get() = preferences.showLoggingStreak
@@ -68,6 +70,10 @@ class SettingsRepository(
     fun setSavingsRemindersEnabled(enabled: Boolean) = preferences.setSavingsRemindersEnabled(enabled)
 
     fun setSavingsReminderHour(hour: Int) = preferences.setSavingsReminderHour(hour)
+
+    fun setChallengeRemindersEnabled(enabled: Boolean) = preferences.setChallengeRemindersEnabled(enabled)
+
+    fun setChallengeReminderHour(hour: Int) = preferences.setChallengeReminderHour(hour)
 
     fun recordBackupCompleted(timestampMillis: Long = System.currentTimeMillis()) =
         preferences.recordBackupCompleted(timestampMillis)

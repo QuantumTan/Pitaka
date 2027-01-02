@@ -20,6 +20,7 @@ object PitakaNotificationHelper {
     const val CHANNEL_DAILY_NUDGE = "pitaka_daily_logging_nudge"
     const val CHANNEL_WEEKLY_RECAP = "pitaka_weekly_recap"
     const val CHANNEL_SAVINGS_REMINDERS = "pitaka_savings_reminders"
+    const val CHANNEL_CHALLENGE_ALERTS = "pitaka_challenge_alerts"
 
     const val NOTIFICATION_ID_BILLS = 5001
     const val NOTIFICATION_ID_UTANG = 5002
@@ -27,6 +28,8 @@ object PitakaNotificationHelper {
     const val NOTIFICATION_ID_WEEKLY_RECAP = 5004
     const val NOTIFICATION_ID_SAVINGS = 5005
     const val NOTIFICATION_ID_TEST = 5006
+    const val NOTIFICATION_ID_CHALLENGE_PENDING = 5007
+    const val NOTIFICATION_ID_CHALLENGE_ACTIVITY_BASE = 5100
 
     fun canPostNotifications(context: Context): Boolean {
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {

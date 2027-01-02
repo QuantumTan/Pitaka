@@ -199,6 +199,8 @@ class SettingsScreenTest {
         composeRule.onNodeWithText("Weekly spending recap").assertIsDisplayed()
         list.performScrollToNode(hasText("Alkansya deadlines"))
         composeRule.onNodeWithText("Alkansya deadlines").assertIsDisplayed()
+        list.performScrollToNode(hasText("Challenge Jar alerts"))
+        composeRule.onNodeWithText("Challenge Jar alerts").assertIsDisplayed()
         list.performScrollToNode(hasText("Send test notification"))
         composeRule.onNodeWithText("Check due reminders now").assertIsDisplayed()
         composeRule.onNodeWithText("Send test notification").assertIsDisplayed()

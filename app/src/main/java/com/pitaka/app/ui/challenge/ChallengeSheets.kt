@@ -9,8 +9,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,12 +24,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.HourglassEmpty
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
@@ -66,6 +74,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -81,9 +91,12 @@ import com.pitaka.app.data.sync.ChallengeSyncStatus
 import com.pitaka.app.domain.calculator.ChallengeCalculator
 import com.pitaka.app.domain.calculator.Money
 import com.pitaka.app.domain.model.ChallengeDepositStatus
+import com.pitaka.app.domain.model.ChallengeDetail
+import com.pitaka.app.domain.model.ChallengeFilter
 import com.pitaka.app.domain.model.ChallengeJar
 import com.pitaka.app.domain.model.ChallengeRule
 import com.pitaka.app.domain.model.ChallengeSlip
+import com.pitaka.app.domain.model.ChallengeSyncState
 import com.pitaka.app.domain.model.SavingsWalletBreakdown
 import com.pitaka.app.domain.model.StarterPenaltyRule
 import com.pitaka.app.domain.model.WalletWithBalance
@@ -330,13 +343,16 @@ internal fun LogSlipSheet(
                 )
             }
 
+            val partnerShortName = remember(jar.partnerDisplayName) {
+                challengeShortFirstName(jar.partnerDisplayName)
+            }
             PitakaSlidingSegmentBar(
                 options = LogOffenderOption.entries,
                 selectedOption = offenderOption,
                 labelFor = { opt ->
                     when (opt) {
                         LogOffenderOption.MINE -> "My slip"
-                        LogOffenderOption.PARTNER -> "Call out ${jar.partnerDisplayName}"
+                        LogOffenderOption.PARTNER -> "Call out $partnerShortName"
                     }
                 },
                 onSelect = { offenderOption = it },
@@ -2073,6 +2089,424 @@ internal fun ManageRulesSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+internal fun ChallengeMembersSheet(
+    detail: ChallengeDetail,
+    isSignedIn: Boolean,
+    isEnablingShare: Boolean,
+    syncStatus: ChallengeSyncStatus,
+    onDismiss: () -> Unit,
+    onFilterByMember: (ChallengeFilter) -> Unit,
+    onOpenInviteCode: () -> Unit,
+    onCopyInviteCode: (String) -> Unit,
+    onShareInviteCode: (String) -> Unit,
+    onGenerateInviteCode: () -> Unit,
+    onSyncNow: () -> Unit,
+) {
+    val extended = PitakaThemeDefaults.colors
+    val jar = detail.jar
+    val summary = detail.summary
+    val largeFont = LocalDensity.current.fontScale >= 1.35f
+
+    val myCallOutsLogged = remember(detail.slips, jar.localUserIsCreator) {
+        detail.slips.count { !it.isDeleted && it.isCallOut && it.loggedByMe(jar) }
+    }
+    val partnerCallOutsLogged = remember(detail.slips, jar.localUserIsCreator) {
+        detail.slips.count { !it.isDeleted && it.isCallOut && !it.loggedByMe(jar) }
+    }
+    val createdDateText = remember(jar.createdAtMillis) {
+        Instant.ofEpochMilli(jar.createdAtMillis)
+            .atZone(ZoneId.systemDefault())
+            .format(DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US))
+    }
+
+    val headerSubtitle = when {
+        jar.isShared && jar.hasJoinedPartner -> "2 of 2 members joined and syncing live"
+        jar.isShared -> "1 of 2 joined. Waiting for ${jar.partnerDisplayName} to join with the invite code."
+        else -> "Private jar on this phone. Generate an invite code so ${jar.partnerDisplayName} can join."
+    }
+
+    PitakaModalSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Challenge members",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = headerSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            // Member Roster Card (You + Best Friend)
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = extended.fill,
+                border = BorderStroke(1.dp, extended.divider),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    MemberRosterRow(
+                        displayName = jar.selfDisplayName,
+                        isLocalUser = true,
+                        roleLabel = if (jar.localUserIsCreator) "Jar creator" else "Invited friend",
+                        statusLabel = "Joined",
+                        statusToneColor = extended.positive,
+                        statusContainerColor = extended.positiveContainer,
+                        statusIcon = Icons.Rounded.CheckCircle,
+                        depositedCentavos = summary.myDepositedCentavos,
+                        pendingCentavos = summary.myPendingCentavos,
+                        slipCount = summary.mySlipCount,
+                        callOutsLogged = myCallOutsLogged,
+                        avatarToneIndex = 0,
+                        largeFont = largeFont,
+                        onClick = { onFilterByMember(ChallengeFilter.MINE) },
+                    )
+                    PitakaDivider(startIndent = 68.dp)
+                    val (partnerStatus, partnerTone, partnerContainer, partnerIcon) = when {
+                        jar.hasJoinedPartner -> Quadruple(
+                            "Joined",
+                            extended.positive,
+                            extended.positiveContainer,
+                            Icons.Rounded.CheckCircle,
+                        )
+                        jar.isShared -> Quadruple(
+                            "Invite pending",
+                            extended.warning,
+                            extended.warningContainer,
+                            Icons.Rounded.HourglassEmpty,
+                        )
+                        else -> Quadruple(
+                            "Local only",
+                            MaterialTheme.colorScheme.onSurfaceVariant,
+                            extended.control,
+                            Icons.Rounded.Lock,
+                        )
+                    }
+                    MemberRosterRow(
+                        displayName = jar.partnerDisplayName,
+                        isLocalUser = false,
+                        roleLabel = if (jar.localUserIsCreator) "Invited friend" else "Jar creator",
+                        statusLabel = partnerStatus,
+                        statusToneColor = partnerTone,
+                        statusContainerColor = partnerContainer,
+                        statusIcon = partnerIcon,
+                        depositedCentavos = summary.partnerDepositedCentavos,
+                        pendingCentavos = summary.partnerPendingCentavos,
+                        slipCount = summary.partnerSlipCount,
+                        callOutsLogged = partnerCallOutsLogged,
+                        avatarToneIndex = 3,
+                        largeFont = largeFont,
+                        onClick = { onFilterByMember(ChallengeFilter.PARTNER) },
+                    )
+                }
+            }
+
+            Text(
+                text = "Started $createdDateText. Tap either member above to filter their slips.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            // Invite & Sync Control Card
+            val inviteCode = jar.inviteCode
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = extended.overviewCard.footerSurface,
+                border = BorderStroke(1.dp, extended.divider),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (jar.isShared && !inviteCode.isNullOrBlank()) {
+                        val spaced = remember(inviteCode) { inviteCode.toCharArray().joinToString(" ") }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Invite code",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = spaced,
+                                    style = PitakaAmountStyles.section,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                            val syncBadgeText = when {
+                                syncStatus.state == ChallengeSyncStateSummary.SYNCING -> "Syncing..."
+                                syncStatus.state == ChallengeSyncStateSummary.ERROR -> "Sync error"
+                                jar.syncState != ChallengeSyncState.SYNCED -> "Not uploaded"
+                                jar.hasJoinedPartner -> "Live synced"
+                                else -> "Ready to join"
+                            }
+                            Text(
+                                text = syncBadgeText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (syncStatus.state == ChallengeSyncStateSummary.ERROR) {
+                                    extended.negative
+                                } else {
+                                    extended.positive
+                                },
+                            )
+                        }
+
+                        if (!jar.hasJoinedPartner) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedButton(
+                                    onClick = { onCopyInviteCode(inviteCode) },
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp),
+                                ) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Copy", maxLines = 1)
+                                }
+                                FilledTonalButton(
+                                    onClick = { onShareInviteCode(inviteCode) },
+                                    shape = MaterialTheme.shapes.small,
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Share invite", maxLines = 1)
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedButton(
+                                    onClick = onOpenInviteCode,
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp),
+                                ) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("View code", maxLines = 1)
+                                }
+                                FilledTonalButton(
+                                    onClick = onSyncNow,
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Sync now", maxLines = 1)
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "Invite ${jar.partnerDisplayName} to join live",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Generate a 6-character code so both phones see slips and proof photos automatically.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        PrimaryButton(
+                            text = when {
+                                isEnablingShare -> "Generating invite code..."
+                                isSignedIn -> "Generate live invite code"
+                                else -> "Sign in to invite friend"
+                            },
+                            isLoading = isEnablingShare,
+                            enabled = !isEnablingShare,
+                            onClick = onGenerateInviteCode,
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+@Composable
+private fun MemberRosterRow(
+    displayName: String,
+    isLocalUser: Boolean,
+    roleLabel: String,
+    statusLabel: String,
+    statusToneColor: androidx.compose.ui.graphics.Color,
+    statusContainerColor: androidx.compose.ui.graphics.Color,
+    statusIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    depositedCentavos: Long,
+    pendingCentavos: Long,
+    slipCount: Int,
+    callOutsLogged: Int,
+    avatarToneIndex: Int,
+    largeFont: Boolean,
+    onClick: () -> Unit,
+) {
+    val extended = PitakaThemeDefaults.colors
+    val tone = extended.categoryTone(avatarToneIndex)
+    val initials = remember(displayName) { challengeInitials(displayName) }
+    val slipLabel = if (slipCount == 1) "1 slip" else "$slipCount slips"
+    val pendingSuffix = if (pendingCentavos > 0L) ", ${Money.formatPhp(pendingCentavos)} pending" else ""
+    val callOutSuffix = if (callOutsLogged > 0) ", $callOutsLogged called out" else ""
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "Filter slips for $displayName",
+                onClick = onClick,
+            )
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .clip(CircleShape)
+                .background(tone.container),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = initials,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = tone.content,
+                maxLines = 1,
+            )
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            if (largeFont) {
+                Text(
+                    text = if (isLocalUser) "$displayName (You)" else displayName,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                MemberStatusPill(
+                    label = statusLabel,
+                    icon = statusIcon,
+                    contentColor = statusToneColor,
+                    containerColor = statusContainerColor,
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (isLocalUser) "$displayName (You)" else displayName,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    MemberStatusPill(
+                        label = statusLabel,
+                        icon = statusIcon,
+                        contentColor = statusToneColor,
+                        containerColor = statusContainerColor,
+                    )
+                }
+            }
+            Text(
+                text = "$roleLabel, $slipLabel$callOutSuffix",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${Money.formatPhp(depositedCentavos)} deposited$pendingSuffix",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (depositedCentavos > 0L) extended.positive else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+@Composable
+private fun MemberStatusPill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentColor: androidx.compose.ui.graphics.Color,
+    containerColor: androidx.compose.ui.graphics.Color,
+) {
+    Row(
+        modifier = Modifier
+            .clip(MaterialTheme.shapes.extraSmall)
+            .background(containerColor)
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(12.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = contentColor,
+            maxLines = 1,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 internal fun ChallengeSettingsSheet(
     jar: ChallengeJar,
     isSignedIn: Boolean,
@@ -2088,6 +2522,7 @@ internal fun ChallengeSettingsSheet(
         linkedSavingsGoalId: String?,
     ) -> Result<Unit>,
     onEnableSharing: suspend () -> Result<String>,
+    onOpenMembers: () -> Unit = {},
     onOpenInviteDialog: () -> Unit,
     onOpenAuth: () -> Unit,
     onCreateAnother: () -> Unit,
@@ -2272,6 +2707,17 @@ internal fun ChallengeSettingsSheet(
             )
 
             PitakaDivider()
+
+            SecondaryButton(
+                text = if (jar.hasJoinedPartner) {
+                    "View members (2 of 2 joined)"
+                } else if (jar.isShared) {
+                    "View members (1 of 2 joined)"
+                } else {
+                    "View members"
+                },
+                onClick = onOpenMembers,
+            )
 
             val code = jar.inviteCode
             if (jar.isShared && !code.isNullOrBlank()) {

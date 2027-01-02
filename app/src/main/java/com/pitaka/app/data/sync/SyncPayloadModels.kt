@@ -54,6 +54,8 @@ data class SyncedPreferencesDto(
     val weeklyRecapHour: Int = 18,
     val savingsRemindersEnabled: Boolean = true,
     val savingsReminderHour: Int = 9,
+    val challengeRemindersEnabled: Boolean = true,
+    val challengeReminderHour: Int = 19,
     val dismissedRoutineSuggestions: List<String> = emptyList(),
     val overallMonthlyBudgetCapCentavos: Long? = null,
     val homeLayoutPreferences: SyncedHomeLayoutDto? = null,

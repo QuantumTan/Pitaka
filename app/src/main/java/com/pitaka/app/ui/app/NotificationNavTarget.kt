@@ -13,4 +13,6 @@ data class NotificationNavTarget(
     val debtDirection: DebtDirection? = null,
     val openQuickAdd: Boolean = false,
     val openInsights: Boolean = false,
+    val openChallengeJar: Boolean = false,
+    val challengeId: String? = null,
 )

@@ -1,11 +1,17 @@
 package com.pitaka.app.ui.challenge
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -23,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,24 +38,32 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -80,8 +95,10 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pitaka.app.data.media.ChallengeProofStorageManager
@@ -133,7 +150,23 @@ private enum class ChallengeSheetKind {
     SETTLE_PENDING,
     CREATE_OR_JOIN,
     MANAGE_RULES,
+    MEMBERS,
     SETTINGS,
+}
+
+internal fun challengeShortFirstName(fullName: String): String {
+    val clean = fullName.trim()
+    if (clean.isEmpty()) return "Friend"
+    return clean.substringBefore(" ").ifBlank { clean }
+}
+
+internal fun challengeInitials(name: String): String {
+    val parts = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    return when {
+        parts.isEmpty() -> "?"
+        parts.size == 1 -> parts[0].take(2).uppercase(Locale.US)
+        else -> "${parts[0].first()}${parts[1].first()}".uppercase(Locale.US)
+    }
 }
 
 @Composable
@@ -218,6 +251,27 @@ fun ChallengeScreen(
     var inspectingSlipId by rememberSaveable { mutableStateOf<String?>(null) }
     var showInviteDialog by rememberSaveable { mutableStateOf(false) }
     var isEnablingShare by remember { mutableStateOf(false) }
+    var promptedNotificationPermission by rememberSaveable { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { /* non-blocking one-time request */ }
+
+    fun requestNotificationPermissionIfNeeded() {
+        if (
+            !promptedNotificationPermission &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            promptedNotificationPermission = true
+            runCatching {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         onScreenVisible()
@@ -251,6 +305,11 @@ fun ChallengeScreen(
     fun openManageRules() {
         sheetOpenNonce++
         activeSheetName = ChallengeSheetKind.MANAGE_RULES.name
+    }
+
+    fun openMembers() {
+        sheetOpenNonce++
+        activeSheetName = ChallengeSheetKind.MEMBERS.name
     }
 
     fun openSettings() {
@@ -291,21 +350,51 @@ fun ChallengeScreen(
         contentPadding = screenPadding,
     ) {
         item(key = "challenge_top_bar", contentType = "top_bar") {
-            ScreenTitle(
-                title = activeJar?.title ?: "Challenge Jar",
-                onBack = onBack,
-                actions = {
-                    if (activeJar != null) {
-                        IconButton(onClick = ::openSettings) {
-                            Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = "Challenge settings",
-                                tint = MaterialTheme.colorScheme.onBackground,
-                            )
-                        }
+            if (activeJar == null) {
+                ScreenTitle(
+                    title = "Challenge Jar",
+                    onBack = onBack,
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onBack, modifier = Modifier.padding(end = 2.dp)) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            tint = MaterialTheme.colorScheme.onBackground,
+                        )
                     }
-                },
-            )
+                    Text(
+                        text = activeJar.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = if (largeFont) 2 else 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { heading() },
+                    )
+                    IconButton(onClick = ::openMembers) {
+                        Icon(
+                            imageVector = Icons.Rounded.Group,
+                            contentDescription = "Challenge members",
+                            tint = MaterialTheme.colorScheme.onBackground,
+                        )
+                    }
+                    IconButton(onClick = ::openSettings) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Challenge settings",
+                            tint = MaterialTheme.colorScheme.onBackground,
+                        )
+                    }
+                }
+            }
         }
 
         if (state.isLoading) {
@@ -417,6 +506,7 @@ fun ChallengeScreen(
                 isEnablingShare = isEnablingShare,
                 syncStateSummary = state.syncStatus.state,
                 reducedMotion = reducedMotion,
+                onOpenMembers = ::openMembers,
                 onOpenInviteCode = { showInviteDialog = true },
                 onGenerateInviteCode = {
                     if (!isSignedIn) {
@@ -427,6 +517,7 @@ fun ChallengeScreen(
                             val result = onEnableSharing(activeJar.id)
                             isEnablingShare = false
                             if (result.isSuccess) {
+                                requestNotificationPermissionIfNeeded()
                                 showInviteDialog = true
                             } else {
                                 onNotify(result.exceptionOrNull()?.message ?: "Could not generate invite code")
@@ -484,9 +575,12 @@ fun ChallengeScreen(
             }
         }
 
-        // 2. RESPONSIVE PRIMARY ACTION ROW (Log slip + Call out friend)
+        // 2. BALANCED EQUAL-HEIGHT PRIMARY ACTION ROW (Log slip + Call out friend)
         item(key = "primary_actions", contentType = "actions") {
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
+            val partnerShortName = remember(activeJar.partnerDisplayName) {
+                challengeShortFirstName(activeJar.partnerDisplayName)
+            }
             if (largeFont) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     PrimaryButton(
@@ -502,17 +596,74 @@ fun ChallengeScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    PrimaryButton(
-                        text = "Log my slip",
-                        onClick = { openLogSheet(offenderIsMine = true, rule = null) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    SecondaryButton(
-                        text = "Call out ${activeJar.partnerDisplayName}",
-                        onClick = { openLogSheet(offenderIsMine = false, rule = null) },
-                        modifier = Modifier.weight(1f),
-                    )
+                    val logInteraction = remember { MutableInteractionSource() }
+                    val callOutInteraction = remember { MutableInteractionSource() }
+                    val haptics = LocalHapticFeedback.current
+                    Button(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            openLogSheet(offenderIsMine = true, rule = null)
+                        },
+                        interactionSource = logInteraction,
+                        shape = MaterialTheme.shapes.medium,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 52.dp)
+                            .tactilePress(
+                                interactionSource = logInteraction,
+                                pressedScale = 0.975f,
+                                reducedMotion = reducedMotion,
+                            ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AddCircleOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Log my slip",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            openLogSheet(offenderIsMine = false, rule = null)
+                        },
+                        interactionSource = callOutInteraction,
+                        shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 52.dp)
+                            .tactilePress(
+                                interactionSource = callOutInteraction,
+                                pressedScale = 0.975f,
+                                reducedMotion = reducedMotion,
+                            ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Flag,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Call out $partnerShortName",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -659,6 +810,9 @@ fun ChallengeScreen(
         if (slips.isEmpty()) {
             item(key = "timeline_empty", contentType = "timeline_empty") {
                 Spacer(modifier = Modifier.height(8.dp))
+                val partnerShortName = remember(activeJar.partnerDisplayName) {
+                    challengeShortFirstName(activeJar.partnerDisplayName)
+                }
                 EmptyState(
                     title = when (state.selectedFilter) {
                         ChallengeFilter.ALL -> "No slips logged yet"
@@ -668,8 +822,13 @@ fun ChallengeScreen(
                     },
                     body = when (state.selectedFilter) {
                         ChallengeFilter.PENDING -> "Every logged penalty is already deposited into Alkansya."
-                        else -> "Tap Log my slip, Call out ${activeJar.partnerDisplayName}, or any of your rules to record a slip with proof."
+                        ChallengeFilter.ALL -> "Tap Log my slip, Call out $partnerShortName, or a penalty rule above to log with photo proof."
+                        else -> "Nothing matches this filter yet."
                     },
+                    actionLabel = if (state.selectedFilter != ChallengeFilter.ALL) "Show all slips" else null,
+                    onAction = if (state.selectedFilter != ChallengeFilter.ALL) {
+                        { onSelectFilter(ChallengeFilter.ALL) }
+                    } else null,
                     icon = Icons.Rounded.PhotoCamera,
                 )
             }
@@ -779,11 +938,18 @@ fun ChallengeScreen(
                             title, purpose, target, selfName, partnerName, walletId, goalId, rules, shareOnline,
                         )
                         if (res.isSuccess && shareOnline && isSignedIn) {
+                            requestNotificationPermissionIfNeeded()
                             showInviteDialog = true
                         }
                         res
                     },
-                    onJoin = onJoinChallengeByCode,
+                    onJoin = { rawCode, displayName ->
+                        val res = onJoinChallengeByCode(rawCode, displayName)
+                        if (res.isSuccess) {
+                            requestNotificationPermissionIfNeeded()
+                        }
+                        res
+                    },
                 )
             }
         }
@@ -800,6 +966,54 @@ fun ChallengeScreen(
                         onDeleteRule = { ruleId ->
                             onDeleteRule(activeJar.id, ruleId)
                         },
+                    )
+                }
+            }
+        }
+
+        ChallengeSheetKind.MEMBERS -> {
+            if (activeDetail != null && activeJar != null && activeSummary != null) {
+                key("members_$sheetOpenNonce") {
+                    ChallengeMembersSheet(
+                        detail = activeDetail,
+                        isSignedIn = isSignedIn,
+                        isEnablingShare = isEnablingShare,
+                        syncStatus = state.syncStatus,
+                        onDismiss = ::closeSheet,
+                        onFilterByMember = { filter ->
+                            onSelectFilter(filter)
+                            closeSheet()
+                        },
+                        onOpenInviteCode = {
+                            closeSheet()
+                            showInviteDialog = true
+                        },
+                        onCopyInviteCode = { code ->
+                            copyInviteCodeOnly(context, code, onNotify)
+                        },
+                        onShareInviteCode = { code ->
+                            shareInviteCodeText(context, activeJar.title, code)
+                        },
+                        onGenerateInviteCode = {
+                            if (!isSignedIn) {
+                                closeSheet()
+                                onOpenAuth()
+                            } else if (!isEnablingShare) {
+                                scope.launch {
+                                    isEnablingShare = true
+                                    val res = onEnableSharing(activeJar.id)
+                                    isEnablingShare = false
+                                    if (res.isSuccess) {
+                                        requestNotificationPermissionIfNeeded()
+                                        closeSheet()
+                                        showInviteDialog = true
+                                    } else {
+                                        onNotify(res.exceptionOrNull()?.message ?: "Could not generate invite code")
+                                    }
+                                }
+                            }
+                        },
+                        onSyncNow = onSyncNow,
                     )
                 }
             }
@@ -828,10 +1042,14 @@ fun ChallengeScreen(
                         onEnableSharing = {
                             val res = onEnableSharing(activeJar.id)
                             if (res.isSuccess) {
+                                requestNotificationPermissionIfNeeded()
                                 closeSheet()
                                 showInviteDialog = true
                             }
                             res
+                        },
+                        onOpenMembers = {
+                            openMembers()
                         },
                         onOpenInviteDialog = {
                             closeSheet()
@@ -908,6 +1126,7 @@ private fun ScoreboardHeroCard(
     isEnablingShare: Boolean,
     syncStateSummary: ChallengeSyncStateSummary,
     reducedMotion: Boolean,
+    onOpenMembers: () -> Unit,
     onOpenInviteCode: () -> Unit,
     onGenerateInviteCode: () -> Unit,
     onOpenAuth: () -> Unit,
@@ -918,6 +1137,8 @@ private fun ScoreboardHeroCard(
     val jar = summary.jar
     val largeFont = LocalDensity.current.fontScale >= 1.35f
     val subtleRule = hero.onSurface.copy(alpha = 0.16f)
+    val selfInitials = remember(jar.selfDisplayName) { challengeInitials(jar.selfDisplayName) }
+    val partnerInitials = remember(jar.partnerDisplayName) { challengeInitials(jar.partnerDisplayName) }
 
     val animatedMyShare by animateFloatAsState(
         targetValue = summary.myShareFraction,
@@ -957,8 +1178,14 @@ private fun ScoreboardHeroCard(
                     )
                     jar.targetCentavos?.let { target ->
                         Spacer(modifier = Modifier.width(8.dp))
+                        val goalPct = summary.goalProgressFraction?.let { (it * 100f).toInt() } ?: 0
+                        val goalLabel = if (summary.combinedDepositedCentavos > 0L) {
+                            "$goalPct% of ${Money.formatPhp(target)}"
+                        } else {
+                            "Goal ${Money.formatPhp(target)}"
+                        }
                         Text(
-                            text = "Goal ${Money.formatPhp(target)}",
+                            text = goalLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = hero.onSurface,
                             modifier = Modifier
@@ -986,22 +1213,23 @@ private fun ScoreboardHeroCard(
                 }
 
                 val myPct = (summary.myShareFraction * 100f).toInt()
+                val hasAnyActivity = summary.combinedTotalCentavos > 0L
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(8.dp)
+                        .height(if (hasAnyActivity) 8.dp else 4.dp)
                         .clip(CircleShape)
                         .background(hero.track)
                         .semantics {
                             progressBarRangeInfo = ProgressBarRangeInfo(summary.myShareFraction, 0f..1f)
-                            contentDescription = if (summary.combinedTotalCentavos <= 0L) {
+                            contentDescription = if (!hasAnyActivity) {
                                 "No slips logged yet"
                             } else {
                                 "Your share $myPct percent, ${jar.partnerDisplayName} ${100 - myPct} percent"
                             }
                         }
                         .drawBehind {
-                            if (summary.combinedTotalCentavos <= 0L) return@drawBehind
+                            if (!hasAnyActivity) return@drawBehind
                             val myW = size.width * animatedMyShare
                             val radius = CornerRadius(size.height / 2f, size.height / 2f)
                             drawRoundRect(
@@ -1055,6 +1283,104 @@ private fun ScoreboardHeroCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
+                }
+
+                // Tappable Member Roster Summary Pill inside Hero
+                val memberStatusText = when {
+                    jar.hasJoinedPartner -> "2 of 2 joined"
+                    jar.isShared -> "1 of 2 joined, invite pending"
+                    else -> "1 member (private jar)"
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.small)
+                        .background(hero.badgeSurface)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "View challenge members",
+                            onClick = onOpenMembers,
+                        )
+                        .heightIn(min = 44.dp)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(modifier = Modifier.width(44.dp).height(26.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(hero.positiveAccent.copy(alpha = 0.25f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = selfInitials,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = hero.onSurface,
+                                maxLines = 1,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .offset(x = 18.dp)
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (jar.hasJoinedPartner) {
+                                        hero.warningAccent.copy(alpha = 0.30f)
+                                    } else {
+                                        hero.surface.copy(alpha = 0.65f)
+                                    },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = partnerInitials,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (jar.hasJoinedPartner) hero.onSurface else hero.onSurfaceMuted,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (jar.hasJoinedPartner) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = hero.positiveAccent,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                        Text(
+                            text = memberStatusText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = hero.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Members",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = hero.onSurfaceMuted,
+                            maxLines = 1,
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = hero.onSurfaceMuted,
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
@@ -1334,7 +1660,7 @@ private fun PenaltyPadTile(
         color = extended.fill,
         border = BorderStroke(1.dp, extended.divider),
         modifier = modifier
-            .heightIn(min = 76.dp)
+            .heightIn(min = 96.dp)
             .tactilePress(
                 interactionSource = interactionSource,
                 pressedScale = 0.965f,
@@ -1344,22 +1670,48 @@ private fun PenaltyPadTile(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 96.dp)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
                 text = rule.title,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
+                minLines = 2,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = Money.formatPhp(rule.penaltyCentavos),
-                style = PitakaAmountStyles.section,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = Money.formatPhp(rule.penaltyCentavos),
+                    style = PitakaAmountStyles.section,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
         }
     }
 }

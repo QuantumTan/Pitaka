@@ -1,8 +1,10 @@
 package com.pitaka.app.data.reminders
 
 import android.content.Context
+import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ListenableWorker
+import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.pitaka.app.data.preferences.PitakaPreferences
@@ -20,6 +22,8 @@ object PitakaReminderScheduler {
     const val WORK_DAILY_NUDGE = "pitaka_daily_logging_nudge"
     const val WORK_WEEKLY_RECAP = "pitaka_weekly_spending_recap"
     const val WORK_SAVINGS = "pitaka_daily_savings_reminders"
+    const val WORK_CHALLENGE_PENDING = "pitaka_daily_challenge_pending_reminders"
+    const val WORK_CHALLENGE_SYNC = "pitaka_periodic_challenge_sync"
 
     private val MIN_INITIAL_DELAY_MILLIS = TimeUnit.MINUTES.toMillis(1)
     internal const val MAX_WORKER_RETRY_ATTEMPTS = 3
@@ -158,6 +162,42 @@ object PitakaReminderScheduler {
         replaceExisting = replaceExisting,
     )
 
+    fun scheduleChallengeReminders(
+        context: Context,
+        enabled: Boolean,
+        hourOfDay: Int = 19,
+        replaceExisting: Boolean = false,
+    ) {
+        scheduleDailyWorker<ChallengePendingReminderWorker>(
+            context = context,
+            uniqueWorkName = WORK_CHALLENGE_PENDING,
+            enabled = enabled,
+            hourOfDay = hourOfDay,
+            replaceExisting = replaceExisting,
+        )
+        val workManager = WorkManager.getInstance(context.applicationContext)
+        if (!enabled) {
+            workManager.cancelUniqueWork(WORK_CHALLENGE_SYNC)
+            return
+        }
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+        val syncRequest = PeriodicWorkRequestBuilder<ChallengeSyncWorker>(15, TimeUnit.MINUTES)
+            .setConstraints(constraints)
+            .build()
+        val policy = if (replaceExisting) {
+            ExistingPeriodicWorkPolicy.UPDATE
+        } else {
+            ExistingPeriodicWorkPolicy.KEEP
+        }
+        workManager.enqueueUniquePeriodicWork(
+            WORK_CHALLENGE_SYNC,
+            policy,
+            syncRequest,
+        )
+    }
+
     fun syncAllForCurrentZone(
         context: Context,
         settings: SettingsRepository,
@@ -220,6 +260,12 @@ object PitakaReminderScheduler {
             context = context,
             enabled = settings.savingsRemindersEnabled.value,
             hourOfDay = settings.savingsReminderHour.value,
+            replaceExisting = replaceExisting,
+        )
+        scheduleChallengeReminders(
+            context = context,
+            enabled = settings.challengeRemindersEnabled.value,
+            hourOfDay = settings.challengeReminderHour.value,
             replaceExisting = replaceExisting,
         )
     }

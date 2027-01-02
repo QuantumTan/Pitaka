@@ -208,6 +208,7 @@ internal fun HomeChallengeJarShortcutCard(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        val partnerShort = challengeShortFirstName(summary.partnerDisplayName)
                         FilledTonalButton(
                             onClick = onQuickLogMine,
                             shape = MaterialTheme.shapes.small,
@@ -235,7 +236,7 @@ internal fun HomeChallengeJarShortcutCard(
                                 .heightIn(min = 48.dp),
                         ) {
                             Text(
-                                text = "Call out ${summary.partnerDisplayName}",
+                                text = "Call out $partnerShort",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )

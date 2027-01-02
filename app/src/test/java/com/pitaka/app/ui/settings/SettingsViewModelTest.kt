@@ -171,6 +171,8 @@ class SettingsViewModelTest {
         assertEquals(18, settingsRepository.weeklyRecapHour.value)
         assertTrue(settingsRepository.savingsRemindersEnabled.value)
         assertEquals(9, settingsRepository.savingsReminderHour.value)
+        assertTrue(settingsRepository.challengeRemindersEnabled.value)
+        assertEquals(19, settingsRepository.challengeReminderHour.value)
 
         viewModel.setReminderEnabled(ReminderKind.UTANG, false)
         viewModel.setReminderHour(ReminderKind.UTANG, 12)
@@ -180,6 +182,8 @@ class SettingsViewModelTest {
         viewModel.setReminderHour(ReminderKind.WEEKLY_RECAP, 20)
         viewModel.setReminderEnabled(ReminderKind.SAVINGS_DEADLINE, false)
         viewModel.setReminderHour(ReminderKind.SAVINGS_DEADLINE, 19)
+        viewModel.setReminderEnabled(ReminderKind.CHALLENGE_JAR, false)
+        viewModel.setReminderHour(ReminderKind.CHALLENGE_JAR, 21)
 
         assertFalse(settingsRepository.utangRemindersEnabled.value)
         assertEquals(12, settingsRepository.utangReminderHour.value)
@@ -189,6 +193,8 @@ class SettingsViewModelTest {
         assertEquals(20, settingsRepository.weeklyRecapHour.value)
         assertFalse(settingsRepository.savingsRemindersEnabled.value)
         assertEquals(19, settingsRepository.savingsReminderHour.value)
+        assertFalse(settingsRepository.challengeRemindersEnabled.value)
+        assertEquals(21, settingsRepository.challengeReminderHour.value)
     }
 
     @Test
