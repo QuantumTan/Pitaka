@@ -717,6 +717,7 @@ fun PitakaApp(
                         onUpdateChallengeSettings = challengeViewModel::updateChallengeSettings,
                         onArchiveChallenge = challengeViewModel::archiveChallenge,
                         onNotify = challengeViewModel::notifyMessage,
+                        onScreenVisible = challengeViewModel::onScreenVisible,
                         initialQuickAction = pendingChallengeQuickAction,
                         onQuickActionConsumed = { pendingChallengeQuickAction = null },
                     )

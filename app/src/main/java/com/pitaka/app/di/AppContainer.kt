@@ -245,6 +245,7 @@ class AppContainer(
         PerformUndoUseCase(
             transactionRepository = transactionRepository,
             challengeRepository = challengeRepository,
+            onChallengeSlipReverted = { challengeSyncManager.requestSyncAsync() },
         )
     }
 

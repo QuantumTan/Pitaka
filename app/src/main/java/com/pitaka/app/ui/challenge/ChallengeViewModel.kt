@@ -139,6 +139,10 @@ class ChallengeViewModel(
             initialValue = ChallengeUiState(isLoading = true),
         )
 
+    fun onScreenVisible() {
+        challengeSyncManager.onForeground()
+    }
+
     fun selectChallenge(challengeId: String) {
         selectedChallengeIdFlow.value = challengeId
         selectedFilterFlow.value = ChallengeFilter.ALL
@@ -149,7 +153,7 @@ class ChallengeViewModel(
     }
 
     fun syncNow() {
-        challengeSyncManager.requestSyncAsync()
+        challengeSyncManager.requestSyncAsync(forceNetworkAttempt = true)
     }
 
     fun retryProofDownload(challengeId: String, slipId: String) {
@@ -187,10 +191,15 @@ class ChallengeViewModel(
         )
         selectedChallengeIdFlow.value = id
         if (shareOnline && signedInUid != null) {
-            challengeSyncManager.requestSyncAsync()
-            feedbackBus.emit("Created ${title.trim()}. Share your invite code with your best friend!")
+            val synced = challengeSyncManager.syncAllNow(forceNetworkAttempt = true)
+            if (synced) {
+                feedbackBus.emit("Created ${title.trim()}. Your invite code is live!")
+            } else {
+                val err = challengeSyncManager.status.value.lastErrorMessage
+                feedbackBus.emit(err ?: "Created ${title.trim()}. Code saved locally. Tap Retry to upload.")
+            }
         } else {
-            feedbackBus.emit("Created ${title.trim()} (ready offline)")
+            feedbackBus.emit("Created ${title.trim()}")
         }
         id
     }
@@ -210,14 +219,19 @@ class ChallengeViewModel(
 
     suspend fun enableSharing(challengeId: String): Result<String> = suspendRunCatching {
         val user = (authRepository.sessionState.value as? AuthSessionState.SignedIn)?.user
-            ?: error("Sign in first to share your challenge jar")
+            ?: error("Sign in to your Pitaka account first to generate a live invite code.")
         val code = challengeRepository.enableSharing(
             challengeId = challengeId,
             creatorUid = user.uid,
             selfDisplayName = settingsRepository.profileDisplayName.value.ifBlank { user.displayName },
         )
-        challengeSyncManager.requestSyncAsync()
-        feedbackBus.emit("Invite code $code is ready to share!")
+        val synced = challengeSyncManager.syncAllNow(forceNetworkAttempt = true)
+        if (synced) {
+            feedbackBus.emit("Invite code $code is live and ready to share!")
+        } else {
+            val err = challengeSyncManager.status.value.lastErrorMessage
+            feedbackBus.emit(err ?: "Code $code created locally. Tap Retry to publish.")
+        }
         code
     }
 

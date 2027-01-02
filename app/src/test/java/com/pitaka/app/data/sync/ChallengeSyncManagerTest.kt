@@ -195,9 +195,52 @@ class ChallengeSyncManagerTest {
         assertEquals(ChallengeDepositStatus.DEPOSITED, updatedCreatorDetail.slips.first().depositStatus)
     }
 
+    @Test
+    fun forceNetworkAttempt_publishesInviteCodeEvenWhenCachedConnectivityIsFalse() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settingsRepo = SettingsRepository(PitakaPreferences(context))
+        val creatorAuth = AuthRepository(
+            dataSource = StaticAuthDataSource(AuthUser("uid_creator", "c@example.com", "Creator")),
+            settingsRepository = settingsRepo,
+        )
+        val creatorRepo = ChallengeRepository(creatorDb, TransactionRepository(creatorDb))
+        val creatorSync = ChallengeSyncManager(
+            database = creatorDb,
+            authRepository = creatorAuth,
+            remoteDataSource = sharedRemote,
+            connectivityMonitor = creatorConnectivity, // starts false (stale offline flag)
+            encodeProofBase64 = { creatorProofs[it] },
+            saveDownloadedProof = { slipId, b64, _ ->
+                creatorProofs["$slipId.webp"] = b64
+                "$slipId.webp"
+            },
+            hasLocalProofFile = { it != null && creatorProofs.containsKey(it) },
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+        )
+
+        val challengeId = creatorRepo.createChallenge(
+            title = "Study Accountability",
+            purposeNote = "Coffee",
+            targetCentavos = null,
+            selfDisplayName = "Creator",
+            partnerDisplayName = "Bestie",
+            linkedSavingsWalletId = "w_save",
+            linkedSavingsGoalId = null,
+            shareOnline = true,
+            creatorUid = "uid_creator",
+        )
+
+        // Explicit user action with forceNetworkAttempt = true bypasses stale offline flag and publishes code
+        assertTrue(creatorSync.syncAllNow(forceNetworkAttempt = true))
+        val stored = creatorDb.challengeDao().getChallengeById(challengeId)!!
+        assertEquals(ChallengeSyncState.SYNCED, stored.syncState)
+        assertNotNull(stored.inviteCode)
+    }
+
     private class MutableConnectivityMonitor(initialOnline: Boolean) : ConnectivityMonitor {
         private val flow = MutableStateFlow(initialOnline)
         override val isOnline: StateFlow<Boolean> = flow
+        override fun refresh(): Boolean = flow.value
         fun setOnline(online: Boolean) { flow.value = online }
     }
 

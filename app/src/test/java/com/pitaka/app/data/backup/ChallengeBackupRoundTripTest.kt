@@ -10,6 +10,7 @@ import com.pitaka.app.data.local.entity.WalletEntity
 import com.pitaka.app.data.repository.ChallengeRepository
 import com.pitaka.app.data.repository.TransactionRepository
 import com.pitaka.app.domain.model.CategoryDirection
+import com.pitaka.app.domain.model.StarterPenaltyRule
 import com.pitaka.app.domain.model.WalletKind
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -68,6 +69,10 @@ class ChallengeBackupRoundTripTest {
             partnerDisplayName = "Bestie",
             linkedSavingsWalletId = "w_save",
             linkedSavingsGoalId = null,
+            starterRules = listOf(
+                StarterPenaltyRule(title = "Cursed", penaltyCentavos = 2_000L),
+                StarterPenaltyRule(title = "Late sleep", penaltyCentavos = 5_000L),
+            ),
         )
         repo.logSlip(
             challengeId = chId,
@@ -87,7 +92,7 @@ class ChallengeBackupRoundTripTest {
         val restoredRepo = ChallengeRepository(restoredDb, TransactionRepository(restoredDb))
         val detail = restoredRepo.observeChallengeDetail(chId).first()!!
         assertEquals("Bad-for-Good Jar", detail.jar.title)
-        assertEquals(4, detail.rules.size)
+        assertEquals(2, detail.rules.size)
         assertEquals(1, detail.slips.size)
         assertEquals(2_000L, detail.summary.myPendingCentavos)
     }

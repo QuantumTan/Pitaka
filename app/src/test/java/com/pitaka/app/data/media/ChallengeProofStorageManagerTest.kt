@@ -74,4 +74,23 @@ class ChallengeProofStorageManagerTest {
         ChallengeProofStorageManager.deleteProof(context, restored)
         assertNull(ChallengeProofStorageManager.resolveFile(context, imported.fileName))
     }
+
+    @Test
+    fun importFromFile_decodesCapturedCameraFileAndProducesValidWebp() {
+        val tempFile = java.io.File(context.cacheDir, "test_camera_capture.jpg")
+        val bmp = Bitmap.createBitmap(640, 480, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(Color.rgb(21, 128, 61))
+        java.io.FileOutputStream(tempFile).use { fos ->
+            bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+        }
+        bmp.recycle()
+
+        val imported = ChallengeProofStorageManager.importFromFile(context, tempFile, targetId = "cam_1")
+        tempFile.delete()
+
+        assertNotNull(imported)
+        assertTrue(imported!!.byteSize in 1..ChallengeProofStorageManager.MAX_PROOF_BYTES)
+        assertEquals(64, imported.sha256Hex.length)
+        ChallengeProofStorageManager.deleteProof(context, imported.fileName)
+    }
 }

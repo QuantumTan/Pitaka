@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -52,6 +53,7 @@ internal fun HomeChallengeJarShortcutCard(
     onQuickCallOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val largeFont = LocalDensity.current.fontScale >= 1.35f
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -74,38 +76,21 @@ internal fun HomeChallengeJarShortcutCard(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ToneIcon(
-                        icon = Icons.Rounded.Savings,
-                        tone = CategoryTone(
-                            content = extended.alkansyaClay,
-                            container = extended.alkansyaClayContainer,
-                        ),
-                        size = 44.dp,
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
+                val statusSubtitle = when {
+                    summary.pendingMineCount > 0 ->
+                        "With ${summary.partnerDisplayName}, ${summary.pendingMineCount} pending deposit"
+                    summary.hasJoinedPartner ->
+                        "Live with ${summary.partnerDisplayName}"
+                    else ->
+                        "With ${summary.partnerDisplayName}"
+                }
+                if (largeFont) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = summary.title,
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
-                        val statusSubtitle = when {
-                            summary.pendingMineCount > 0 ->
-                                "With ${summary.partnerDisplayName}, ${summary.pendingMineCount} pending deposit"
-                            summary.hasJoinedPartner ->
-                                "Live with ${summary.partnerDisplayName}"
-                            else ->
-                                "With ${summary.partnerDisplayName}"
-                        }
                         Text(
                             text = statusSubtitle,
                             style = MaterialTheme.typography.bodySmall,
@@ -114,66 +99,147 @@ internal fun HomeChallengeJarShortcutCard(
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
                         Text(
                             text = if (maskBalances) "₱ ••••" else Money.formatPhp(summary.combinedDepositedCentavos),
                             style = PitakaAmountStyles.section,
                             color = extended.alkansyaClay,
-                            maxLines = 1,
                             modifier = Modifier.semantics {
                                 if (maskBalances) contentDescription = "Amount hidden"
                             },
                         )
-                        summary.targetCentavos?.let { target ->
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ToneIcon(
+                            icon = Icons.Rounded.Savings,
+                            tone = CategoryTone(
+                                content = extended.alkansyaClay,
+                                container = extended.alkansyaClayContainer,
+                            ),
+                            size = 44.dp,
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
                             Text(
-                                text = "of ${if (maskBalances) "₱ ••••" else Money.formatPhp(target)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = summary.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
+                            Text(
+                                text = statusSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (summary.pendingMineCount > 0) {
+                                    extended.warning
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = if (maskBalances) "₱ ••••" else Money.formatPhp(summary.combinedDepositedCentavos),
+                                style = PitakaAmountStyles.section,
+                                color = extended.alkansyaClay,
+                                maxLines = 1,
+                                modifier = Modifier.semantics {
+                                    if (maskBalances) contentDescription = "Amount hidden"
+                                },
+                            )
+                            summary.targetCentavos?.let { target ->
+                                Text(
+                                    text = "of ${if (maskBalances) "₱ ••••" else Money.formatPhp(target)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FilledTonalButton(
-                        onClick = onQuickLogMine,
-                        shape = MaterialTheme.shapes.small,
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp),
-                    ) {
-                        Text("Log slip", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (largeFont) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(
+                            onClick = onQuickLogMine,
+                            shape = MaterialTheme.shapes.small,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Text("Log slip", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        FilledTonalButton(
+                            onClick = onQuickCallOut,
+                            shape = MaterialTheme.shapes.small,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = extended.control,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Text(
+                                text = "Call out ${summary.partnerDisplayName}",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                    FilledTonalButton(
-                        onClick = onQuickCallOut,
-                        shape = MaterialTheme.shapes.small,
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = extended.control,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp),
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = "Call out ${summary.partnerDisplayName}",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        FilledTonalButton(
+                            onClick = onQuickLogMine,
+                            shape = MaterialTheme.shapes.small,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Text("Log slip", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        FilledTonalButton(
+                            onClick = onQuickCallOut,
+                            shape = MaterialTheme.shapes.small,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = extended.control,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Text(
+                                text = "Call out ${summary.partnerDisplayName}",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -189,7 +255,7 @@ internal fun HomeChallengeDiscoverCard(
 ) {
     Surface(
         onClick = onOpenChallenge,
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.medium,
         color = extended.fill,
         border = BorderStroke(1.dp, extended.divider),
         modifier = modifier.fillMaxWidth(),
@@ -197,7 +263,8 @@ internal fun HomeChallengeDiscoverCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -207,24 +274,24 @@ internal fun HomeChallengeDiscoverCard(
                     content = extended.alkansyaClay,
                     container = extended.alkansyaClayContainer,
                 ),
-                size = 42.dp,
+                size = 38.dp,
             )
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
                 Text(
-                    text = "Bad-for-Good Challenge Jar",
+                    text = "Challenge Jar",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "Save with a best friend whenever either of you slips up",
+                    text = "Save with a friend whenever either of you slips up",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -244,6 +311,7 @@ internal fun AlkansyaChallengeJarEntryCard(
     modifier: Modifier = Modifier,
 ) {
     val extended = PitakaThemeDefaults.colors
+    val largeFont = LocalDensity.current.fontScale >= 1.35f
     Surface(
         onClick = onOpenChallenge,
         shape = MaterialTheme.shapes.large,
@@ -308,36 +376,69 @@ internal fun AlkansyaChallengeJarEntryCard(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = if (activeChallenge.pendingMineCount > 0) {
-                            "${Money.formatPhp(activeChallenge.myPendingCentavos)} pending deposit"
-                        } else {
-                            "Log slips with proof & sync live"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (activeChallenge.pendingMineCount > 0) {
-                            extended.warning
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    FilledTonalButton(
-                        onClick = onOpenChallenge,
-                        shape = MaterialTheme.shapes.small,
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier.heightIn(min = 48.dp),
+                if (largeFont) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = if (activeChallenge.pendingMineCount > 0) {
+                                "${Money.formatPhp(activeChallenge.myPendingCentavos)} pending deposit"
+                            } else {
+                                "Log slips with proof & sync live"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (activeChallenge.pendingMineCount > 0) {
+                                extended.warning
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                        FilledTonalButton(
+                            onClick = onOpenChallenge,
+                            shape = MaterialTheme.shapes.small,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Text("Open Challenge", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Open Challenge", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            text = if (activeChallenge.pendingMineCount > 0) {
+                                "${Money.formatPhp(activeChallenge.myPendingCentavos)} pending deposit"
+                            } else {
+                                "Log slips with proof & sync live"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (activeChallenge.pendingMineCount > 0) {
+                                extended.warning
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(modifier = Modifier.size(8.dp))
+                        FilledTonalButton(
+                            onClick = onOpenChallenge,
+                            shape = MaterialTheme.shapes.small,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text("Open Challenge", style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
             } else {

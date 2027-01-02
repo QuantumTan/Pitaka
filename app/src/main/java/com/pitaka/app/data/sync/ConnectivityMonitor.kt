@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 interface ConnectivityMonitor {
     val isOnline: StateFlow<Boolean>
+    fun refresh(): Boolean = isOnline.value
 }
 
 class StaticConnectivityMonitor(
@@ -17,6 +18,8 @@ class StaticConnectivityMonitor(
 ) : ConnectivityMonitor {
     private val _isOnline = MutableStateFlow(initialOnline)
     override val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+
+    override fun refresh(): Boolean = _isOnline.value
 
     fun setOnline(online: Boolean) {
         _isOnline.value = online
@@ -59,22 +62,23 @@ class AndroidConnectivityMonitor(
         }
     }
 
+    override fun refresh(): Boolean {
+        val current = checkCurrentConnectivity()
+        _isOnline.value = current
+        return current
+    }
+
     private fun updateState() {
         _isOnline.value = checkCurrentConnectivity()
     }
 
     private fun checkCurrentConnectivity(): Boolean {
-        val cm = connectivityManager ?: return false
-        val activeNetwork = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
-        val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        val hasTransport = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-        if (!hasInternet || !hasTransport) return false
-        // Prefer validated capability when reported, while still allowing networks
-        // that have active internet capability (e.g. local emulators / VPNs).
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) || hasInternet
+        val cm = connectivityManager ?: return true
+        return runCatching {
+            val activeNetwork = cm.activeNetwork ?: return@runCatching false
+            val caps = cm.getNetworkCapabilities(activeNetwork) ?: return@runCatching false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }.getOrDefault(true)
     }
 }

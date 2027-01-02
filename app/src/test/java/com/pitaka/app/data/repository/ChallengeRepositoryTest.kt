@@ -202,4 +202,47 @@ class ChallengeRepositoryTest {
         assertEquals(22_000L, database.walletDao().getBalanceCentavos("w_save"))
         assertEquals(2_000L, database.savingsGoalDao().getGoalAllocatedCentavos("g_good"))
     }
+
+    @Test
+    fun createChallenge_doesNotInjectDefaultRulesAndRequiresExplicitNames() = runTest {
+        val blankSelf = runCatching {
+            challengeRepository.createChallenge(
+                title = "Our Jar",
+                purposeNote = "",
+                targetCentavos = null,
+                selfDisplayName = "   ",
+                partnerDisplayName = "Sam",
+                linkedSavingsWalletId = "w_save",
+                linkedSavingsGoalId = null,
+            )
+        }
+        assertTrue(blankSelf.isFailure)
+
+        val blankPartner = runCatching {
+            challengeRepository.createChallenge(
+                title = "Our Jar",
+                purposeNote = "",
+                targetCentavos = null,
+                selfDisplayName = "Mia",
+                partnerDisplayName = "",
+                linkedSavingsWalletId = "w_save",
+                linkedSavingsGoalId = null,
+            )
+        }
+        assertTrue(blankPartner.isFailure)
+
+        val chId = challengeRepository.createChallenge(
+            title = "Our Jar",
+            purposeNote = "",
+            targetCentavos = null,
+            selfDisplayName = "Mia",
+            partnerDisplayName = "Sam",
+            linkedSavingsWalletId = "w_save",
+            linkedSavingsGoalId = null,
+        )
+        val detail = challengeRepository.observeChallengeDetail(chId).first()!!
+        assertEquals(0, detail.rules.size)
+        assertEquals("Mia", detail.jar.selfDisplayName)
+        assertEquals("Sam", detail.jar.partnerDisplayName)
+    }
 }

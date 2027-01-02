@@ -18,13 +18,6 @@ object ChallengeCalculator {
     private const val INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val INVITE_CODE_REGEX = Regex("^[A-HJ-NP-Z2-9]{6}$")
 
-    val DEFAULT_STARTER_RULES: List<StarterPenaltyRule> = listOf(
-        StarterPenaltyRule(title = "Cursed", penaltyCentavos = 2_000L),
-        StarterPenaltyRule(title = "Slept past 1 AM", penaltyCentavos = 5_000L),
-        StarterPenaltyRule(title = "Impulse buy", penaltyCentavos = 10_000L),
-        StarterPenaltyRule(title = "Skipped habit", penaltyCentavos = 5_000L),
-    )
-
     fun generateInviteCode(random: Random? = null): String {
         val sb = StringBuilder(INVITE_CODE_LENGTH)
         if (random != null) {

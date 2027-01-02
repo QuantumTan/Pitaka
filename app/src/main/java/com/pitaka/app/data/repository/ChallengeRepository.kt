@@ -91,15 +91,19 @@ class ChallengeRepository(
         partnerDisplayName: String,
         linkedSavingsWalletId: String?,
         linkedSavingsGoalId: String?,
-        starterRules: List<StarterPenaltyRule> = ChallengeCalculator.DEFAULT_STARTER_RULES,
+        starterRules: List<StarterPenaltyRule> = emptyList(),
         shareOnline: Boolean = false,
         creatorUid: String? = null,
     ): String {
         val cleanTitle = title.trim()
         require(cleanTitle.isNotEmpty()) { "Challenge name is required" }
         require(cleanTitle.length <= 100) { "Challenge name is too long" }
-        val cleanPartner = partnerDisplayName.trim().ifBlank { "Best Friend" }.take(80)
-        val cleanSelf = selfDisplayName.trim().ifBlank { "You" }.take(80)
+        val cleanSelf = selfDisplayName.trim()
+        require(cleanSelf.isNotEmpty()) { "Enter your name" }
+        require(cleanSelf.length <= 80) { "Your name is too long" }
+        val cleanPartner = partnerDisplayName.trim()
+        require(cleanPartner.isNotEmpty()) { "Enter your best friend's name" }
+        require(cleanPartner.length <= 80) { "Best friend's name is too long" }
         val cleanPurpose = purposeNote.trim().take(240)
         if (targetCentavos != null) {
             require(targetCentavos > 0L) { "Goal target must be greater than zero" }

@@ -19,8 +19,8 @@ import com.pitaka.app.data.repository.WalletRepository
 import com.pitaka.app.data.sync.ChallengeSyncManager
 import com.pitaka.app.data.sync.NoOpChallengeRemoteDataSource
 import com.pitaka.app.data.sync.StaticConnectivityMonitor
-import com.pitaka.app.domain.calculator.ChallengeCalculator
 import com.pitaka.app.domain.model.ChallengeFilter
+import com.pitaka.app.domain.model.StarterPenaltyRule
 import com.pitaka.app.domain.model.WalletKind
 import com.pitaka.app.ui.app.FeedbackEvent
 import com.pitaka.app.ui.app.UiFeedbackBus
@@ -107,7 +107,7 @@ class ChallengeViewModelTest {
             partnerDisplayName = "Alex",
             linkedSavingsWalletId = "w_save",
             linkedSavingsGoalId = null,
-            starterRules = ChallengeCalculator.DEFAULT_STARTER_RULES,
+            starterRules = listOf(StarterPenaltyRule("Cursed", 2_000L)),
             shareOnline = false,
         )
         assertTrue(createRes.isSuccess)

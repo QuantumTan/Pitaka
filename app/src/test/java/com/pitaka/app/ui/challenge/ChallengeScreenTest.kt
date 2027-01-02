@@ -12,7 +12,11 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.window.DialogProperties
 import com.pitaka.app.data.media.ChallengeProofStorageManager
+import com.pitaka.app.data.sync.ChallengeSyncStateSummary
+import com.pitaka.app.data.sync.ChallengeSyncStatus
 import com.pitaka.app.domain.calculator.ChallengeCalculator
+import com.pitaka.app.domain.model.AuthSessionState
+import com.pitaka.app.domain.model.AuthUser
 import com.pitaka.app.domain.model.ChallengeDepositStatus
 import com.pitaka.app.domain.model.ChallengeDetail
 import com.pitaka.app.domain.model.ChallengeJar
@@ -21,6 +25,7 @@ import com.pitaka.app.domain.model.ChallengeRule
 import com.pitaka.app.domain.model.ChallengeSlip
 import com.pitaka.app.domain.model.ChallengeSyncState
 import com.pitaka.app.domain.model.SavingsWalletBreakdown
+import com.pitaka.app.domain.model.StarterPenaltyRule
 import com.pitaka.app.domain.model.Wallet
 import com.pitaka.app.domain.model.WalletKind
 import com.pitaka.app.domain.model.WalletWithBalance
@@ -152,12 +157,20 @@ class ChallengeScreenTest {
             }
         }
 
-        // Verify Option 3 layout regions
+        // Verify Option 3 layout regions + responsive action row
         composeRule.onNodeWithText("Bad-for-Good Jar").assertIsDisplayed()
         composeRule.onNodeWithText("Shelter Fund").assertIsDisplayed()
         composeRule.onNodeWithText("Code: A7K2P9").assertIsDisplayed()
+        composeRule.onNodeWithText("Log my slip").assertIsDisplayed()
+        composeRule.onNodeWithText("Call out Alex").assertIsDisplayed()
         composeRule.onNodeWithText("Pending deposit to Alkansya").assertIsDisplayed()
         composeRule.onNodeWithText("Cursed").assertIsDisplayed()
+
+        // Tap invite code opens dedicated InviteCodeDialog
+        composeRule.onNodeWithText("Code: A7K2P9").performClick()
+        composeRule.onNodeWithText("Invite your best friend").assertIsDisplayed()
+        composeRule.onNodeWithText("A 7 K 2 P 9").assertIsDisplayed()
+        composeRule.onNodeWithText("Done").performClick()
 
         // Tap 1-tap rule tile -> opens LogSlipSheet prefilled
         composeRule.onNodeWithText("Cursed").performClick()
@@ -223,5 +236,109 @@ class ChallengeScreenTest {
         composeRule.onNodeWithText("Turn bad habits into savings").assertIsDisplayed()
         composeRule.onNodeWithText("Create Challenge Jar").assertIsDisplayed()
         composeRule.onNodeWithText("Join with Invite Code").assertIsDisplayed()
+    }
+
+    @Test
+    fun createSheet_hasNoForcedDefaults_andSubmitsOnlyUserEnteredRules() {
+        var createdTitle: String? = null
+        var createdRules: List<StarterPenaltyRule>? = null
+
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalChallengeDialogProperties provides DialogProperties(usePlatformDefaultWidth = false),
+            ) {
+                PitakaTheme(darkTheme = false) {
+                    ChallengeScreen(
+                        state = ChallengeUiState(
+                            isLoading = false,
+                            authSessionState = AuthSessionState.SignedIn(AuthUser("u1", "a@b.com", "")),
+                        ),
+                        onBack = {},
+                        onOpenAuth = {},
+                        onSelectChallenge = {},
+                        onSelectFilter = {},
+                        onSyncNow = {},
+                        onRetryProofDownload = { _, _ -> },
+                        onCreateChallenge = { title, _, _, _, _, _, _, rules, _ ->
+                            createdTitle = title
+                            createdRules = rules
+                            Result.success("ch_new")
+                        },
+                        onJoinChallengeByCode = { _, _ -> Result.success("ch") },
+                        onEnableSharing = { Result.success("A7K2P9") },
+                        onLogSlip = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> Result.success(Unit) },
+                        onSettlePendingSlips = { _, _, _, _, _, _ -> Result.success(Unit) },
+                        onDeleteSlip = { _, _ -> Result.success(Unit) },
+                        onUpsertRule = { _, _, _, _ -> Result.success(Unit) },
+                        onDeleteRule = { _, _ -> Result.success(Unit) },
+                        onUpdateChallengeSettings = { _, _, _, _, _, _, _, _ -> Result.success(Unit) },
+                        onArchiveChallenge = { Result.success(Unit) },
+                        onNotify = {},
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Create Challenge Jar").performClick()
+
+        // Trying to create immediately is blocked because fields start blank (no default values)
+        composeRule.onNodeWithText("Create & Generate Code").performScrollTo().performClick()
+        composeRule.onNodeWithText("Enter a challenge name.").performScrollTo().assertIsDisplayed()
+
+        // Fill user-defined values + one custom rule
+        composeRule.onNodeWithText("Challenge name").performScrollTo().performTextInput("No Junk Food")
+        composeRule.onNodeWithText("Your name").performScrollTo().performTextInput("Sam")
+        composeRule.onNodeWithText("Best friend").performScrollTo().performTextInput("Kai")
+        composeRule.onNodeWithText("Rule").performScrollTo().performTextInput("Bought soda")
+        composeRule.onNodeWithText("Amount (₱)").performScrollTo().performTextInput("35")
+        composeRule.onNodeWithText("Add rule to jar").performScrollTo().performClick()
+        composeRule.onNodeWithText("Create & Generate Code").performScrollTo().performClick()
+        composeRule.waitUntil(5_000L) { createdTitle != null }
+
+        assertEquals("No Junk Food", createdTitle)
+        assertEquals(1, createdRules?.size)
+        assertEquals("Bought soda", createdRules?.first()?.title)
+        assertEquals(3_500L, createdRules?.first()?.penaltyCentavos)
+    }
+
+    @Test
+    fun syncErrorBanner_isVisibleAndTriggersRetry() {
+        var retried = false
+        val errorState = sampleState().copy(
+            authSessionState = AuthSessionState.SignedIn(AuthUser("u1", "a@b.com", "You")),
+            syncStatus = ChallengeSyncStatus(
+                state = ChallengeSyncStateSummary.ERROR,
+                lastErrorMessage = "Could not reach Pitaka cloud right now.",
+            ),
+        )
+
+        composeRule.setContent {
+            PitakaTheme(darkTheme = false) {
+                ChallengeScreen(
+                    state = errorState,
+                    onBack = {},
+                    onOpenAuth = {},
+                    onSelectChallenge = {},
+                    onSelectFilter = {},
+                    onSyncNow = { retried = true },
+                    onRetryProofDownload = { _, _ -> },
+                    onCreateChallenge = { _, _, _, _, _, _, _, _, _ -> Result.success("ch") },
+                    onJoinChallengeByCode = { _, _ -> Result.success("ch") },
+                    onEnableSharing = { Result.success("A7K2P9") },
+                    onLogSlip = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onSettlePendingSlips = { _, _, _, _, _, _ -> Result.success(Unit) },
+                    onDeleteSlip = { _, _ -> Result.success(Unit) },
+                    onUpsertRule = { _, _, _, _ -> Result.success(Unit) },
+                    onDeleteRule = { _, _ -> Result.success(Unit) },
+                    onUpdateChallengeSettings = { _, _, _, _, _, _, _, _ -> Result.success(Unit) },
+                    onArchiveChallenge = { Result.success(Unit) },
+                    onNotify = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Could not reach Pitaka cloud right now.").assertIsDisplayed()
+        composeRule.onNodeWithText("Retry").performClick()
+        assertTrue(retried)
     }
 }

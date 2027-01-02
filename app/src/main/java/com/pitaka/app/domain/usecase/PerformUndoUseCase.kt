@@ -19,6 +19,7 @@ sealed interface UndoAction {
 class PerformUndoUseCase(
     private val transactionRepository: TransactionRepository,
     private val challengeRepository: ChallengeRepository? = null,
+    private val onChallengeSlipReverted: () -> Unit = {},
 ) {
     suspend operator fun invoke(action: UndoAction) {
         when (action) {
@@ -31,10 +32,13 @@ class PerformUndoUseCase(
             is UndoAction.RestoreDeletedEntry -> transactionRepository.restoreDeletedEntry(action.snapshotId)
             is UndoAction.RestoreArchivedTransaction -> transactionRepository.restoreArchivedTransaction(action.transactionId)
             is UndoAction.RestoreArchivedTransferGroup -> transactionRepository.restoreArchivedTransferGroup(action.transferGroupId)
-            is UndoAction.RevertChallengeSlip -> challengeRepository?.revertLoggedSlip(
-                slipId = action.slipId,
-                linkedTransferGroupId = action.linkedTransferGroupId,
-            )
+            is UndoAction.RevertChallengeSlip -> {
+                challengeRepository?.revertLoggedSlip(
+                    slipId = action.slipId,
+                    linkedTransferGroupId = action.linkedTransferGroupId,
+                )
+                onChallengeSlipReverted()
+            }
         }
     }
 }

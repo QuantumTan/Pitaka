@@ -341,6 +341,42 @@ fun HomeScreen(
             }
         }
 
+        if (state.homeLayout.showChallengeCard) {
+            item(key = "home_challenge_entry", contentType = "challenge_entry") {
+                Column(modifier = Modifier.padding(sectionPadding)) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    val activeChallenge = state.activeChallenge
+                    if (activeChallenge != null) {
+                        HomeChallengeJarShortcutCard(
+                            summary = activeChallenge,
+                            maskBalances = maskBalances,
+                            extended = extended,
+                            onOpenChallenge = onOpenChallenge,
+                            onQuickLogMine = {
+                                if (onQuickLogChallengeSlip != null) {
+                                    onQuickLogChallengeSlip(ChallengeQuickLaunchAction.LOG_MINE)
+                                } else {
+                                    onOpenChallenge()
+                                }
+                            },
+                            onQuickCallOut = {
+                                if (onQuickLogChallengeSlip != null) {
+                                    onQuickLogChallengeSlip(ChallengeQuickLaunchAction.CALL_OUT_PARTNER)
+                                } else {
+                                    onOpenChallenge()
+                                }
+                            },
+                        )
+                    } else {
+                        HomeChallengeDiscoverCard(
+                            extended = extended,
+                            onOpenChallenge = onOpenChallenge,
+                        )
+                    }
+                }
+            }
+        }
+
         if (state.pendingRoutines.isNotEmpty()) {
             item(key = "home_pending_routines", contentType = "pending_routines") {
                 Column(modifier = Modifier.padding(sectionPadding)) {
@@ -523,34 +559,6 @@ fun HomeScreen(
                 }
             }
 
-            if (state.homeLayout.showChallengeCard && state.activeChallenge != null) {
-                item(key = "home_challenge_shortcut", contentType = "challenge_shortcut") {
-                    Column(modifier = Modifier.padding(sectionPadding)) {
-                        Spacer(modifier = Modifier.height(18.dp))
-                        HomeChallengeJarShortcutCard(
-                            summary = state.activeChallenge,
-                            maskBalances = maskBalances,
-                            extended = extended,
-                            onOpenChallenge = onOpenChallenge,
-                            onQuickLogMine = {
-                                if (onQuickLogChallengeSlip != null) {
-                                    onQuickLogChallengeSlip(ChallengeQuickLaunchAction.LOG_MINE)
-                                } else {
-                                    onOpenChallenge()
-                                }
-                            },
-                            onQuickCallOut = {
-                                if (onQuickLogChallengeSlip != null) {
-                                    onQuickLogChallengeSlip(ChallengeQuickLaunchAction.CALL_OUT_PARTNER)
-                                } else {
-                                    onOpenChallenge()
-                                }
-                            },
-                        )
-                    }
-                }
-            }
-
             if (state.homeLayout.showBudgetsCard && state.budgetOverview.budgetedCategories.isNotEmpty()) {
                 item(key = "home_budgets_glance", contentType = "budgets_glance") {
                     Column(modifier = Modifier.padding(sectionPadding)) {
@@ -722,20 +730,6 @@ fun HomeScreen(
                     )
                     if (index < recentPreview.lastIndex) {
                         PitakaDivider(startIndent = 54.dp)
-                    }
-                }
-            }
-
-            if (state.homeLayout.showChallengeCard && state.activeChallenge == null && !state.isFirstTimeEmpty) {
-                item(key = "home_challenge_discover", contentType = "challenge_discover") {
-                    Column(modifier = Modifier.padding(sectionPadding)) {
-                        Spacer(modifier = Modifier.height(20.dp))
-                        PitakaDivider()
-                        Spacer(modifier = Modifier.height(14.dp))
-                        HomeChallengeDiscoverCard(
-                            extended = extended,
-                            onOpenChallenge = onOpenChallenge,
-                        )
                     }
                 }
             }

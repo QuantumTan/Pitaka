@@ -11,8 +11,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,13 +25,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -43,7 +48,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -58,14 +65,19 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.pitaka.app.data.media.ChallengeProofStorageManager
 import com.pitaka.app.data.media.ImportedChallengeProof
+import com.pitaka.app.data.sync.ChallengeSyncStateSummary
+import com.pitaka.app.data.sync.ChallengeSyncStatus
 import com.pitaka.app.domain.calculator.ChallengeCalculator
 import com.pitaka.app.domain.calculator.Money
 import com.pitaka.app.domain.model.ChallengeDepositStatus
@@ -82,6 +94,7 @@ import com.pitaka.app.ui.components.PitakaModalSheet
 import com.pitaka.app.ui.components.PitakaSlidingSegmentBar
 import com.pitaka.app.ui.components.PrimaryButton
 import com.pitaka.app.ui.components.SecondaryButton
+import com.pitaka.app.ui.components.clearFocusOnDone
 import com.pitaka.app.ui.theme.PitakaAmountStyles
 import com.pitaka.app.ui.theme.PitakaThemeDefaults
 import kotlinx.coroutines.Dispatchers
@@ -118,7 +131,7 @@ internal fun LogSlipSheet(
     initialOffenderIsMine: Boolean,
     initialRuleId: String?,
     initialRuleTitle: String,
-    initialAmountCentavos: Long,
+    initialAmountCentavos: Long?,
     everydayWallets: List<WalletWithBalance>,
     savingsBreakdowns: List<SavingsWalletBreakdown>,
     defaultEverydayWalletId: String?,
@@ -140,6 +153,7 @@ internal fun LogSlipSheet(
 ) {
     val context = LocalContext.current
     val extended = PitakaThemeDefaults.colors
+    val largeFont = LocalDensity.current.fontScale >= 1.35f
     val suppressNextAppLock = LocalSuppressNextAppLock.current
     val testProofPicker = LocalChallengeTestProofPicker.current
     val scope = rememberCoroutineScope()
@@ -150,12 +164,13 @@ internal fun LogSlipSheet(
     var selectedRuleId by rememberSaveable { mutableStateOf(initialRuleId) }
     var ruleTitle by rememberSaveable { mutableStateOf(initialRuleTitle) }
     var amountText by rememberSaveable {
-        mutableStateOf(formatPesoInput(initialAmountCentavos))
+        mutableStateOf(initialAmountCentavos?.let { formatPesoInput(it) }.orEmpty())
     }
     var noteText by rememberSaveable { mutableStateOf("") }
     var depositTiming by rememberSaveable { mutableStateOf(DepositTimingOption.DEPOSIT_NOW) }
 
     val canTransferWallets = everydayWallets.isNotEmpty() && savingsBreakdowns.isNotEmpty()
+    var hasUserToggledCashJar by rememberSaveable { mutableStateOf(false) }
     var usePhysicalCashJar by rememberSaveable { mutableStateOf(!canTransferWallets) }
     var selectedFromWalletId by rememberSaveable {
         mutableStateOf(defaultEverydayWalletId ?: everydayWallets.firstOrNull()?.wallet?.id)
@@ -176,6 +191,27 @@ internal fun LogSlipSheet(
         )
     }
 
+    LaunchedEffect(canTransferWallets) {
+        if (!hasUserToggledCashJar) {
+            usePhysicalCashJar = !canTransferWallets
+        }
+    }
+
+    LaunchedEffect(everydayWallets, savingsBreakdowns) {
+        if (selectedFromWalletId == null || everydayWallets.none { it.wallet.id == selectedFromWalletId }) {
+            selectedFromWalletId = defaultEverydayWalletId ?: everydayWallets.firstOrNull()?.wallet?.id
+        }
+        if (selectedSavingsWalletId == null || savingsBreakdowns.none { it.wallet.id == selectedSavingsWalletId }) {
+            selectedSavingsWalletId = jar.linkedSavingsWalletId
+                ?.takeIf { id -> savingsBreakdowns.any { it.wallet.id == id } }
+                ?: savingsBreakdowns.firstOrNull()?.wallet?.id
+        }
+        val activeGoals = savingsBreakdowns.firstOrNull { it.wallet.id == selectedSavingsWalletId }?.goals.orEmpty()
+        if (selectedGoalId != null && activeGoals.none { it.goal.id == selectedGoalId }) {
+            selectedGoalId = jar.linkedSavingsGoalId?.takeIf { gid -> activeGoals.any { it.goal.id == gid } }
+        }
+    }
+
     var proofFileName by rememberSaveable { mutableStateOf<String?>(null) }
     var proofSha256 by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
@@ -184,7 +220,6 @@ internal fun LogSlipSheet(
     var savedSuccessfully by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    // Clean up uncommitted proof photo if the sheet is dismissed without saving.
     DisposableEffect(Unit) {
         onDispose {
             if (!savedSuccessfully) {
@@ -241,9 +276,9 @@ internal fun LogSlipSheet(
             isImportingPhoto = true
             val captureFile = File(filePath)
             val imported = withContext(Dispatchers.IO) {
-                val result = ChallengeProofStorageManager.importFromUri(
+                val result = ChallengeProofStorageManager.importFromFile(
                     context = context,
-                    uri = Uri.fromFile(captureFile),
+                    file = captureFile,
                 )
                 runCatching { captureFile.delete() }
                 result
@@ -322,16 +357,14 @@ internal fun LogSlipSheet(
                                 selectedRuleId = rule.id
                                 ruleTitle = rule.title
                                 amountText = formatPesoInput(rule.penaltyCentavos)
+                                errorMessage = null
                             },
                         )
                     }
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+            val amountField: @Composable (Modifier) -> Unit = { fieldModifier ->
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = { next ->
@@ -340,14 +373,17 @@ internal fun LogSlipSheet(
                             errorMessage = null
                         }
                     },
-                    label = { Text("Penalty (PHP)") },
+                    label = { Text("Amount (₱)") },
+                    placeholder = { Text("0") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Decimal,
                         imeAction = ImeAction.Next,
                     ),
-                    modifier = Modifier.weight(0.42f),
+                    modifier = fieldModifier,
                 )
+            }
+            val reasonField: @Composable (Modifier) -> Unit = { fieldModifier ->
                 OutlinedTextField(
                     value = ruleTitle,
                     onValueChange = { next ->
@@ -359,15 +395,30 @@ internal fun LogSlipSheet(
                             errorMessage = null
                         }
                     },
-                    label = { Text("Rule / reason") },
-                    placeholder = { Text("e.g. Slept late") },
+                    label = { Text("Reason / rule") },
+                    placeholder = { Text("What happened?") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Sentences,
                         imeAction = ImeAction.Next,
                     ),
-                    modifier = Modifier.weight(0.58f),
+                    modifier = fieldModifier,
                 )
+            }
+
+            if (largeFont) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    amountField(Modifier.fillMaxWidth())
+                    reasonField(Modifier.fillMaxWidth())
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    amountField(Modifier.weight(0.42f))
+                    reasonField(Modifier.weight(0.58f))
+                }
             }
 
             // Required Proof Photo
@@ -397,21 +448,40 @@ internal fun LogSlipSheet(
                 }
 
                 previewBitmap?.let { bmp ->
-                    Image(
-                        bitmap = bmp,
-                        contentDescription = "Selected proof photo preview",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(148.dp)
-                            .clip(MaterialTheme.shapes.medium),
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = "Selected proof photo preview",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(152.dp)
+                                .clip(MaterialTheme.shapes.medium),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    val old = proofFileName
+                                    proofFileName = null
+                                    proofSha256 = null
+                                    if (old != null) {
+                                        scope.launch(Dispatchers.IO) {
+                                            ChallengeProofStorageManager.deleteProof(context, old)
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text("Remove photo", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+                val takePhotoBtn: @Composable (Modifier) -> Unit = { btnModifier ->
                     OutlinedButton(
                         onClick = {
                             if (testProofPicker != null) {
@@ -438,9 +508,8 @@ internal fun LogSlipSheet(
                         },
                         enabled = !isImportingPhoto && !isSaving,
                         shape = MaterialTheme.shapes.small,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = btnModifier.heightIn(min = 48.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PhotoCamera,
@@ -448,8 +517,14 @@ internal fun LogSlipSheet(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Take photo", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = if (proofFileName == null) "Take photo" else "Retake",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
+                }
+                val galleryBtn: @Composable (Modifier) -> Unit = { btnModifier ->
                     OutlinedButton(
                         onClick = {
                             if (testProofPicker != null) {
@@ -472,9 +547,8 @@ internal fun LogSlipSheet(
                         },
                         enabled = !isImportingPhoto && !isSaving,
                         shape = MaterialTheme.shapes.small,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = btnModifier.heightIn(min = 48.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PhotoLibrary,
@@ -482,7 +556,26 @@ internal fun LogSlipSheet(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Gallery", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = if (proofFileName == null) "Gallery" else "Replace",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                if (largeFont) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        takePhotoBtn(Modifier.fillMaxWidth())
+                        galleryBtn(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        takePhotoBtn(Modifier.weight(1f))
+                        galleryBtn(Modifier.weight(1f))
                     }
                 }
             }
@@ -504,6 +597,7 @@ internal fun LogSlipSheet(
                     capitalization = KeyboardCapitalization.Sentences,
                     imeAction = ImeAction.Done,
                 ),
+                keyboardActions = clearFocusOnDone(),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -553,7 +647,10 @@ internal fun LogSlipSheet(
                                     )
                                     Switch(
                                         checked = usePhysicalCashJar,
-                                        onCheckedChange = { usePhysicalCashJar = it },
+                                        onCheckedChange = {
+                                            hasUserToggledCashJar = true
+                                            usePhysicalCashJar = it
+                                        },
                                     )
                                 }
                             } else {
@@ -669,7 +766,7 @@ internal fun LogSlipSheet(
                     }
                 },
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(10.dp))
         }
     }
 }
@@ -693,6 +790,7 @@ internal fun SettleDepositSheet(
     val scope = rememberCoroutineScope()
     val totalCentavos = remember(slipsToSettle) { slipsToSettle.sumOf { it.amountCentavos } }
     val canTransferWallets = everydayWallets.isNotEmpty() && savingsBreakdowns.isNotEmpty()
+    var hasUserToggledCashJar by rememberSaveable { mutableStateOf(false) }
     var usePhysicalCashJar by rememberSaveable { mutableStateOf(!canTransferWallets) }
     var selectedFromWalletId by rememberSaveable {
         mutableStateOf(defaultEverydayWalletId ?: everydayWallets.firstOrNull()?.wallet?.id)
@@ -712,6 +810,26 @@ internal fun SettleDepositSheet(
             },
         )
     }
+    LaunchedEffect(canTransferWallets) {
+        if (!hasUserToggledCashJar) {
+            usePhysicalCashJar = !canTransferWallets
+        }
+    }
+    LaunchedEffect(everydayWallets, savingsBreakdowns) {
+        if (selectedFromWalletId == null || everydayWallets.none { it.wallet.id == selectedFromWalletId }) {
+            selectedFromWalletId = defaultEverydayWalletId ?: everydayWallets.firstOrNull()?.wallet?.id
+        }
+        if (selectedSavingsWalletId == null || savingsBreakdowns.none { it.wallet.id == selectedSavingsWalletId }) {
+            selectedSavingsWalletId = jar.linkedSavingsWalletId
+                ?.takeIf { id -> savingsBreakdowns.any { it.wallet.id == id } }
+                ?: savingsBreakdowns.firstOrNull()?.wallet?.id
+        }
+        val activeGoals = savingsBreakdowns.firstOrNull { it.wallet.id == selectedSavingsWalletId }?.goals.orEmpty()
+        if (selectedGoalId != null && activeGoals.none { it.goal.id == selectedGoalId }) {
+            selectedGoalId = jar.linkedSavingsGoalId?.takeIf { gid -> activeGoals.any { it.goal.id == gid } }
+        }
+    }
+
     var isSaving by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -750,7 +868,10 @@ internal fun SettleDepositSheet(
                     )
                     Switch(
                         checked = usePhysicalCashJar,
-                        onCheckedChange = { usePhysicalCashJar = it },
+                        onCheckedChange = {
+                            hasUserToggledCashJar = true
+                            usePhysicalCashJar = it
+                        },
                     )
                 }
             }
@@ -802,7 +923,7 @@ internal fun SettleDepositSheet(
                     }
                 },
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(10.dp))
         }
     }
 }
@@ -887,6 +1008,143 @@ private fun WalletTransferPickerSection(
             }
         }
     }
+}
+
+@Composable
+internal fun InviteCodeDialog(
+    challengeTitle: String,
+    inviteCode: String,
+    hasJoinedPartner: Boolean,
+    isPublished: Boolean,
+    syncStatus: ChallengeSyncStatus,
+    onDismiss: () -> Unit,
+    onCopyCode: (String) -> Unit,
+    onShareCode: (String) -> Unit,
+    onRetrySync: () -> Unit,
+) {
+    val extended = PitakaThemeDefaults.colors
+    val dialogProps = LocalChallengeDialogProperties.current
+    val spacedCode = remember(inviteCode) { inviteCode.toCharArray().joinToString(" ") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = dialogProps,
+        shape = MaterialTheme.shapes.large,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Invite your best friend", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = "Have them open Challenge Jar > Join with code and enter:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = spacedCode,
+                        style = PitakaAmountStyles.hero.copy(fontSize = 28.sp, letterSpacing = 2.sp),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 18.dp, horizontal = 12.dp),
+                    )
+                }
+
+                when {
+                    syncStatus.state == ChallengeSyncStateSummary.SYNCING -> {
+                        Text(
+                            text = "Publishing code to Pitaka cloud...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    syncStatus.state == ChallengeSyncStateSummary.ERROR ||
+                        syncStatus.state == ChallengeSyncStateSummary.OFFLINE ||
+                        !isPublished -> {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = syncStatus.lastErrorMessage
+                                    ?: "Code is saved on this phone and waiting to publish to Pitaka cloud. Tap Retry upload.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                textAlign = TextAlign.Center,
+                            )
+                            TextButton(onClick = onRetrySync) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Retry upload")
+                            }
+                        }
+                    }
+                    else -> {
+                        Text(
+                            text = if (hasJoinedPartner) {
+                                "Your best friend has already joined \"$challengeTitle\"."
+                            } else {
+                                "Live in Pitaka cloud. Your best friend can join right now."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = extended.positive,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { onCopyCode(inviteCode) },
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Copy")
+                    }
+                    FilledTonalButton(
+                        onClick = { onShareCode(inviteCode) },
+                        shape = MaterialTheme.shapes.small,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Share")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Done")
+            }
+        },
+    )
 }
 
 @Composable
@@ -976,7 +1234,7 @@ internal fun ProofViewerDialog(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
-                                text = "Proof photo is downloading or offline.",
+                                text = "Proof photo is downloading or unavailable.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1114,18 +1372,37 @@ internal fun CreateOrJoinChallengeSheet(
     onJoin: suspend (rawCode: String, displayName: String) -> Result<String>,
 ) {
     val scope = rememberCoroutineScope()
+    val extended = PitakaThemeDefaults.colors
+    val largeFont = LocalDensity.current.fontScale >= 1.35f
     var activeTab by rememberSaveable {
         mutableStateOf(if (startOnJoinTab) CreateJoinTab.JOIN else CreateJoinTab.CREATE)
     }
 
-    var title by rememberSaveable { mutableStateOf("Bad-for-Good Jar") }
+    // Zero hardcoded challenge defaults: user defines their own name, friend, goal, and rules
+    var title by rememberSaveable { mutableStateOf("") }
     var purpose by rememberSaveable { mutableStateOf("") }
     var targetText by rememberSaveable { mutableStateOf("") }
-    var selfName by rememberSaveable { mutableStateOf(defaultSelfName.ifBlank { "You" }) }
+    var selfName by rememberSaveable { mutableStateOf(defaultSelfName.trim()) }
     var partnerName by rememberSaveable { mutableStateOf("") }
     var selectedWalletId by rememberSaveable { mutableStateOf(savingsBreakdowns.firstOrNull()?.wallet?.id) }
     var selectedGoalId by rememberSaveable { mutableStateOf<String?>(null) }
     var shareOnline by rememberSaveable { mutableStateOf(isSignedIn) }
+
+    // User-created rules list inside the Create flow (starts empty!)
+    val draftRules = remember { mutableStateListOf<StarterPenaltyRule>() }
+    var draftRuleTitle by rememberSaveable { mutableStateOf("") }
+    var draftRuleAmount by rememberSaveable { mutableStateOf("") }
+
+    LaunchedEffect(isSignedIn) {
+        if (isSignedIn) {
+            shareOnline = true
+        }
+    }
+    LaunchedEffect(savingsBreakdowns) {
+        if (selectedWalletId == null && savingsBreakdowns.isNotEmpty()) {
+            selectedWalletId = savingsBreakdowns.first().wallet.id
+        }
+    }
 
     var inviteCodeText by rememberSaveable { mutableStateOf("") }
     var isBusy by remember { mutableStateOf(false) }
@@ -1165,50 +1442,208 @@ internal fun CreateOrJoinChallengeSheet(
                     value = title,
                     onValueChange = { if (it.length <= 100) title = it; errorMessage = null },
                     label = { Text("Challenge name") },
+                    placeholder = { Text("e.g. Bad-for-Good Jar") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Next,
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = purpose,
                     onValueChange = { if (it.length <= 240) purpose = it },
                     label = { Text("Saving for good (optional)") },
-                    placeholder = { Text("e.g. Animal shelter donation or coffee fund") },
+                    placeholder = { Text("What will you do with the savings?") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Next,
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+                val selfNameField: @Composable (Modifier) -> Unit = { fieldModifier ->
                     OutlinedTextField(
                         value = selfName,
-                        onValueChange = { if (it.length <= 80) selfName = it },
+                        onValueChange = { if (it.length <= 80) selfName = it; errorMessage = null },
                         label = { Text("Your name") },
+                        placeholder = { Text("Your name") },
                         singleLine = true,
-                        modifier = Modifier.weight(1f),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Words,
+                            imeAction = ImeAction.Next,
+                        ),
+                        modifier = fieldModifier,
                     )
+                }
+                val partnerNameField: @Composable (Modifier) -> Unit = { fieldModifier ->
                     OutlinedTextField(
                         value = partnerName,
-                        onValueChange = { if (it.length <= 80) partnerName = it },
+                        onValueChange = { if (it.length <= 80) partnerName = it; errorMessage = null },
                         label = { Text("Best friend") },
                         placeholder = { Text("Friend's name") },
                         singleLine = true,
-                        modifier = Modifier.weight(1f),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Words,
+                            imeAction = ImeAction.Next,
+                        ),
+                        modifier = fieldModifier,
                     )
+                }
+                if (largeFont) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        selfNameField(Modifier.fillMaxWidth())
+                        partnerNameField(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        selfNameField(Modifier.weight(1f))
+                        partnerNameField(Modifier.weight(1f))
+                    }
                 }
                 OutlinedTextField(
                     value = targetText,
                     onValueChange = { next ->
                         if (next.length <= 10 && next.all { it.isDigit() || it == '.' }) {
                             targetText = next
+                            errorMessage = null
                         }
                     },
                     label = { Text("Goal target in PHP (optional)") },
                     placeholder = { Text("e.g. 1000") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Next,
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
+
+                // User-built Penalty Rules section (empty by default!)
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = extended.overviewCard.footerSurface,
+                    border = BorderStroke(1.dp, extended.divider),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Penalty rules (optional)",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Add your own habits & peso fines now, or add them anytime later.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        val draftRuleTitleField: @Composable (Modifier) -> Unit = { fieldModifier ->
+                            OutlinedTextField(
+                                value = draftRuleTitle,
+                                onValueChange = { if (it.length <= 80) draftRuleTitle = it },
+                                label = { Text("Rule") },
+                                placeholder = { Text("e.g. Late sleep") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.Sentences,
+                                    imeAction = ImeAction.Next,
+                                ),
+                                modifier = fieldModifier,
+                            )
+                        }
+                        val draftRuleAmountField: @Composable (Modifier) -> Unit = { fieldModifier ->
+                            OutlinedTextField(
+                                value = draftRuleAmount,
+                                onValueChange = { next ->
+                                    if (next.length <= 8 && next.all { it.isDigit() || it == '.' }) {
+                                        draftRuleAmount = next
+                                    }
+                                },
+                                label = { Text("Amount (₱)") },
+                                placeholder = { Text("0") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Decimal,
+                                    imeAction = ImeAction.Done,
+                                ),
+                                keyboardActions = clearFocusOnDone(),
+                                modifier = fieldModifier,
+                            )
+                        }
+                        if (largeFont) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                draftRuleTitleField(Modifier.fillMaxWidth())
+                                draftRuleAmountField(Modifier.fillMaxWidth())
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                draftRuleTitleField(Modifier.weight(0.56f))
+                                draftRuleAmountField(Modifier.weight(0.44f))
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val centavos = parsePesosToCentavos(draftRuleAmount)
+                                if (draftRuleTitle.isBlank() || centavos == null || centavos <= 0L) {
+                                    errorMessage = "Enter both a rule name and a peso fine above 0 to add a rule."
+                                    return@OutlinedButton
+                                }
+                                draftRules.add(StarterPenaltyRule(draftRuleTitle.trim(), centavos))
+                                draftRuleTitle = ""
+                                draftRuleAmount = ""
+                                errorMessage = null
+                            },
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Add rule to jar")
+                        }
+                        if (draftRules.isNotEmpty()) {
+                            PitakaDivider()
+                            draftRules.forEachIndexed { idx, rule ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "${rule.title} · ${Money.formatPhp(rule.penaltyCentavos)}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    IconButton(
+                                        onClick = { draftRules.removeAt(idx) },
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Remove ${rule.title}",
+                                            tint = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 if (savingsBreakdowns.isNotEmpty()) {
                     Text(
@@ -1257,32 +1692,65 @@ internal fun CreateOrJoinChallengeSheet(
                     }
                 }
 
-                Row(
+                // Live Invite Code section (clearly interactive whether signed in or signed out)
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = extended.overviewCard.footerSurface,
+                    border = BorderStroke(1.dp, extended.divider),
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Generate live invite code",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = if (isSignedIn) {
-                                "Syncs with your best friend across two phones (offline-first)."
-                            } else {
-                                "You can start offline now and sign in anytime to share."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    if (isSignedIn) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Generate live invite code",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "Lets your best friend join and sync slips live (still works offline).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = shareOnline,
+                                onCheckedChange = { shareOnline = it },
+                            )
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "Want a live invite code for two phones?",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Sign in to your Pitaka account to generate a 6-character code, or create a private jar on this phone and share it later.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            FilledTonalButton(
+                                onClick = onOpenAuth,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text("Sign in to Pitaka")
+                            }
+                        }
                     }
-                    Switch(
-                        checked = shareOnline && isSignedIn,
-                        enabled = isSignedIn,
-                        onCheckedChange = { shareOnline = it },
-                    )
                 }
 
                 errorMessage?.let { err ->
@@ -1290,7 +1758,7 @@ internal fun CreateOrJoinChallengeSheet(
                 }
 
                 PrimaryButton(
-                    text = "Create Challenge Jar",
+                    text = if (isSignedIn && shareOnline) "Create & Generate Code" else "Create Challenge Jar",
                     isLoading = isBusy,
                     enabled = !isBusy,
                     onClick = {
@@ -1298,10 +1766,26 @@ internal fun CreateOrJoinChallengeSheet(
                             errorMessage = "Enter a challenge name."
                             return@PrimaryButton
                         }
+                        if (selfName.isBlank()) {
+                            errorMessage = "Enter your name."
+                            return@PrimaryButton
+                        }
+                        if (partnerName.isBlank()) {
+                            errorMessage = "Enter your best friend's name."
+                            return@PrimaryButton
+                        }
                         val targetCentavos = if (targetText.isBlank()) null else parsePesosToCentavos(targetText)
                         if (targetText.isNotBlank() && (targetCentavos == null || targetCentavos <= 0L)) {
                             errorMessage = "Enter a valid target amount above 0."
                             return@PrimaryButton
+                        }
+                        // If user typed a rule in the draft box without clicking Add, include it automatically
+                        val finalRules = draftRules.toMutableList()
+                        if (draftRuleTitle.isNotBlank() && draftRuleAmount.isNotBlank()) {
+                            val pendingCentavos = parsePesosToCentavos(draftRuleAmount)
+                            if (pendingCentavos != null && pendingCentavos > 0L) {
+                                finalRules.add(StarterPenaltyRule(draftRuleTitle.trim(), pendingCentavos))
+                            }
                         }
                         scope.launch {
                             isBusy = true
@@ -1310,11 +1794,11 @@ internal fun CreateOrJoinChallengeSheet(
                                 title.trim(),
                                 purpose.trim(),
                                 targetCentavos,
-                                selfName.trim().ifBlank { "You" },
-                                partnerName.trim().ifBlank { "Best Friend" },
+                                selfName.trim(),
+                                partnerName.trim(),
                                 selectedWalletId,
                                 selectedGoalId,
-                                ChallengeCalculator.DEFAULT_STARTER_RULES,
+                                finalRules,
                                 shareOnline && isSignedIn,
                             )
                             isBusy = false
@@ -1329,7 +1813,7 @@ internal fun CreateOrJoinChallengeSheet(
             } else {
                 if (!isSignedIn) {
                     Text(
-                        text = "Sign in to your Pitaka account first so we can sync this shared challenge jar between you and your best friend.",
+                        text = "Sign in to your Pitaka account first so you can join your best friend's shared challenge jar.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1347,7 +1831,7 @@ internal fun CreateOrJoinChallengeSheet(
                             }
                         },
                         label = { Text("6-character invite code") },
-                        placeholder = { Text("e.g. A7K2P9") },
+                        placeholder = { Text("Enter 6-character code") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.Characters,
@@ -1357,9 +1841,15 @@ internal fun CreateOrJoinChallengeSheet(
                     )
                     OutlinedTextField(
                         value = selfName,
-                        onValueChange = { if (it.length <= 80) selfName = it },
+                        onValueChange = { if (it.length <= 80) selfName = it; errorMessage = null },
                         label = { Text("Your display name") },
+                        placeholder = { Text("Your name") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Words,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = clearFocusOnDone(),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     errorMessage?.let { err ->
@@ -1374,10 +1864,14 @@ internal fun CreateOrJoinChallengeSheet(
                                 errorMessage = "Enter a valid 6-character invite code."
                                 return@PrimaryButton
                             }
+                            if (selfName.isBlank()) {
+                                errorMessage = "Enter your display name."
+                                return@PrimaryButton
+                            }
                             scope.launch {
                                 isBusy = true
                                 errorMessage = null
-                                val result = onJoin(inviteCodeText, selfName.trim().ifBlank { "You" })
+                                val result = onJoin(inviteCodeText, selfName.trim())
                                 isBusy = false
                                 if (result.isSuccess) {
                                     onDismiss()
@@ -1389,7 +1883,7 @@ internal fun CreateOrJoinChallengeSheet(
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(10.dp))
         }
     }
 }
@@ -1403,9 +1897,10 @@ internal fun ManageRulesSheet(
     onDeleteRule: suspend (ruleId: String) -> Result<Unit>,
 ) {
     val scope = rememberCoroutineScope()
+    val largeFont = LocalDensity.current.fontScale >= 1.35f
     var editingRuleId by rememberSaveable { mutableStateOf<String?>(null) }
     var ruleTitle by rememberSaveable { mutableStateOf("") }
-    var penaltyText by rememberSaveable { mutableStateOf("50") }
+    var penaltyText by rememberSaveable { mutableStateOf("") }
     var isSaving by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -1423,18 +1918,21 @@ internal fun ManageRulesSheet(
                 color = MaterialTheme.colorScheme.onSurface,
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+            val ruleTitleField: @Composable (Modifier) -> Unit = { fieldModifier ->
                 OutlinedTextField(
                     value = ruleTitle,
                     onValueChange = { if (it.length <= 80) ruleTitle = it; errorMessage = null },
-                    label = { Text(if (editingRuleId == null) "New rule" else "Edit rule") },
-                    placeholder = { Text("e.g. Cursed") },
+                    label = { Text(if (editingRuleId == null) "Rule name" else "Edit rule") },
+                    placeholder = { Text("What counts as a slip?") },
                     singleLine = true,
-                    modifier = Modifier.weight(0.62f),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Next,
+                    ),
+                    modifier = fieldModifier,
                 )
+            }
+            val rulePenaltyField: @Composable (Modifier) -> Unit = { fieldModifier ->
                 OutlinedTextField(
                     value = penaltyText,
                     onValueChange = { next ->
@@ -1443,11 +1941,30 @@ internal fun ManageRulesSheet(
                             errorMessage = null
                         }
                     },
-                    label = { Text("PHP") },
+                    label = { Text("Amount (₱)") },
+                    placeholder = { Text("0") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(0.38f),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = clearFocusOnDone(),
+                    modifier = fieldModifier,
                 )
+            }
+            if (largeFont) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ruleTitleField(Modifier.fillMaxWidth())
+                    rulePenaltyField(Modifier.fillMaxWidth())
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ruleTitleField(Modifier.weight(0.60f))
+                    rulePenaltyField(Modifier.weight(0.40f))
+                }
             }
 
             errorMessage?.let { err ->
@@ -1464,7 +1981,7 @@ internal fun ManageRulesSheet(
                         onClick = {
                             editingRuleId = null
                             ruleTitle = ""
-                            penaltyText = "50"
+                            penaltyText = ""
                         },
                         modifier = Modifier.weight(1f),
                     )
@@ -1490,7 +2007,7 @@ internal fun ManageRulesSheet(
                             if (result.isSuccess) {
                                 editingRuleId = null
                                 ruleTitle = ""
-                                penaltyText = "50"
+                                penaltyText = ""
                             } else {
                                 errorMessage = result.exceptionOrNull()?.message ?: "Could not save rule."
                             }
@@ -1500,7 +2017,14 @@ internal fun ManageRulesSheet(
                 )
             }
 
-            if (rules.isNotEmpty()) {
+            if (rules.isEmpty()) {
+                Text(
+                    text = "No penalty rules yet. Add your own habits and peso fines above for 1-tap logging.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            } else {
                 PitakaDivider()
                 rules.forEach { rule ->
                     Row(
@@ -1524,6 +2048,7 @@ internal fun ManageRulesSheet(
                                 ruleTitle = rule.title
                                 penaltyText = formatPesoInput(rule.penaltyCentavos)
                             },
+                            modifier = Modifier.heightIn(min = 48.dp),
                         ) {
                             Text("Edit")
                         }
@@ -1541,7 +2066,7 @@ internal fun ManageRulesSheet(
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(10.dp))
         }
     }
 }
@@ -1563,13 +2088,14 @@ internal fun ChallengeSettingsSheet(
         linkedSavingsGoalId: String?,
     ) -> Result<Unit>,
     onEnableSharing: suspend () -> Result<String>,
-    onCopyCode: (String) -> Unit,
+    onOpenInviteDialog: () -> Unit,
     onOpenAuth: () -> Unit,
     onCreateAnother: () -> Unit,
     onJoinAnother: () -> Unit,
     onArchive: suspend () -> Result<Unit>,
 ) {
     val scope = rememberCoroutineScope()
+    val largeFont = LocalDensity.current.fontScale >= 1.35f
     var title by rememberSaveable(jar.id) { mutableStateOf(jar.title) }
     var purpose by rememberSaveable(jar.id) { mutableStateOf(jar.purposeNote) }
     var targetText by rememberSaveable(jar.id) {
@@ -1580,6 +2106,8 @@ internal fun ChallengeSettingsSheet(
     var selectedWalletId by rememberSaveable(jar.id) { mutableStateOf(jar.linkedSavingsWalletId) }
     var selectedGoalId by rememberSaveable(jar.id) { mutableStateOf(jar.linkedSavingsGoalId) }
     var isSaving by remember { mutableStateOf(false) }
+    var isSharing by remember { mutableStateOf(false) }
+    var confirmArchive by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     PitakaModalSheet(onDismissRequest = onDismiss) {
@@ -1606,24 +2134,37 @@ internal fun ChallengeSettingsSheet(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+            val settingsSelfField: @Composable (Modifier) -> Unit = { fieldModifier ->
                 OutlinedTextField(
                     value = selfName,
-                    onValueChange = { if (it.length <= 80) selfName = it },
+                    onValueChange = { if (it.length <= 80) selfName = it; errorMessage = null },
                     label = { Text("Your name") },
                     singleLine = true,
-                    modifier = Modifier.weight(1f),
+                    modifier = fieldModifier,
                 )
+            }
+            val settingsPartnerField: @Composable (Modifier) -> Unit = { fieldModifier ->
                 OutlinedTextField(
                     value = partnerName,
-                    onValueChange = { if (it.length <= 80) partnerName = it },
+                    onValueChange = { if (it.length <= 80) partnerName = it; errorMessage = null },
                     label = { Text("Best friend") },
                     singleLine = true,
-                    modifier = Modifier.weight(1f),
+                    modifier = fieldModifier,
                 )
+            }
+            if (largeFont) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    settingsSelfField(Modifier.fillMaxWidth())
+                    settingsPartnerField(Modifier.fillMaxWidth())
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    settingsSelfField(Modifier.weight(1f))
+                    settingsPartnerField(Modifier.weight(1f))
+                }
             }
             OutlinedTextField(
                 value = targetText,
@@ -1661,6 +2202,33 @@ internal fun ChallengeSettingsSheet(
                         )
                     }
                 }
+                val goals = savingsBreakdowns.firstOrNull { it.wallet.id == selectedWalletId }?.goals.orEmpty()
+                if (goals.isNotEmpty()) {
+                    Text(
+                        text = "Linked Alkansya goal (optional)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PitakaChip(
+                            label = "No specific goal",
+                            selected = selectedGoalId == null,
+                            onClick = { selectedGoalId = null },
+                        )
+                        goals.forEach { g ->
+                            PitakaChip(
+                                label = g.goal.name,
+                                selected = g.goal.id == selectedGoalId,
+                                onClick = { selectedGoalId = g.goal.id },
+                            )
+                        }
+                    }
+                }
             }
 
             errorMessage?.let { err ->
@@ -1677,6 +2245,10 @@ internal fun ChallengeSettingsSheet(
                         errorMessage = "Challenge name is required."
                         return@PrimaryButton
                     }
+                    if (selfName.isBlank() || partnerName.isBlank()) {
+                        errorMessage = "Enter both your name and your best friend's name."
+                        return@PrimaryButton
+                    }
                     if (targetText.isNotBlank() && (targetCentavos == null || targetCentavos <= 0L)) {
                         errorMessage = "Enter a valid target above 0."
                         return@PrimaryButton
@@ -1687,8 +2259,8 @@ internal fun ChallengeSettingsSheet(
                             title.trim(),
                             purpose.trim(),
                             targetCentavos,
-                            selfName.trim().ifBlank { "You" },
-                            partnerName.trim().ifBlank { "Best Friend" },
+                            selfName.trim(),
+                            partnerName.trim(),
                             selectedWalletId,
                             selectedGoalId,
                         )
@@ -1704,21 +2276,27 @@ internal fun ChallengeSettingsSheet(
             val code = jar.inviteCode
             if (jar.isShared && !code.isNullOrBlank()) {
                 SecondaryButton(
-                    text = "Share invite code ($code)",
-                    onClick = { onCopyCode(code) },
+                    text = "View invite code ($code)",
+                    onClick = onOpenInviteDialog,
                 )
             } else {
                 SecondaryButton(
-                    text = if (isSignedIn) "Share jar with best friend" else "Sign in to share jar",
+                    text = when {
+                        isSharing -> "Generating invite code..."
+                        isSignedIn -> "Generate live invite code"
+                        else -> "Sign in to generate invite code"
+                    },
+                    enabled = !isSharing,
                     onClick = {
                         if (!isSignedIn) {
                             onOpenAuth()
                         } else {
                             scope.launch {
-                                onEnableSharing().onSuccess { generated ->
-                                    onCopyCode(generated)
-                                }.onFailure { err ->
-                                    errorMessage = err.message ?: "Could not share jar."
+                                isSharing = true
+                                val res = onEnableSharing()
+                                isSharing = false
+                                res.onFailure { err ->
+                                    errorMessage = err.message ?: "Could not generate invite code."
                                 }
                             }
                         }
@@ -1732,30 +2310,61 @@ internal fun ChallengeSettingsSheet(
             ) {
                 TextButton(
                     onClick = onCreateAnother,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp),
                 ) {
                     Text("New jar")
                 }
                 TextButton(
                     onClick = onJoinAnother,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp),
                 ) {
                     Text("Join another")
                 }
             }
 
-            TextButton(
-                onClick = {
-                    scope.launch {
-                        val res = onArchive()
-                        if (res.isSuccess) onDismiss()
+            if (!confirmArchive) {
+                TextButton(
+                    onClick = { confirmArchive = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text("Archive this challenge jar", color = MaterialTheme.colorScheme.error)
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SecondaryButton(
+                        text = "Keep jar",
+                        onClick = { confirmArchive = false },
+                        modifier = Modifier.weight(1f),
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            scope.launch {
+                                val res = onArchive()
+                                if (res.isSuccess) onDismiss()
+                            }
+                        },
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 52.dp),
+                    ) {
+                        Text("Archive")
                     }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("Archive this challenge jar", color = MaterialTheme.colorScheme.error)
+                }
             }
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(10.dp))
         }
     }
 }

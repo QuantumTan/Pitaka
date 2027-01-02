@@ -97,7 +97,7 @@ class ChallengeSyncManager(
             authRepository.sessionState.collect { session ->
                 when (session) {
                     is AuthSessionState.SignedIn -> {
-                        if (connectivityMonitor.isOnline.value) {
+                        if (connectivityMonitor.refresh()) {
                             attachAllActiveListeners(session.user.uid)
                             syncAllNow()
                         } else {
@@ -136,12 +136,11 @@ class ChallengeSyncManager(
 
     fun onForeground() {
         isForeground.set(true)
+        connectivityMonitor.refresh()
         val user = currentUser() ?: return
-        if (connectivityMonitor.isOnline.value) {
-            scope.launch {
-                attachAllActiveListeners(user.uid)
-                syncAllNow()
-            }
+        scope.launch {
+            attachAllActiveListeners(user.uid)
+            syncAllNow(forceNetworkAttempt = false)
         }
     }
 
@@ -150,8 +149,8 @@ class ChallengeSyncManager(
         detachAllListeners()
     }
 
-    fun requestSyncAsync() {
-        scope.launch { syncAllNow() }
+    fun requestSyncAsync(forceNetworkAttempt: Boolean = false) {
+        scope.launch { syncAllNow(forceNetworkAttempt = forceNetworkAttempt) }
     }
 
     suspend fun joinChallengeByCode(
@@ -163,12 +162,13 @@ class ChallengeSyncManager(
         if (!remoteDataSource.isAvailable) {
             throw ChallengeRemoteException("Cloud sync is unavailable on this build.", isRetryable = false)
         }
+        connectivityMonitor.refresh()
         val code = ChallengeCalculator.normalizeInviteCode(rawCode)
         val now = nowProvider()
         val bundle = remoteDataSource.joinChallengeByCode(
             inviteCode = code,
             joiningUid = user.uid,
-            joiningDisplayName = joiningDisplayName.trim().ifBlank { user.displayName ?: "You" },
+            joiningDisplayName = joiningDisplayName.trim().ifBlank { user.displayName ?: "Friend" },
             nowMillis = now,
         )
         applyRemoteBundle(bundle, currentUid = user.uid)
@@ -186,17 +186,21 @@ class ChallengeSyncManager(
         return downloadProofForSlip(challengeId, slip)
     }
 
-    suspend fun syncAllNow(): Boolean = syncMutex.withLock {
+    suspend fun syncAllNow(forceNetworkAttempt: Boolean = false): Boolean = syncMutex.withLock {
         val user = currentUser()
         if (user == null) {
             _status.value = ChallengeSyncStatus(state = ChallengeSyncStateSummary.SIGNED_OUT)
             return@withLock false
         }
         if (!remoteDataSource.isAvailable) {
-            _status.value = ChallengeSyncStatus(state = ChallengeSyncStateSummary.IDLE)
+            _status.value = ChallengeSyncStatus(
+                state = ChallengeSyncStateSummary.ERROR,
+                lastErrorMessage = "Cloud sync is not configured in this build.",
+            )
             return@withLock false
         }
-        if (!connectivityMonitor.isOnline.value) {
+        val isOnlineNow = connectivityMonitor.refresh()
+        if (!isOnlineNow && !forceNetworkAttempt) {
             _status.value = _status.value.copy(state = ChallengeSyncStateSummary.OFFLINE)
             return@withLock false
         }
@@ -221,6 +225,10 @@ class ChallengeSyncManager(
                 downloadPendingProofsForChallenge(challenge.id)
             }
 
+            if (isForeground.get()) {
+                attachAllActiveListeners(user.uid)
+            }
+
             _status.value = ChallengeSyncStatus(
                 state = ChallengeSyncStateSummary.SYNCED,
                 lastErrorMessage = null,
@@ -230,8 +238,9 @@ class ChallengeSyncManager(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
+            val onlineAfterError = connectivityMonitor.refresh()
             _status.value = _status.value.copy(
-                state = if (connectivityMonitor.isOnline.value) {
+                state = if (onlineAfterError) {
                     ChallengeSyncStateSummary.ERROR
                 } else {
                     ChallengeSyncStateSummary.OFFLINE
@@ -267,7 +276,6 @@ class ChallengeSyncManager(
                 actingUid = uid,
             )
             mergeRemoteChallengeDoc(remoteDoc, currentUid = uid)
-            challengeDao.updateChallengeSyncState(challenge.id, ChallengeSyncState.SYNCED)
 
             val rules = challengeDao.getRulesForChallenge(challenge.id)
             for (rule in rules) {
@@ -284,6 +292,7 @@ class ChallengeSyncManager(
                     ),
                 )
             }
+            challengeDao.updateChallengeSyncState(challenge.id, ChallengeSyncState.SYNCED)
         }
 
         val pendingSlips = challengeDao.getSlipsNeedingSync(challenge.id)
@@ -307,6 +316,12 @@ class ChallengeSyncManager(
                         slipId = slip.id,
                         proofFileName = slip.proofFileName,
                         proofSyncState = ChallengeProofSyncState.SYNCED,
+                    )
+                } else {
+                    challengeDao.updateSlipProofState(
+                        slipId = slip.id,
+                        proofFileName = slip.proofFileName,
+                        proofSyncState = ChallengeProofSyncState.FAILED,
                     )
                 }
             }

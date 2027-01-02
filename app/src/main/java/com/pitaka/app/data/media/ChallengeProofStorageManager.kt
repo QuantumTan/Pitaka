@@ -91,6 +91,38 @@ object ChallengeProofStorageManager {
         }
     }.getOrNull()
 
+    fun importFromFile(
+        context: Context,
+        file: File,
+        targetId: String = UUID.randomUUID().toString(),
+    ): ImportedChallengeProof? = runCatching {
+        if (!file.isFile || file.length() == 0L) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        val orientation: Int = runCatching {
+            ExifInterface(file.absolutePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL,
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+        val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, MAX_DIMENSION_PX)
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val decoded = BitmapFactory.decodeFile(file.absolutePath, decodeOpts) ?: return null
+
+        val prepared = applyOrientationAndScale(decoded, orientation, MAX_DIMENSION_PX)
+        if (prepared !== decoded) {
+            decoded.recycle()
+        }
+        try {
+            saveCompressedBitmap(context, prepared, targetId)
+        } finally {
+            prepared.recycle()
+        }
+    }.getOrNull()
+
     fun importFromBitmap(
         context: Context,
         bitmap: Bitmap,

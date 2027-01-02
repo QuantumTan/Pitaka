@@ -9,11 +9,13 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
 import com.pitaka.app.domain.model.ChallengeDepositStatus
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 
 class FirestoreChallengeRemoteDataSource(
     context: Context,
@@ -38,46 +40,57 @@ class FirestoreChallengeRemoteDataSource(
         val challengeRef = challengeDoc(db, doc.id)
         val inviteRef = inviteDoc(db, doc.inviteCode)
         return try {
-            db.runTransaction { tx ->
-                val existingSnap = tx.get(challengeRef)
-                if (!existingSnap.exists()) {
-                    val created = doc.copy(
-                        creatorUid = actingUid,
-                        partnerUid = null,
-                        memberUids = listOf(actingUid),
-                    )
-                    tx.set(challengeRef, created.toFirestoreMap())
-                    tx.set(
-                        inviteRef,
-                        hashMapOf<String, Any?>(
-                            FIELD_CHALLENGE_ID to created.id,
-                            FIELD_CREATOR_UID to actingUid,
-                            FIELD_IS_OPEN to true,
-                            FIELD_CREATED_AT to created.createdAtMillis,
-                        ),
-                    )
-                    created
-                } else {
-                    val existing = existingSnap.toRemoteChallengeDoc()
-                    val merged = existing.copy(
-                        title = doc.title,
-                        purposeNote = doc.purposeNote,
-                        targetCentavos = doc.targetCentavos,
-                        creatorName = if (actingUid == existing.creatorUid) doc.creatorName else existing.creatorName,
-                        partnerName = if (actingUid == existing.partnerUid) {
-                            doc.partnerName
-                        } else if (existing.partnerUid == null) {
-                            doc.partnerName
-                        } else {
-                            existing.partnerName
-                        },
-                        updatedAtMillis = maxOf(existing.updatedAtMillis, doc.updatedAtMillis),
-                    )
-                    tx.set(challengeRef, merged.toFirestoreMap())
-                    merged
-                }
-            }.await()
+            withTimeout(NETWORK_TIMEOUT_MILLIS) {
+                db.runTransaction { tx ->
+                    val existingSnap = tx.get(challengeRef)
+                    if (!existingSnap.exists()) {
+                        val created = doc.copy(
+                            creatorUid = actingUid,
+                            creatorName = doc.creatorName.trim().ifBlank { "Creator" }.take(80),
+                            partnerUid = null,
+                            partnerName = doc.partnerName.trim().ifBlank { "Friend" }.take(80),
+                            memberUids = listOf(actingUid),
+                        )
+                        tx.set(challengeRef, created.toFirestoreMap())
+                        tx.set(
+                            inviteRef,
+                            hashMapOf<String, Any?>(
+                                FIELD_CHALLENGE_ID to created.id,
+                                FIELD_CREATOR_UID to actingUid,
+                                FIELD_IS_OPEN to true,
+                                FIELD_CREATED_AT to created.createdAtMillis,
+                            ),
+                        )
+                        created
+                    } else {
+                        val existing = existingSnap.toRemoteChallengeDoc()
+                        val merged = existing.copy(
+                            title = doc.title.trim().ifBlank { existing.title }.take(100),
+                            purposeNote = doc.purposeNote.trim().take(240),
+                            targetCentavos = doc.targetCentavos,
+                            creatorName = if (actingUid == existing.creatorUid) {
+                                doc.creatorName.trim().ifBlank { existing.creatorName }.take(80)
+                            } else {
+                                existing.creatorName
+                            },
+                            partnerName = if (actingUid == existing.partnerUid) {
+                                doc.partnerName.trim().ifBlank { existing.partnerName }.take(80)
+                            } else if (existing.partnerUid == null) {
+                                doc.partnerName.trim().ifBlank { existing.partnerName }.take(80)
+                            } else {
+                                existing.partnerName
+                            },
+                            updatedAtMillis = maxOf(existing.updatedAtMillis, doc.updatedAtMillis),
+                        )
+                        tx.set(challengeRef, merged.toFirestoreMap())
+                        merged
+                    }
+                }.await()
+            }
         } catch (e: CancellationException) {
+            if (e is TimeoutCancellationException) {
+                throw ChallengeRemoteException("Sync timed out. Check your internet connection and try again.", isRetryable = true, cause = e)
+            }
             throw e
         } catch (e: ChallengeRemoteException) {
             throw e
@@ -95,59 +108,67 @@ class FirestoreChallengeRemoteDataSource(
         val db = firestore ?: throw unavailableError()
         val inviteRef = inviteDoc(db, inviteCode)
         return try {
-            val inviteSnap = inviteRef.get(Source.SERVER).await()
-            if (!inviteSnap.exists()) {
-                throw ChallengeRemoteException("Invite code not found. Double-check the 6 characters.", isRetryable = false)
+            withTimeout(NETWORK_TIMEOUT_MILLIS) {
+                val inviteSnap = inviteRef.get(Source.SERVER).await()
+                if (!inviteSnap.exists()) {
+                    throw ChallengeRemoteException("Invite code not found. Double-check the 6 characters.", isRetryable = false)
+                }
+                val challengeId = inviteSnap.getString(FIELD_CHALLENGE_ID)?.takeIf { it.isNotBlank() }
+                    ?: throw ChallengeRemoteException("Invite record is invalid.", isRetryable = false)
+
+                val challengeRef = challengeDoc(db, challengeId)
+                val joinedDoc = db.runTransaction { tx ->
+                    val freshInvite = tx.get(inviteRef)
+                    val challengeSnap = tx.get(challengeRef)
+                    if (!challengeSnap.exists()) {
+                        throw ChallengeRemoteException("This challenge jar no longer exists.", isRetryable = false)
+                    }
+                    val existing = challengeSnap.toRemoteChallengeDoc()
+                    if (joiningUid in existing.memberUids) {
+                        return@runTransaction existing
+                    }
+                    val isOpen = freshInvite.getBoolean(FIELD_IS_OPEN) ?: false
+                    if (!isOpen || existing.partnerUid != null || existing.memberUids.size >= 2) {
+                        throw ChallengeRemoteException("This challenge jar already has two friends.", isRetryable = false)
+                    }
+                    val cleanPartnerName = joiningDisplayName.trim()
+                        .ifBlank { existing.partnerName }
+                        .ifBlank { "Friend" }
+                        .take(80)
+                    val updated = existing.copy(
+                        partnerUid = joiningUid,
+                        partnerName = cleanPartnerName,
+                        memberUids = listOf(existing.creatorUid, joiningUid),
+                        updatedAtMillis = maxOf(existing.updatedAtMillis + 1L, nowMillis),
+                    )
+                    tx.set(challengeRef, updated.toFirestoreMap())
+                    tx.set(
+                        inviteRef,
+                        hashMapOf<String, Any?>(
+                            FIELD_CHALLENGE_ID to existing.id,
+                            FIELD_CREATOR_UID to existing.creatorUid,
+                            FIELD_IS_OPEN to false,
+                            FIELD_CREATED_AT to (freshInvite.getLong(FIELD_CREATED_AT) ?: existing.createdAtMillis),
+                        ),
+                    )
+                    updated
+                }.await()
+
+                val rules = rulesCollection(db, challengeId).get(Source.SERVER).await()
+                    .documents.mapNotNull { runCatching { it.toRemoteRuleDoc() }.getOrNull() }
+                val slips = slipsCollection(db, challengeId).get(Source.SERVER).await()
+                    .documents.mapNotNull { runCatching { it.toRemoteSlipDoc() }.getOrNull() }
+
+                JoinedChallengeBundle(
+                    challenge = joinedDoc,
+                    rules = rules,
+                    slips = slips,
+                )
             }
-            val challengeId = inviteSnap.getString(FIELD_CHALLENGE_ID)?.takeIf { it.isNotBlank() }
-                ?: throw ChallengeRemoteException("Invite record is invalid.", isRetryable = false)
-
-            val challengeRef = challengeDoc(db, challengeId)
-            val joinedDoc = db.runTransaction { tx ->
-                val freshInvite = tx.get(inviteRef)
-                val challengeSnap = tx.get(challengeRef)
-                if (!challengeSnap.exists()) {
-                    throw ChallengeRemoteException("This challenge jar no longer exists.", isRetryable = false)
-                }
-                val existing = challengeSnap.toRemoteChallengeDoc()
-                if (joiningUid in existing.memberUids) {
-                    return@runTransaction existing
-                }
-                val isOpen = freshInvite.getBoolean(FIELD_IS_OPEN) ?: false
-                if (!isOpen || existing.partnerUid != null || existing.memberUids.size >= 2) {
-                    throw ChallengeRemoteException("This challenge jar already has two friends.", isRetryable = false)
-                }
-                val cleanPartnerName = joiningDisplayName.trim().ifBlank { existing.partnerName }.take(80)
-                val updated = existing.copy(
-                    partnerUid = joiningUid,
-                    partnerName = cleanPartnerName,
-                    memberUids = listOf(existing.creatorUid, joiningUid),
-                    updatedAtMillis = maxOf(existing.updatedAtMillis + 1L, nowMillis),
-                )
-                tx.set(challengeRef, updated.toFirestoreMap())
-                tx.set(
-                    inviteRef,
-                    hashMapOf<String, Any?>(
-                        FIELD_CHALLENGE_ID to existing.id,
-                        FIELD_CREATOR_UID to existing.creatorUid,
-                        FIELD_IS_OPEN to false,
-                        FIELD_CREATED_AT to (freshInvite.getLong(FIELD_CREATED_AT) ?: existing.createdAtMillis),
-                    ),
-                )
-                updated
-            }.await()
-
-            val rules = rulesCollection(db, challengeId).get(Source.SERVER).await()
-                .documents.mapNotNull { runCatching { it.toRemoteRuleDoc() }.getOrNull() }
-            val slips = slipsCollection(db, challengeId).get(Source.SERVER).await()
-                .documents.mapNotNull { runCatching { it.toRemoteSlipDoc() }.getOrNull() }
-
-            JoinedChallengeBundle(
-                challenge = joinedDoc,
-                rules = rules,
-                slips = slips,
-            )
         } catch (e: CancellationException) {
+            if (e is TimeoutCancellationException) {
+                throw ChallengeRemoteException("Timed out connecting to Pitaka cloud. Check your internet and try again.", isRetryable = true, cause = e)
+            }
             throw e
         } catch (e: ChallengeRemoteException) {
             throw e
@@ -161,19 +182,24 @@ class FirestoreChallengeRemoteDataSource(
     override suspend fun fetchChallengesForUser(uid: String): List<JoinedChallengeBundle> {
         val db = firestore ?: throw unavailableError()
         return try {
-            val snaps = db.collection(COLLECTION_CHALLENGES)
-                .whereArrayContains(FIELD_MEMBER_UIDS, uid)
-                .get(Source.SERVER)
-                .await()
-            snaps.documents.mapNotNull { doc ->
-                val challenge = runCatching { doc.toRemoteChallengeDoc() }.getOrNull() ?: return@mapNotNull null
-                val rules = rulesCollection(db, challenge.id).get(Source.SERVER).await()
-                    .documents.mapNotNull { runCatching { it.toRemoteRuleDoc() }.getOrNull() }
-                val slips = slipsCollection(db, challenge.id).get(Source.SERVER).await()
-                    .documents.mapNotNull { runCatching { it.toRemoteSlipDoc() }.getOrNull() }
-                JoinedChallengeBundle(challenge = challenge, rules = rules, slips = slips)
+            withTimeout(NETWORK_TIMEOUT_MILLIS) {
+                val snaps = db.collection(COLLECTION_CHALLENGES)
+                    .whereArrayContains(FIELD_MEMBER_UIDS, uid)
+                    .get(Source.SERVER)
+                    .await()
+                snaps.documents.mapNotNull { doc ->
+                    val challenge = runCatching { doc.toRemoteChallengeDoc() }.getOrNull() ?: return@mapNotNull null
+                    val rules = rulesCollection(db, challenge.id).get(Source.SERVER).await()
+                        .documents.mapNotNull { runCatching { it.toRemoteRuleDoc() }.getOrNull() }
+                    val slips = slipsCollection(db, challenge.id).get(Source.SERVER).await()
+                        .documents.mapNotNull { runCatching { it.toRemoteSlipDoc() }.getOrNull() }
+                    JoinedChallengeBundle(challenge = challenge, rules = rules, slips = slips)
+                }
             }
         } catch (e: CancellationException) {
+            if (e is TimeoutCancellationException) {
+                throw ChallengeRemoteException("Sync timed out. Check your internet connection and try again.", isRetryable = true, cause = e)
+            }
             throw e
         } catch (e: Throwable) {
             throw mapError(e)
@@ -183,11 +209,16 @@ class FirestoreChallengeRemoteDataSource(
     override suspend fun pushRule(challengeId: String, rule: RemoteChallengeRuleDoc) {
         val db = firestore ?: throw unavailableError()
         try {
-            rulesCollection(db, challengeId)
-                .document(rule.id)
-                .set(rule.toFirestoreMap())
-                .await()
+            withTimeout(NETWORK_TIMEOUT_MILLIS) {
+                rulesCollection(db, challengeId)
+                    .document(rule.id)
+                    .set(rule.toFirestoreMap())
+                    .await()
+            }
         } catch (e: CancellationException) {
+            if (e is TimeoutCancellationException) {
+                throw ChallengeRemoteException("Sync timed out while saving rules. Tap Retry to try again.", isRetryable = true, cause = e)
+            }
             throw e
         } catch (e: Throwable) {
             throw mapError(e)
@@ -197,11 +228,16 @@ class FirestoreChallengeRemoteDataSource(
     override suspend fun pushSlip(challengeId: String, slip: RemoteChallengeSlipDoc) {
         val db = firestore ?: throw unavailableError()
         try {
-            slipsCollection(db, challengeId)
-                .document(slip.id)
-                .set(slip.toFirestoreMap())
-                .await()
+            withTimeout(NETWORK_TIMEOUT_MILLIS) {
+                slipsCollection(db, challengeId)
+                    .document(slip.id)
+                    .set(slip.toFirestoreMap())
+                    .await()
+            }
         } catch (e: CancellationException) {
+            if (e is TimeoutCancellationException) {
+                throw ChallengeRemoteException("Sync timed out while uploading slip. Tap Retry to try again.", isRetryable = true, cause = e)
+            }
             throw e
         } catch (e: Throwable) {
             throw mapError(e)
@@ -211,11 +247,16 @@ class FirestoreChallengeRemoteDataSource(
     override suspend fun uploadProof(challengeId: String, proof: RemoteChallengeProofDoc) {
         val db = firestore ?: throw unavailableError()
         try {
-            proofsCollection(db, challengeId)
-                .document(proof.slipId)
-                .set(proof.toFirestoreMap())
-                .await()
+            withTimeout(NETWORK_TIMEOUT_MILLIS) {
+                proofsCollection(db, challengeId)
+                    .document(proof.slipId)
+                    .set(proof.toFirestoreMap())
+                    .await()
+            }
         } catch (e: CancellationException) {
+            if (e is TimeoutCancellationException) {
+                throw ChallengeRemoteException("Timed out uploading proof photo. Tap Retry to try again.", isRetryable = true, cause = e)
+            }
             throw e
         } catch (e: Throwable) {
             throw mapError(e)
@@ -225,12 +266,17 @@ class FirestoreChallengeRemoteDataSource(
     override suspend fun downloadProof(challengeId: String, slipId: String): RemoteChallengeProofDoc? {
         val db = firestore ?: throw unavailableError()
         return try {
-            val snap = proofsCollection(db, challengeId)
-                .document(slipId)
-                .get(Source.SERVER)
-                .await()
-            if (!snap.exists()) null else snap.toRemoteProofDoc()
+            withTimeout(NETWORK_TIMEOUT_MILLIS) {
+                val snap = proofsCollection(db, challengeId)
+                    .document(slipId)
+                    .get(Source.SERVER)
+                    .await()
+                if (!snap.exists()) null else snap.toRemoteProofDoc()
+            }
         } catch (e: CancellationException) {
+            if (e is TimeoutCancellationException) {
+                throw ChallengeRemoteException("Timed out downloading proof photo. Tap to retry.", isRetryable = true, cause = e)
+            }
             throw e
         } catch (e: Throwable) {
             throw mapError(e)
@@ -417,7 +463,7 @@ class FirestoreChallengeRemoteDataSource(
                     ChallengeRemoteException("Sign in to sync your shared challenge.", isRetryable = false, cause = fs)
                 FirebaseFirestoreException.Code.UNAVAILABLE,
                 FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ->
-                    ChallengeRemoteException("You're offline. Changes are saved locally and will sync when back online.", isRetryable = true, cause = fs)
+                    ChallengeRemoteException("Could not reach Pitaka cloud right now. Check your connection and tap Retry.", isRetryable = true, cause = fs)
                 else ->
                     ChallengeRemoteException(fs.localizedMessage ?: "Challenge sync failed.", isRetryable = true, cause = fs)
             }
@@ -435,6 +481,7 @@ class FirestoreChallengeRemoteDataSource(
     }
 
     companion object {
+        private const val NETWORK_TIMEOUT_MILLIS = 15_000L
         private const val COLLECTION_CHALLENGES = "challenges"
         private const val COLLECTION_INVITES = "challenge_invites"
         private const val SUBCOLLECTION_RULES = "rules"

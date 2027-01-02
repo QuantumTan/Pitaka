@@ -16,11 +16,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,6 +36,8 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Savings
@@ -55,6 +55,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -93,6 +95,7 @@ import com.pitaka.app.domain.model.ChallengeProgressSummary
 import com.pitaka.app.domain.model.ChallengeProofSyncState
 import com.pitaka.app.domain.model.ChallengeRule
 import com.pitaka.app.domain.model.ChallengeSlip
+import com.pitaka.app.domain.model.ChallengeSyncState
 import com.pitaka.app.domain.model.StarterPenaltyRule
 import com.pitaka.app.ui.components.EmptyState
 import com.pitaka.app.ui.components.PitakaChip
@@ -193,23 +196,32 @@ fun ChallengeScreen(
     ) -> Result<Unit>,
     onArchiveChallenge: suspend (challengeId: String) -> Result<Unit>,
     onNotify: (String) -> Unit,
+    onScreenVisible: () -> Unit = {},
     initialQuickAction: ChallengeQuickLaunchAction? = null,
     onQuickActionConsumed: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val extended = PitakaThemeDefaults.colors
     val reducedMotion = rememberReducedMotionEnabled()
+    val largeFont = LocalDensity.current.fontScale >= 1.35f
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var activeSheetName by rememberSaveable { mutableStateOf<String?>(null) }
+    var sheetOpenNonce by rememberSaveable { mutableIntStateOf(0) }
     var logSlipOffenderIsMine by rememberSaveable { mutableStateOf(true) }
     var logSlipRuleId by rememberSaveable { mutableStateOf<String?>(null) }
     var logSlipRuleTitle by rememberSaveable { mutableStateOf("") }
-    var logSlipAmountCentavos by rememberSaveable { mutableStateOf(5_000L) }
+    var logSlipAmountCentavos by rememberSaveable { mutableStateOf<Long?>(null) }
     var settleTargetSlipIds by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var createOrJoinStartJoinTab by rememberSaveable { mutableStateOf(false) }
     var inspectingSlipId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showInviteDialog by rememberSaveable { mutableStateOf(false) }
+    var isEnablingShare by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        onScreenVisible()
+    }
 
     fun openLogSheet(
         offenderIsMine: Boolean,
@@ -218,19 +230,32 @@ fun ChallengeScreen(
         logSlipOffenderIsMine = offenderIsMine
         logSlipRuleId = rule?.id
         logSlipRuleTitle = rule?.title.orEmpty()
-        logSlipAmountCentavos = rule?.penaltyCentavos ?: 5_000L
+        logSlipAmountCentavos = rule?.penaltyCentavos
+        sheetOpenNonce++
         activeSheetName = ChallengeSheetKind.LOG_SLIP.name
     }
 
     fun openSettleSheet(slipIds: List<String>) {
         if (slipIds.isEmpty()) return
         settleTargetSlipIds = slipIds
+        sheetOpenNonce++
         activeSheetName = ChallengeSheetKind.SETTLE_PENDING.name
     }
 
     fun openCreateOrJoin(startOnJoinTab: Boolean) {
         createOrJoinStartJoinTab = startOnJoinTab
+        sheetOpenNonce++
         activeSheetName = ChallengeSheetKind.CREATE_OR_JOIN.name
+    }
+
+    fun openManageRules() {
+        sheetOpenNonce++
+        activeSheetName = ChallengeSheetKind.MANAGE_RULES.name
+    }
+
+    fun openSettings() {
+        sheetOpenNonce++
+        activeSheetName = ChallengeSheetKind.SETTINGS.name
     }
 
     fun closeSheet() {
@@ -257,6 +282,7 @@ fun ChallengeScreen(
     val activeDetail = state.activeDetail
     val activeJar = activeDetail?.jar
     val activeSummary = activeDetail?.summary
+    val isSignedIn = state.authSessionState is AuthSessionState.SignedIn
 
     LazyColumn(
         modifier = modifier
@@ -270,26 +296,7 @@ fun ChallengeScreen(
                 onBack = onBack,
                 actions = {
                     if (activeJar != null) {
-                        FilledTonalButton(
-                            onClick = { openLogSheet(offenderIsMine = false) },
-                            shape = MaterialTheme.shapes.small,
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) {
-                            Text(
-                                text = "Call out ${activeJar.partnerDisplayName}",
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        IconButton(
-                            onClick = { activeSheetName = ChallengeSheetKind.SETTINGS.name },
-                        ) {
+                        IconButton(onClick = ::openSettings) {
                             Icon(
                                 imageVector = Icons.Rounded.Settings,
                                 contentDescription = "Challenge settings",
@@ -313,9 +320,49 @@ fun ChallengeScreen(
                 Spacer(modifier = Modifier.height(12.dp))
                 EmptyState(
                     title = "Turn bad habits into savings",
-                    body = "Start a Bad-for-Good Jar with your best friend. Log slips with photo proof and a note, move fines into Alkansya, and keep each other accountable offline or live across two phones.",
+                    body = "Create your own challenge with your best friend, set your own rules and amounts, attach photo proof + notes for every slip, and deposit into Alkansya.",
                     icon = Icons.Rounded.Savings,
                 )
+                if (!isSignedIn) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = extended.fill,
+                        border = BorderStroke(1.dp, extended.divider),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = "Sync live across two phones",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "Sign in first to generate or join with a 6-character invite code.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = onOpenAuth,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text("Sign in")
+                            }
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(16.dp))
                 PrimaryButton(
                     text = "Create Challenge Jar",
@@ -360,34 +407,117 @@ fun ChallengeScreen(
             }
         }
 
-        // 1. COBALT PASSBOOK SCOREBOARD HERO (Option 3)
+        // 1. COBALT PASSBOOK SCOREBOARD HERO
         item(key = "scoreboard_hero", contentType = "hero") {
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             ScoreboardHeroCard(
                 summary = activeSummary,
-                isSignedIn = state.authSessionState is AuthSessionState.SignedIn,
+                isSignedIn = isSignedIn,
                 isOnline = state.isOnline,
+                isEnablingShare = isEnablingShare,
                 syncStateSummary = state.syncStatus.state,
                 reducedMotion = reducedMotion,
-                onCopyOrShareCode = { code ->
-                    copyInviteCodeAndShare(context, activeJar.title, code, onNotify)
-                },
-                onShareLocalJar = {
-                    if (state.authSessionState is AuthSessionState.SignedIn) {
+                onOpenInviteCode = { showInviteDialog = true },
+                onGenerateInviteCode = {
+                    if (!isSignedIn) {
+                        onOpenAuth()
+                    } else if (!isEnablingShare) {
                         scope.launch {
-                            onEnableSharing(activeJar.id).onFailure { err ->
-                                onNotify(err.message ?: "Could not share challenge jar")
+                            isEnablingShare = true
+                            val result = onEnableSharing(activeJar.id)
+                            isEnablingShare = false
+                            if (result.isSuccess) {
+                                showInviteDialog = true
+                            } else {
+                                onNotify(result.exceptionOrNull()?.message ?: "Could not generate invite code")
                             }
                         }
-                    } else {
-                        onOpenAuth()
                     }
                 },
+                onOpenAuth = onOpenAuth,
                 onSyncNow = onSyncNow,
             )
         }
 
-        // 2. PENDING DEPOSIT SETTLE STRIP (shown when user has unsettled pending slips)
+        // 1b. VISIBLE SYNC ERROR BANNER (never hide real cloud errors)
+        if (
+            activeJar.isShared &&
+            isSignedIn &&
+            state.syncStatus.state == ChallengeSyncStateSummary.ERROR &&
+            !state.syncStatus.lastErrorMessage.isNullOrBlank()
+        ) {
+            item(key = "sync_error_banner", contentType = "error_banner") {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = extended.negativeContainer,
+                    border = BorderStroke(1.dp, extended.negative.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = extended.negative,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = state.syncStatus.lastErrorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = onSyncNow,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text("Retry", color = extended.negative)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. RESPONSIVE PRIMARY ACTION ROW (Log slip + Call out friend)
+        item(key = "primary_actions", contentType = "actions") {
+            Spacer(modifier = Modifier.height(12.dp))
+            if (largeFont) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PrimaryButton(
+                        text = "Log my slip",
+                        onClick = { openLogSheet(offenderIsMine = true, rule = null) },
+                    )
+                    SecondaryButton(
+                        text = "Call out ${activeJar.partnerDisplayName}",
+                        onClick = { openLogSheet(offenderIsMine = false, rule = null) },
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    PrimaryButton(
+                        text = "Log my slip",
+                        onClick = { openLogSheet(offenderIsMine = true, rule = null) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    SecondaryButton(
+                        text = "Call out ${activeJar.partnerDisplayName}",
+                        onClick = { openLogSheet(offenderIsMine = false, rule = null) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        // 3. PENDING DEPOSIT SETTLE STRIP
         if (activeSummary.myPendingCentavos > 0L) {
             item(key = "pending_settle_strip", contentType = "pending_strip") {
                 Spacer(modifier = Modifier.height(12.dp))
@@ -401,52 +531,70 @@ fun ChallengeScreen(
             }
         }
 
-        // 3. TACTILE 2-COLUMN 1-TAP PENALTY PAD
+        // 4. USER-DEFINED 1-TAP PENALTY PAD
         item(key = "penalty_pad_header", contentType = "section_header") {
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(18.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Tap a rule to log with proof",
+                    text = "Your penalty rules",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(
-                    onClick = { activeSheetName = ChallengeSheetKind.MANAGE_RULES.name },
+                    onClick = ::openManageRules,
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Text("Rules", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                TextButton(
-                    onClick = { openLogSheet(offenderIsMine = true, rule = null) },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text("+ Custom", color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        text = if (activeDetail.rules.isEmpty()) "+ Add rules" else "Edit rules",
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
         }
 
         if (activeDetail.rules.isEmpty()) {
             item(key = "penalty_pad_empty", contentType = "pad_empty") {
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
+                Surface(
+                    onClick = ::openManageRules,
+                    shape = MaterialTheme.shapes.medium,
+                    color = extended.fill,
+                    border = BorderStroke(1.dp, extended.divider),
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    PrimaryButton(
-                        text = "Log a slip",
-                        onClick = { openLogSheet(offenderIsMine = true, rule = null) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    SecondaryButton(
-                        text = "Add rules",
-                        onClick = { activeSheetName = ChallengeSheetKind.MANAGE_RULES.name },
-                        modifier = Modifier.weight(1f),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "No 1-tap penalty rules yet",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Add your own rules & peso fines for 1-tap logging.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Add rule",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
         } else {
@@ -458,9 +606,7 @@ fun ChallengeScreen(
             ) { rowIdx, pair ->
                 if (rowIdx > 0) Spacer(modifier = Modifier.height(10.dp))
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Min),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     pair.forEach { rule ->
@@ -468,9 +614,7 @@ fun ChallengeScreen(
                             rule = rule,
                             reducedMotion = reducedMotion,
                             onClick = { openLogSheet(offenderIsMine = true, rule = rule) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
+                            modifier = Modifier.weight(1f),
                         )
                     }
                     if (pair.size == 1) {
@@ -480,9 +624,9 @@ fun ChallengeScreen(
             }
         }
 
-        // 4. FILTERABLE SLIP TIMELINE
+        // 5. FILTERABLE SLIP TIMELINE
         item(key = "timeline_filters", contentType = "filters") {
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(20.dp))
             PitakaDivider()
             Spacer(modifier = Modifier.height(14.dp))
             Row(
@@ -524,7 +668,7 @@ fun ChallengeScreen(
                     },
                     body = when (state.selectedFilter) {
                         ChallengeFilter.PENDING -> "Every logged penalty is already deposited into Alkansya."
-                        else -> "Tap any rule tile above or Call out ${activeJar.partnerDisplayName} to log a slip with photo proof."
+                        else -> "Tap Log my slip, Call out ${activeJar.partnerDisplayName}, or any of your rules to record a slip with proof."
                     },
                     icon = Icons.Rounded.PhotoCamera,
                 )
@@ -549,58 +693,34 @@ fun ChallengeScreen(
         }
     }
 
-    // Active Sheets & Proof Lightbox
+    // Active Sheets keyed by sheetOpenNonce so reopened sheets always start fresh and responsive
     val activeSheet = activeSheetName?.let { runCatching { ChallengeSheetKind.valueOf(it) }.getOrNull() }
     when (activeSheet) {
         ChallengeSheetKind.LOG_SLIP -> {
             if (activeDetail != null && activeJar != null) {
-                LogSlipSheet(
-                    jar = activeJar,
-                    rules = activeDetail.rules,
-                    initialOffenderIsMine = logSlipOffenderIsMine,
-                    initialRuleId = logSlipRuleId,
-                    initialRuleTitle = logSlipRuleTitle,
-                    initialAmountCentavos = logSlipAmountCentavos,
-                    everydayWallets = state.everydayWallets,
-                    savingsBreakdowns = state.savingsBreakdowns,
-                    defaultEverydayWalletId = state.defaultEverydayWalletId,
-                    onDismiss = ::closeSheet,
-                    onSave = { ruleId, ruleTitle, amountCentavos, note, offenderIsMine, proofFileName, proofSha256, depositNow, fromWalletId, toSavingsWalletId, targetGoalId, useCashJar ->
-                        onLogSlip(
-                            activeJar.id,
-                            ruleId,
-                            ruleTitle,
-                            amountCentavos,
-                            note,
-                            offenderIsMine,
-                            proofFileName,
-                            proofSha256,
-                            depositNow,
-                            fromWalletId,
-                            toSavingsWalletId,
-                            targetGoalId,
-                            useCashJar,
-                        )
-                    },
-                )
-            }
-        }
-
-        ChallengeSheetKind.SETTLE_PENDING -> {
-            if (activeDetail != null && activeJar != null) {
-                val targetSlips = activeDetail.slips.filter { it.id in settleTargetSlipIds }
-                if (targetSlips.isNotEmpty()) {
-                    SettleDepositSheet(
+                key("log_slip_$sheetOpenNonce") {
+                    LogSlipSheet(
                         jar = activeJar,
-                        slipsToSettle = targetSlips,
+                        rules = activeDetail.rules,
+                        initialOffenderIsMine = logSlipOffenderIsMine,
+                        initialRuleId = logSlipRuleId,
+                        initialRuleTitle = logSlipRuleTitle,
+                        initialAmountCentavos = logSlipAmountCentavos,
                         everydayWallets = state.everydayWallets,
                         savingsBreakdowns = state.savingsBreakdowns,
                         defaultEverydayWalletId = state.defaultEverydayWalletId,
                         onDismiss = ::closeSheet,
-                        onConfirmSettle = { fromWalletId, toSavingsWalletId, targetGoalId, useCashJar ->
-                            onSettlePendingSlips(
+                        onSave = { ruleId, ruleTitle, amountCentavos, note, offenderIsMine, proofFileName, proofSha256, depositNow, fromWalletId, toSavingsWalletId, targetGoalId, useCashJar ->
+                            onLogSlip(
                                 activeJar.id,
-                                targetSlips.map { it.id },
+                                ruleId,
+                                ruleTitle,
+                                amountCentavos,
+                                note,
+                                offenderIsMine,
+                                proofFileName,
+                                proofSha256,
+                                depositNow,
                                 fromWalletId,
                                 toSavingsWalletId,
                                 targetGoalId,
@@ -612,80 +732,148 @@ fun ChallengeScreen(
             }
         }
 
+        ChallengeSheetKind.SETTLE_PENDING -> {
+            if (activeDetail != null && activeJar != null) {
+                val targetSlips = activeDetail.slips.filter { it.id in settleTargetSlipIds }
+                if (targetSlips.isNotEmpty()) {
+                    key("settle_$sheetOpenNonce") {
+                        SettleDepositSheet(
+                            jar = activeJar,
+                            slipsToSettle = targetSlips,
+                            everydayWallets = state.everydayWallets,
+                            savingsBreakdowns = state.savingsBreakdowns,
+                            defaultEverydayWalletId = state.defaultEverydayWalletId,
+                            onDismiss = ::closeSheet,
+                            onConfirmSettle = { fromWalletId, toSavingsWalletId, targetGoalId, useCashJar ->
+                                onSettlePendingSlips(
+                                    activeJar.id,
+                                    targetSlips.map { it.id },
+                                    fromWalletId,
+                                    toSavingsWalletId,
+                                    targetGoalId,
+                                    useCashJar,
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
         ChallengeSheetKind.CREATE_OR_JOIN -> {
-            CreateOrJoinChallengeSheet(
-                startOnJoinTab = createOrJoinStartJoinTab,
-                defaultSelfName = state.profileDisplayName.ifBlank {
-                    (state.authSessionState as? AuthSessionState.SignedIn)?.user?.displayName.orEmpty()
-                },
-                isSignedIn = state.authSessionState is AuthSessionState.SignedIn,
-                savingsBreakdowns = state.savingsBreakdowns,
-                onOpenAuth = {
-                    closeSheet()
-                    onOpenAuth()
-                },
-                onDismiss = ::closeSheet,
-                onCreate = onCreateChallenge,
-                onJoin = onJoinChallengeByCode,
-            )
+            key("create_join_$sheetOpenNonce") {
+                CreateOrJoinChallengeSheet(
+                    startOnJoinTab = createOrJoinStartJoinTab,
+                    defaultSelfName = state.profileDisplayName.ifBlank {
+                        (state.authSessionState as? AuthSessionState.SignedIn)?.user?.displayName.orEmpty()
+                    },
+                    isSignedIn = isSignedIn,
+                    savingsBreakdowns = state.savingsBreakdowns,
+                    onOpenAuth = {
+                        closeSheet()
+                        onOpenAuth()
+                    },
+                    onDismiss = ::closeSheet,
+                    onCreate = { title, purpose, target, selfName, partnerName, walletId, goalId, rules, shareOnline ->
+                        val res = onCreateChallenge(
+                            title, purpose, target, selfName, partnerName, walletId, goalId, rules, shareOnline,
+                        )
+                        if (res.isSuccess && shareOnline && isSignedIn) {
+                            showInviteDialog = true
+                        }
+                        res
+                    },
+                    onJoin = onJoinChallengeByCode,
+                )
+            }
         }
 
         ChallengeSheetKind.MANAGE_RULES -> {
             if (activeDetail != null && activeJar != null) {
-                ManageRulesSheet(
-                    rules = activeDetail.rules,
-                    onDismiss = ::closeSheet,
-                    onSaveRule = { ruleId, title, penaltyCentavos ->
-                        onUpsertRule(activeJar.id, ruleId, title, penaltyCentavos)
-                    },
-                    onDeleteRule = { ruleId ->
-                        onDeleteRule(activeJar.id, ruleId)
-                    },
-                )
+                key("manage_rules_$sheetOpenNonce") {
+                    ManageRulesSheet(
+                        rules = activeDetail.rules,
+                        onDismiss = ::closeSheet,
+                        onSaveRule = { ruleId, title, penaltyCentavos ->
+                            onUpsertRule(activeJar.id, ruleId, title, penaltyCentavos)
+                        },
+                        onDeleteRule = { ruleId ->
+                            onDeleteRule(activeJar.id, ruleId)
+                        },
+                    )
+                }
             }
         }
 
         ChallengeSheetKind.SETTINGS -> {
             if (activeJar != null) {
-                ChallengeSettingsSheet(
-                    jar = activeJar,
-                    isSignedIn = state.authSessionState is AuthSessionState.SignedIn,
-                    savingsBreakdowns = state.savingsBreakdowns,
-                    onDismiss = ::closeSheet,
-                    onSave = { title, purpose, target, selfName, partnerName, walletId, goalId ->
-                        onUpdateChallengeSettings(
-                            activeJar.id,
-                            title,
-                            purpose,
-                            target,
-                            selfName,
-                            partnerName,
-                            walletId,
-                            goalId,
-                        )
-                    },
-                    onEnableSharing = { onEnableSharing(activeJar.id) },
-                    onCopyCode = { code ->
-                        copyInviteCodeAndShare(context, activeJar.title, code, onNotify)
-                    },
-                    onOpenAuth = {
-                        closeSheet()
-                        onOpenAuth()
-                    },
-                    onCreateAnother = {
-                        openCreateOrJoin(startOnJoinTab = false)
-                    },
-                    onJoinAnother = {
-                        openCreateOrJoin(startOnJoinTab = true)
-                    },
-                    onArchive = {
-                        onArchiveChallenge(activeJar.id)
-                    },
-                )
+                key("settings_$sheetOpenNonce") {
+                    ChallengeSettingsSheet(
+                        jar = activeJar,
+                        isSignedIn = isSignedIn,
+                        savingsBreakdowns = state.savingsBreakdowns,
+                        onDismiss = ::closeSheet,
+                        onSave = { title, purpose, target, selfName, partnerName, walletId, goalId ->
+                            onUpdateChallengeSettings(
+                                activeJar.id,
+                                title,
+                                purpose,
+                                target,
+                                selfName,
+                                partnerName,
+                                walletId,
+                                goalId,
+                            )
+                        },
+                        onEnableSharing = {
+                            val res = onEnableSharing(activeJar.id)
+                            if (res.isSuccess) {
+                                closeSheet()
+                                showInviteDialog = true
+                            }
+                            res
+                        },
+                        onOpenInviteDialog = {
+                            closeSheet()
+                            showInviteDialog = true
+                        },
+                        onOpenAuth = {
+                            closeSheet()
+                            onOpenAuth()
+                        },
+                        onCreateAnother = {
+                            openCreateOrJoin(startOnJoinTab = false)
+                        },
+                        onJoinAnother = {
+                            openCreateOrJoin(startOnJoinTab = true)
+                        },
+                        onArchive = {
+                            onArchiveChallenge(activeJar.id)
+                        },
+                    )
+                }
             }
         }
 
         null -> Unit
+    }
+
+    if (showInviteDialog && activeJar != null && !activeJar.inviteCode.isNullOrBlank()) {
+        InviteCodeDialog(
+            challengeTitle = activeJar.title,
+            inviteCode = activeJar.inviteCode,
+            hasJoinedPartner = activeJar.hasJoinedPartner,
+            isPublished = activeJar.syncState == ChallengeSyncState.SYNCED,
+            syncStatus = state.syncStatus,
+            onDismiss = { showInviteDialog = false },
+            onCopyCode = { code ->
+                copyInviteCodeOnly(context, code, onNotify)
+            },
+            onShareCode = { code ->
+                shareInviteCodeText(context, activeJar.title, code)
+            },
+            onRetrySync = onSyncNow,
+        )
     }
 
     val inspectingSlip = inspectingSlipId?.let { id ->
@@ -717,10 +905,12 @@ private fun ScoreboardHeroCard(
     summary: ChallengeProgressSummary,
     isSignedIn: Boolean,
     isOnline: Boolean,
+    isEnablingShare: Boolean,
     syncStateSummary: ChallengeSyncStateSummary,
     reducedMotion: Boolean,
-    onCopyOrShareCode: (String) -> Unit,
-    onShareLocalJar: () -> Unit,
+    onOpenInviteCode: () -> Unit,
+    onGenerateInviteCode: () -> Unit,
+    onOpenAuth: () -> Unit,
     onSyncNow: () -> Unit,
 ) {
     val extended = PitakaThemeDefaults.colors
@@ -795,7 +985,6 @@ private fun ScoreboardHeroCard(
                     )
                 }
 
-                // Dual-tone head-to-head share bar
                 val myPct = (summary.myShareFraction * 100f).toInt()
                 Box(
                     modifier = Modifier
@@ -805,7 +994,11 @@ private fun ScoreboardHeroCard(
                         .background(hero.track)
                         .semantics {
                             progressBarRangeInfo = ProgressBarRangeInfo(summary.myShareFraction, 0f..1f)
-                            contentDescription = "Your share $myPct percent, ${jar.partnerDisplayName} ${100 - myPct} percent"
+                            contentDescription = if (summary.combinedTotalCentavos <= 0L) {
+                                "No slips logged yet"
+                            } else {
+                                "Your share $myPct percent, ${jar.partnerDisplayName} ${100 - myPct} percent"
+                            }
                         }
                         .drawBehind {
                             if (summary.combinedTotalCentavos <= 0L) return@drawBehind
@@ -852,13 +1045,16 @@ private fun ScoreboardHeroCard(
                             color = hero.positiveAccent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "${jar.partnerDisplayName}: ${Money.formatPhp(summary.partnerTotalCentavos)}",
                             style = MaterialTheme.typography.labelMedium,
                             color = hero.warningAccent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                     }
                 }
@@ -871,26 +1067,19 @@ private fun ScoreboardHeroCard(
                     .background(subtleRule),
             )
 
-            // Footer: Invite code & Live Sync status
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(hero.footerSurface)
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val inviteCode = jar.inviteCode
+            // Footer: Invite code action & Live Sync status
+            val inviteCode = jar.inviteCode
+            val leftFooter: @Composable () -> Unit = {
                 if (jar.isShared && !inviteCode.isNullOrBlank()) {
                     Row(
                         modifier = Modifier
                             .clip(MaterialTheme.shapes.small)
                             .clickable(
                                 role = Role.Button,
-                                onClickLabel = "Share invite code $inviteCode",
-                                onClick = { onCopyOrShareCode(inviteCode) },
+                                onClickLabel = "Open invite code $inviteCode",
+                                onClick = onOpenInviteCode,
                             )
-                            .heightIn(min = 40.dp)
+                            .heightIn(min = 44.dp)
                             .padding(horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -899,10 +1088,12 @@ private fun ScoreboardHeroCard(
                             text = "Code: $inviteCode",
                             style = MaterialTheme.typography.labelMedium,
                             color = hero.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Icon(
                             imageVector = Icons.Rounded.ContentCopy,
-                            contentDescription = "Copy invite code",
+                            contentDescription = "View or copy invite code",
                             tint = hero.onSurfaceMuted,
                             modifier = Modifier.size(14.dp),
                         )
@@ -912,54 +1103,79 @@ private fun ScoreboardHeroCard(
                         modifier = Modifier
                             .clip(MaterialTheme.shapes.small)
                             .clickable(
+                                enabled = !isEnablingShare,
                                 role = Role.Button,
-                                onClick = onShareLocalJar,
+                                onClick = onGenerateInviteCode,
                             )
-                            .heightIn(min = 40.dp)
+                            .heightIn(min = 44.dp)
                             .padding(horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Share,
-                            contentDescription = null,
-                            tint = hero.onSurface,
-                            modifier = Modifier.size(15.dp),
-                        )
+                        if (isEnablingShare) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = hero.onSurface,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = null,
+                                tint = hero.onSurface,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
                         Text(
-                            text = if (isSignedIn) "Share with friend" else "Sign in to share",
+                            text = when {
+                                isEnablingShare -> "Generating..."
+                                isSignedIn -> "Generate code"
+                                else -> "Sign in to share"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = hero.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
+            }
 
-                val (syncIcon, syncLabel) = when {
-                    !jar.isShared -> Icons.Rounded.CloudOff to "Offline local"
-                    !isSignedIn -> Icons.Rounded.CloudOff to "Sign in to sync"
-                    !isOnline -> Icons.Rounded.CloudOff to if (summary.pendingSyncCount > 0) {
-                        "Offline (${summary.pendingSyncCount} queued)"
-                    } else {
-                        "Offline-ready"
-                    }
-                    syncStateSummary == ChallengeSyncStateSummary.SYNCING ->
-                        Icons.Rounded.CloudSync to "Syncing..."
-                    summary.pendingSyncCount > 0 ->
-                        Icons.Rounded.CloudSync to "${summary.pendingSyncCount} pending sync"
-                    syncStateSummary == ChallengeSyncStateSummary.ERROR ->
-                        Icons.Rounded.Refresh to "Retry sync"
-                    else -> Icons.Rounded.CloudDone to if (jar.hasJoinedPartner) "Live synced" else "Waiting for friend"
-                }
+            val (syncIcon, syncLabel, syncAction) = when {
+                !jar.isShared -> Triple(Icons.Rounded.Lock, "Private jar", onGenerateInviteCode)
+                !isSignedIn -> Triple(Icons.Rounded.CloudOff, "Sign in to sync", onOpenAuth)
+                syncStateSummary == ChallengeSyncStateSummary.SYNCING ->
+                    Triple(Icons.Rounded.CloudSync, "Syncing...", onSyncNow)
+                syncStateSummary == ChallengeSyncStateSummary.ERROR ->
+                    Triple(Icons.Rounded.Refresh, "Retry sync", onSyncNow)
+                syncStateSummary == ChallengeSyncStateSummary.SYNCED && summary.pendingSyncCount == 0 ->
+                    Triple(
+                        Icons.Rounded.CloudDone,
+                        if (jar.hasJoinedPartner) "Live synced" else "Waiting for friend",
+                        onSyncNow,
+                    )
+                !isOnline && summary.pendingSyncCount > 0 ->
+                    Triple(Icons.Rounded.CloudOff, "Pending (${summary.pendingSyncCount})", onSyncNow)
+                !isOnline ->
+                    Triple(Icons.Rounded.CloudOff, "Tap to sync", onSyncNow)
+                summary.pendingSyncCount > 0 ->
+                    Triple(Icons.Rounded.CloudSync, "${summary.pendingSyncCount} pending", onSyncNow)
+                else -> Triple(
+                    Icons.Rounded.CloudDone,
+                    if (jar.hasJoinedPartner) "Live synced" else "Waiting for friend",
+                    onSyncNow,
+                )
+            }
 
+            val rightFooter: @Composable () -> Unit = {
                 Row(
                     modifier = Modifier
                         .clip(MaterialTheme.shapes.small)
                         .clickable(
-                            enabled = jar.isShared && isSignedIn,
                             role = Role.Button,
-                            onClick = onSyncNow,
+                            onClick = syncAction,
                         )
-                        .heightIn(min = 40.dp)
+                        .heightIn(min = 44.dp)
                         .padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -975,7 +1191,33 @@ private fun ScoreboardHeroCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = hero.onSurfaceMuted,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                }
+            }
+
+            if (largeFont) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(hero.footerSurface)
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                ) {
+                    leftFooter()
+                    rightFooter()
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(hero.footerSurface)
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(modifier = Modifier.weight(1f, fill = false)) { leftFooter() }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(modifier = Modifier.weight(1f, fill = false)) { rightFooter() }
                 }
             }
         }
@@ -989,46 +1231,83 @@ private fun PendingDepositStrip(
     onSettleAll: () -> Unit,
 ) {
     val extended = PitakaThemeDefaults.colors
+    val largeFont = LocalDensity.current.fontScale >= 1.35f
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = extended.warningContainer,
         border = BorderStroke(1.dp, extended.divider),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        if (largeFont) {
             Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = "Pending deposit to Alkansya",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = extended.warning,
-                )
-                Text(
-                    text = "${Money.formatPhp(pendingCentavos)} across $pendingCount slip${if (pendingCount == 1) "" else "s"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Pending deposit to Alkansya",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = extended.warning,
+                    )
+                    Text(
+                        text = "${Money.formatPhp(pendingCentavos)} across $pendingCount slip${if (pendingCount == 1) "" else "s"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                FilledTonalButton(
+                    onClick = onSettleAll,
+                    shape = MaterialTheme.shapes.small,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = extended.warning,
+                        contentColor = MaterialTheme.colorScheme.surface,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text("Deposit", style = MaterialTheme.typography.labelLarge)
+                }
             }
-            Spacer(modifier = Modifier.width(10.dp))
-            FilledTonalButton(
-                onClick = onSettleAll,
-                shape = MaterialTheme.shapes.small,
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = extended.warning,
-                    contentColor = MaterialTheme.colorScheme.surface,
-                ),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                modifier = Modifier.heightIn(min = 48.dp),
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Deposit", style = MaterialTheme.typography.labelLarge)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "Pending deposit to Alkansya",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = extended.warning,
+                    )
+                    Text(
+                        text = "${Money.formatPhp(pendingCentavos)} across $pendingCount slip${if (pendingCount == 1) "" else "s"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                FilledTonalButton(
+                    onClick = onSettleAll,
+                    shape = MaterialTheme.shapes.small,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = extended.warning,
+                        contentColor = MaterialTheme.colorScheme.surface,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Deposit", style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
     }
@@ -1055,7 +1334,7 @@ private fun PenaltyPadTile(
         color = extended.fill,
         border = BorderStroke(1.dp, extended.divider),
         modifier = modifier
-            .heightIn(min = 68.dp)
+            .heightIn(min = 76.dp)
             .tactilePress(
                 interactionSource = interactionSource,
                 pressedScale = 0.965f,
@@ -1187,15 +1466,13 @@ private fun ChallengeSlipRow(
                         )
                     }
                     isMine -> {
-                        Text(
-                            text = "Settle",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .clip(MaterialTheme.shapes.extraSmall)
-                                .clickable(role = Role.Button, onClick = onSettleSingle)
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
+                        TextButton(
+                            onClick = onSettleSingle,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text("Settle", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                     else -> {
                         Text(
@@ -1285,9 +1562,8 @@ internal fun ProofThumbnail(
     }
 }
 
-private fun copyInviteCodeAndShare(
+private fun copyInviteCodeOnly(
     context: Context,
-    challengeTitle: String,
     code: String,
     onNotify: (String) -> Unit,
 ) {
@@ -1296,6 +1572,13 @@ private fun copyInviteCodeAndShare(
         cm?.setPrimaryClip(ClipData.newPlainText("Pitaka Challenge Invite Code", code))
     }
     onNotify("Copied invite code $code")
+}
+
+private fun shareInviteCodeText(
+    context: Context,
+    challengeTitle: String,
+    code: String,
+) {
     runCatching {
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -1305,8 +1588,10 @@ private fun copyInviteCodeAndShare(
             )
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(Intent.createChooser(shareIntent, "Share invite code").apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        })
+        context.startActivity(
+            Intent.createChooser(shareIntent, "Share invite code").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+        )
     }
 }
